@@ -234,6 +234,7 @@ export function evaluateActionDryRunReadiness(input: {
 		actionKey: input.actionKey,
 		preflight: input.preparation.preflight,
 		today: input.today,
+		now: input.executedAt,
 	});
 	if (
 		input.preparation.payload?.provider === "GitHub" &&

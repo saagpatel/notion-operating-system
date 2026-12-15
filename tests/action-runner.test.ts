@@ -15,6 +15,7 @@ import {
 	type ActionRunnerResult,
 } from "../src/notion/action-runner.js";
 import {
+	isFreshDryRun,
 	type ExternalActionExecutionRecord,
 	type GitHubExecutionPayload,
 	type GitHubActionPreflight,
@@ -33,6 +34,16 @@ describe("current live request selection", () => {
 			selectCurrentRequest(candidate, [{ ...candidate, status: "Rejected" }]),
 		).toBeUndefined();
 		expect(selectCurrentRequest(candidate, [])).toBeUndefined();
+	});
+});
+
+describe("dry run freshness", () => {
+	test("uses elapsed time and rejects future or invalid evidence", () => {
+		const now = "2026-12-15T23:00:00Z";
+		expect(isFreshDryRun("2026-12-14T01:00:00Z", now, 24)).toBe(false);
+		expect(isFreshDryRun("2026-12-14T23:00:00Z", now, 24)).toBe(true);
+		expect(isFreshDryRun("2026-12-16T00:00:00Z", now, 24)).toBe(false);
+		expect(isFreshDryRun("", now, 24)).toBe(false);
 	});
 });
 

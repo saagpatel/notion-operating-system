@@ -446,6 +446,7 @@ export async function runActionRunnerCommand(
 			actionKey,
 			preflight,
 			today: new Date().toISOString().slice(0, 10),
+			now: new Date().toISOString(),
 		});
 		if (
 			mode === "live" &&
@@ -555,161 +556,205 @@ export async function runActionRunnerCommand(
 		});
 
 		try {
-			if (mode === "live") {
-				// The audit writes above may take time. Recheck current authority before dispatch.
-				const [
-					requestPagesNow,
-					policyPagesNow,
-					sourcePagesNow,
-					executionPagesNow,
-				] = await Promise.all([
-					fetchAllPages(
-						sdk,
-						config.phase6Governance.actionRequests.dataSourceId,
-						requestSchema.titlePropertyName,
-					),
-					fetchAllPages(
-						sdk,
-						config.phase6Governance.policies.dataSourceId,
-						policySchema.titlePropertyName,
-					),
-					fetchAllPages(
-						sdk,
-						config.phase5ExternalSignals.sources.dataSourceId,
-						sourceSchema.titlePropertyName,
-					),
-					fetchAllPages(
-						sdk,
-						phase7.executions.dataSourceId,
-						executionSchema.titlePropertyName,
-					),
-				]);
-				const hydrated = await hydrateCompleteRelationProperties(
-					api,
-					requestPagesNow.filter((page) => page.id === request.id),
-				);
-				const current = selectCurrentRequest(
-					request,
-					hydrated.map((page) => toActionRequestRecord(page)),
-				);
-				const currentPolicies = policyPagesNow.map((page) =>
-					toActionPolicyRecord(page),
-				);
-				const currentPolicy = currentPolicies.find((entry) =>
-					current?.policyIds.includes(entry.id),
-				);
-				const currentSources = sourcePagesNow.map((page) =>
-					toExternalSignalSourceRecord(page),
-				);
-				const currentExecutions = executionPagesNow.map((page) =>
-					toExternalActionExecutionRecord(page),
-				);
-				let valid = false;
-				if (
-					current &&
-					currentPolicy &&
-					current.executionIntent === "Ready for Live" &&
-					currentPolicy.title === actionKey
-				) {
-					const currentTarget = resolveActuationTarget({
-						request: current,
-						sources: currentSources,
-						targetConfig,
-						actionKey,
-					});
-					const currentPayload =
-						actionKey === "vercel.redeploy"
-							? buildVercelRedeployExecutionPayload({
-									request: current,
-									target: currentTarget,
-									preflight: preflight as VercelRedeployPreflight,
-								})
-							: actionKey === "vercel.rollback"
-								? buildVercelRollbackExecutionPayload({
+			try {
+				if (mode === "live") {
+					// The audit writes above may take time. Recheck current authority before dispatch.
+					const [
+						requestPagesNow,
+						policyPagesNow,
+						sourcePagesNow,
+						executionPagesNow,
+					] = await Promise.all([
+						fetchAllPages(
+							sdk,
+							config.phase6Governance.actionRequests.dataSourceId,
+							requestSchema.titlePropertyName,
+						),
+						fetchAllPages(
+							sdk,
+							config.phase6Governance.policies.dataSourceId,
+							policySchema.titlePropertyName,
+						),
+						fetchAllPages(
+							sdk,
+							config.phase5ExternalSignals.sources.dataSourceId,
+							sourceSchema.titlePropertyName,
+						),
+						fetchAllPages(
+							sdk,
+							phase7.executions.dataSourceId,
+							executionSchema.titlePropertyName,
+						),
+					]);
+					const hydrated = await hydrateCompleteRelationProperties(
+						api,
+						requestPagesNow.filter((page) => page.id === request.id),
+					);
+					const current = selectCurrentRequest(
+						request,
+						hydrated.map((page) => toActionRequestRecord(page)),
+					);
+					const currentPolicies = policyPagesNow.map((page) =>
+						toActionPolicyRecord(page),
+					);
+					const currentPolicy = currentPolicies.find((entry) =>
+						current?.policyIds.includes(entry.id),
+					);
+					const currentSources = sourcePagesNow.map((page) =>
+						toExternalSignalSourceRecord(page),
+					);
+					const currentExecutions = executionPagesNow.map((page) =>
+						toExternalActionExecutionRecord(page),
+					);
+					let valid = false;
+					if (
+						current &&
+						currentPolicy &&
+						current.executionIntent === "Ready for Live" &&
+						currentPolicy.title === actionKey
+					) {
+						const currentTarget = resolveActuationTarget({
+							request: current,
+							sources: currentSources,
+							targetConfig,
+							actionKey,
+						});
+						const currentPreflight =
+							actionKey === "vercel.redeploy"
+								? await fetchVercelRedeployPreflight({ target: currentTarget })
+								: actionKey === "vercel.rollback"
+									? await fetchVercelRollbackPreflight({
+											target: currentTarget,
+										})
+									: actionKey === "vercel.promote"
+										? await fetchVercelPromotePreflight({
+												target: currentTarget,
+											})
+										: await fetchGitHubActionPreflight({
+												payload: buildGitHubExecutionPayload({
+													request: current,
+													target: currentTarget,
+													actionKey,
+												}),
+											});
+						const currentPayload =
+							actionKey === "vercel.redeploy"
+								? buildVercelRedeployExecutionPayload({
 										request: current,
 										target: currentTarget,
-										preflight: preflight as VercelRollbackPreflight,
+										preflight: currentPreflight as VercelRedeployPreflight,
 									})
-								: actionKey === "vercel.promote"
-									? buildVercelPromoteExecutionPayload({
+								: actionKey === "vercel.rollback"
+									? buildVercelRollbackExecutionPayload({
 											request: current,
 											target: currentTarget,
-											preflight: preflight as VercelPromotePreflight,
+											preflight: currentPreflight as VercelRollbackPreflight,
 										})
-									: buildGitHubExecutionPayload({
-											request: current,
-											target: currentTarget,
-											actionKey,
-										});
-					const currentDryRun = latestLinkedDryRun(current, currentExecutions);
-					const notes = evaluateActionRequestReadiness({
-						request: current,
-						policies: currentPolicies,
-						target: currentTarget,
-						config,
-						latestDryRun: currentDryRun,
-						actionKey,
-						preflight,
-						today: new Date().toISOString().slice(0, 10),
-					});
-					valid =
-						notes.length === 0 &&
-						matchesApprovedDryRun({
-							requestId: current.id,
-							policy: currentPolicy,
-							targetSourceId: currentTarget.source.id,
-							actionKey,
-							payload: currentPayload,
-							preflight,
-							dryRun: currentDryRun,
-						}) &&
-						computeDryRunApprovalKey({
-							requestId: current.id,
-							policy: currentPolicy,
-							targetSourceId: currentTarget.source.id,
-							actionKey,
-							payload: currentPayload,
-							preflight,
-						}) ===
-							computeDryRunApprovalKey({
-								requestId: request.id,
-								policy: policy!,
-								targetSourceId: target.source.id,
-								actionKey,
-								payload,
-								preflight,
-							}) &&
-						evaluateActionRunnerDecision({
+									: actionKey === "vercel.promote"
+										? buildVercelPromoteExecutionPayload({
+												request: current,
+												target: currentTarget,
+												preflight: currentPreflight as VercelPromotePreflight,
+											})
+										: buildGitHubExecutionPayload({
+												request: current,
+												target: currentTarget,
+												actionKey,
+											});
+						const currentDryRun = latestLinkedDryRun(
+							current,
+							currentExecutions,
+						);
+						const notes = evaluateActionRequestReadiness({
 							request: current,
 							policies: currentPolicies,
-							executions: currentExecutions,
-							mode,
+							target: currentTarget,
+							config,
+							latestDryRun: currentDryRun,
 							actionKey,
-							idempotencyKey,
-							validationNotes: notes,
-						}).status === "execute";
-				}
-				if (!valid) {
-					await api.updatePageProperties({
-						pageId: draftExecution.id,
-						properties: {
-							Status: { select: { name: "Failed" } },
-							"Response Classification": {
-								select: { name: "Validation Failure" },
+							preflight: currentPreflight,
+							now: new Date().toISOString(),
+							today: new Date().toISOString().slice(0, 10),
+						});
+						valid =
+							notes.length === 0 &&
+							matchesApprovedDryRun({
+								requestId: current.id,
+								policy: currentPolicy,
+								targetSourceId: currentTarget.source.id,
+								actionKey,
+								payload: currentPayload,
+								preflight: currentPreflight,
+								dryRun: currentDryRun,
+							}) &&
+							computeDryRunApprovalKey({
+								requestId: current.id,
+								policy: currentPolicy,
+								targetSourceId: currentTarget.source.id,
+								actionKey,
+								payload: currentPayload,
+								preflight: currentPreflight,
+							}) ===
+								computeDryRunApprovalKey({
+									requestId: request.id,
+									policy: policy!,
+									targetSourceId: target.source.id,
+									actionKey,
+									payload,
+									preflight,
+								}) &&
+							evaluateActionRunnerDecision({
+								request: current,
+								policies: currentPolicies,
+								executions: currentExecutions,
+								mode,
+								actionKey,
+								idempotencyKey,
+								validationNotes: notes,
+							}).status === "execute";
+					}
+					if (!valid) {
+						await api.updatePageProperties({
+							pageId: draftExecution.id,
+							properties: {
+								Status: { select: { name: "Failed" } },
+								"Response Classification": {
+									select: { name: "Validation Failure" },
+								},
+								"Reconcile Status": { select: { name: "Not Needed" } },
+								"Failure Notes": richTextValue(
+									"Authorization changed before dispatch.",
+								),
 							},
-							"Reconcile Status": { select: { name: "Not Needed" } },
-							"Failure Notes": richTextValue(
-								"Authorization changed before dispatch.",
-							),
-						},
-					});
-					results.push({
-						requestId: request.id,
-						status: "Skipped",
-						notes: "Authorization changed before dispatch.",
-					});
-					continue;
+						});
+						results.push({
+							requestId: request.id,
+							status: "Skipped",
+							notes: "Authorization changed before dispatch.",
+						});
+						continue;
+					}
 				}
+			} catch {
+				await api.updatePageProperties({
+					pageId: draftExecution.id,
+					properties: {
+						Status: { select: { name: "Failed" } },
+						"Response Classification": {
+							select: { name: "Validation Failure" },
+						},
+						"Reconcile Status": { select: { name: "Not Needed" } },
+						"Failure Notes": richTextValue(
+							"Authorization revalidation failed before dispatch.",
+						),
+					},
+				});
+				results.push({
+					requestId: request.id,
+					status: "Skipped",
+					notes: "Authorization revalidation failed before dispatch.",
+				});
+				continue;
 			}
 			const postDryRun =
 				mode === "dry-run"
