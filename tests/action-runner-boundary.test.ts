@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
 	computeActuationExecutionKey,
+	ProviderRejectionError,
 	ProviderSetupError,
 } from "../src/notion/local-portfolio-actuation.js";
 import { computeDryRunApprovalKey } from "../src/notion/actuation-approval.js";
@@ -75,6 +76,22 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 							: "requests",
 					archived: state.scenario === "archived" && state.audited,
 					...state.request,
+					...(state.audited && state.scenario === "incomplete requester"
+						? {
+								properties: {
+									"Requested By": {
+										type: "people",
+										people: Array.from({ length: 25 }, (_, i) => ({
+											id: String(i),
+										})),
+									},
+									Approver: {
+										type: "people",
+										people: [{ id: "later-approver" }],
+									},
+								},
+							}
+						: {}),
 					...(state.audited &&
 					(state.revoked ||
 						(state.lateRevoked && state.preflight.mock.calls.length >= 2))
@@ -102,6 +119,17 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		async patchPageMarkdown() {}
 		async updatePageProperties(input: unknown) {
 			state.auditUpdate(input);
+			if (
+				state.scenario === "rejection twice" &&
+				(input as { pageId?: string }).pageId === "request-1"
+			) {
+				state.request = {
+					...state.request,
+					executionIntent: "Dry Run",
+					latestExecutionStatus: "Problem",
+					latestExecutionIds: ["audit"],
+				};
+			}
 			const update = input as {
 				pageId?: string;
 				properties?: { Status?: { select?: { name?: string } } };
@@ -191,7 +219,12 @@ vi.mock(
 		...(await original<
 			typeof import("../src/notion/local-portfolio-governance-live.js")
 		>()),
-		toActionRequestRecord: (page: unknown) => page,
+		toActionRequestRecord: (page: Record<string, unknown>) => {
+			const record = { ...page };
+			delete record.parentDataSourceId;
+			delete record.archived;
+			return record;
+		},
 		toActionPolicyRecord: (page: unknown) => page,
 	}),
 );
@@ -251,6 +284,9 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 		if (state.scenario === "token failed") throw new ProviderSetupError();
 		state.times.push(Date.now());
 		state.dispatch(...args);
+		if (state.scenario === "rejection twice")
+			throw new ProviderRejectionError(422);
+		if (state.scenario === "changed during dispatch") state.revoked = true;
 		if (state.scenario === "lost response")
 			throw new Error("synthetic timeout");
 		return {
@@ -276,6 +312,9 @@ afterEach(() => {
 describe("outer action runner authorization revalidation", () => {
 	test.each([
 		["approved", false, false, false, false, false, false, 1],
+		["incomplete requester", false, false, false, false, false, false, 0],
+		["changed during dispatch", false, false, false, false, false, false, 1],
+		["rejection twice", false, false, false, false, false, false, 1],
 		["revoked after audit", true, false, false, false, false, false, 0],
 		[
 			"preflight changed after audit",
@@ -330,6 +369,10 @@ describe("outer action runner authorization revalidation", () => {
 			state.summary.mockClear();
 			vi.spyOn(console, "log").mockImplementation(() => {});
 			const request = {
+				properties: {
+					"Requested By": { type: "people", people: [{ id: "requester" }] },
+					Approver: { type: "people", people: [{ id: "approver" }] },
+				},
 				id: "request-1",
 				title: "Synthetic",
 				url: "synthetic",
@@ -417,7 +460,10 @@ describe("outer action runner authorization revalidation", () => {
 					preflight: preflight as never,
 				}),
 			};
-			if (_label.startsWith("batch")) {
+			if (_label === "rejection twice") {
+				await runActionRunnerCommand({ mode: "live" });
+				await runActionRunnerCommand({ mode: "live" });
+			} else if (_label.startsWith("batch")) {
 				await runActionRunnerCommand({ mode: "live" });
 			} else if (_label === "approved") {
 				await Promise.all([
@@ -433,7 +479,7 @@ describe("outer action runner authorization revalidation", () => {
 				expect(state.times[1]! - state.times[0]!).toBeGreaterThanOrEqual(25);
 			if (_label === "token failed") {
 				expect(state.claims.size).toBe(0);
-				expect(state.auditUpdate).toHaveBeenLastCalledWith(
+				expect(state.auditUpdate).toHaveBeenCalledWith(
 					expect.objectContaining({
 						pageId: "audit",
 						properties: expect.objectContaining({
@@ -453,6 +499,32 @@ describe("outer action runner authorization revalidation", () => {
 							"Response Classification": {
 								select: { name: "Transient Failure" },
 							},
+						}),
+					}),
+				);
+			}
+			if (_label === "changed during dispatch") {
+				expect(state.claims.size).toBe(1);
+				expect(state.auditUpdate).toHaveBeenLastCalledWith(
+					expect.objectContaining({
+						pageId: "audit",
+						properties: expect.objectContaining({
+							"Reconcile Status": { select: { name: "Pending" } },
+						}),
+					}),
+				);
+				expect(
+					state.auditUpdate.mock.calls.filter(
+						([update]) => update.pageId === "request-1",
+					),
+				).toHaveLength(0);
+			}
+			if (_label === "token failed") {
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "request-1",
+						properties: expect.objectContaining({
+							"Execution Intent": { select: { name: "Dry Run" } },
 						}),
 					}),
 				);
