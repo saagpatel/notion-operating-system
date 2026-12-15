@@ -28,7 +28,11 @@ import type {
 
 describe("current live request selection", () => {
 	test("rejects revoked and missing approvals after discovery", () => {
-		const candidate = baseRequest({ status: "Approved" });
+		const candidate = baseRequest({
+			status: "Approved",
+			executionIntent: "Ready for Live",
+			latestExecutionStatus: "Dry Run Passed",
+		});
 		expect(selectCurrentRequest(candidate, [candidate])).toEqual(candidate);
 		expect(
 			selectCurrentRequest(candidate, [{ ...candidate, status: "Rejected" }]),
@@ -129,6 +133,7 @@ describe("approved dry run binding", () => {
 		const request = baseRequest({
 			status: "Approved",
 			executionIntent: "Ready for Live",
+			latestExecutionStatus: "Dry Run Passed",
 		});
 		const selected = selectCurrentRequest(request, [request]);
 		expect(selected).toBeDefined();
