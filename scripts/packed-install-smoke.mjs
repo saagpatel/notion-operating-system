@@ -22,7 +22,7 @@ async function run() {
 	const bundleDigest = createHash("sha256")
 		.update(
 			await readFile(
-				path.join(repoRoot, "node_modules/exceljs/dist/exceljs.bare.min.js"),
+				path.join(repoRoot, "dist/vendor/exceljs.cjs"),
 			),
 		)
 		.digest("hex");
