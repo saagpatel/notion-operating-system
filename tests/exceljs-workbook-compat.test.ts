@@ -8,7 +8,7 @@ import {
 } from "../src/workbooks/file-workbook.js";
 import { expect, test } from "vitest";
 
-test("reads synthetic project workbooks with the patched unzipper", async () => {
+test("round-trips synthetic project workbooks through the file adapter", async () => {
 	const workbook = createWorkbook();
 	const sheet = workbook.addWorksheet("Projects");
 	sheet.addRow(["Project Name", "Status"]);

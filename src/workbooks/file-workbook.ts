@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -9,9 +8,9 @@ const bundle = fileURLToPath(
 	new URL("../../vendor/exceljs.cjs", import.meta.url),
 );
 const excel = require(
-	existsSync(bundle)
-		? bundle
-		: require.resolve("exceljs/dist/exceljs.bare.min.js"),
+	import.meta.url.endsWith(".ts")
+		? require.resolve("exceljs/dist/exceljs.bare.min.js")
+		: bundle,
 ) as typeof ExcelJS;
 
 export function createWorkbook(): ExcelJS.Workbook {
