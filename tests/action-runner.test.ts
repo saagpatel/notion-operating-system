@@ -8,6 +8,8 @@ import {
 	deriveActionRunnerWarningCategories,
 	evaluateActionRunnerDecision,
 	matchesApprovedDryRun,
+	latestLinkedDryRun,
+	selectCurrentRequest,
 	summarizeActionRunnerResults,
 	type ActionRunnerResult,
 } from "../src/notion/action-runner.js";
@@ -21,6 +23,43 @@ import type {
 	ActionPolicyRecord,
 	ActionRequestRecord,
 } from "../src/notion/local-portfolio-governance.js";
+
+describe("current live request selection", () => {
+	test("rejects revoked and missing approvals after discovery", () => {
+		const candidate = baseRequest({ status: "Approved" });
+		expect(selectCurrentRequest(candidate, [candidate])).toEqual(candidate);
+		expect(
+			selectCurrentRequest(candidate, [{ ...candidate, status: "Rejected" }]),
+		).toBeUndefined();
+		expect(selectCurrentRequest(candidate, [])).toBeUndefined();
+	});
+});
+
+describe("latest linked execution", () => {
+	test("rejects older success after a newer failure regardless of query order", () => {
+		const old = baseExecution({
+			id: "old",
+			mode: "Dry Run",
+			executedAt: "2026-01-01T00:00:00Z",
+		});
+		const failed = baseExecution({
+			id: "new",
+			mode: "Dry Run",
+			status: "Failed",
+			executedAt: "2026-01-02T00:00:00Z",
+		});
+		const request = { latestExecutionIds: ["old", "new"] };
+		expect(latestLinkedDryRun(request, [old, failed])).toEqual(failed);
+		expect(latestLinkedDryRun(request, [failed, old])).toEqual(failed);
+		expect(latestLinkedDryRun(request, [old])).toBeUndefined();
+		expect(
+			latestLinkedDryRun(request, [
+				old,
+				{ ...failed, executedAt: old.executedAt },
+			]),
+		).toBeUndefined();
+	});
+});
 
 describe("approved dry run binding", () => {
 	const payload: GitHubExecutionPayload = {
@@ -55,6 +94,45 @@ describe("approved dry run binding", () => {
 	const dryRun = baseExecution({
 		mode: "Dry Run",
 		idempotencyKey: computeDryRunApprovalKey(input),
+	});
+
+	test("allows an approved unchanged action and blocks revoked approval", () => {
+		const request = baseRequest({
+			status: "Approved",
+			executionIntent: "Ready for Live",
+		});
+		const selected = selectCurrentRequest(request, [request]);
+		expect(selected).toBeDefined();
+		const matches = matchesApprovedDryRun({ ...input, dryRun });
+		expect(matches).toBe(true);
+		expect(
+			evaluateActionRunnerDecision({
+				request: selected!,
+				policies: [input.policy],
+				executions: [],
+				mode: "live",
+				actionKey: input.actionKey,
+				validationNotes: matches ? [] : ["Dry run mismatch"],
+			}),
+		).toEqual({ status: "execute" });
+		expect(
+			selectCurrentRequest(request, [{ ...request, status: "Rejected" }]),
+		).toBeUndefined();
+		const changed = matchesApprovedDryRun({
+			...input,
+			dryRun,
+			payload: { ...payload, body: "changed" },
+		});
+		expect(
+			evaluateActionRunnerDecision({
+				request,
+				policies: [input.policy],
+				executions: [],
+				mode: "live",
+				actionKey: input.actionKey,
+				validationNotes: changed ? [] : ["Dry run mismatch"],
+			}),
+		).toEqual({ status: "Skipped", notes: "Dry run mismatch" });
 	});
 
 	test("accepts issue creation without a preflight", () => {
