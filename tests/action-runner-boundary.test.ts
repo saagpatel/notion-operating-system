@@ -58,6 +58,9 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			return { titlePropertyName: "Name" };
 		}
 		async createPageWithMarkdown() {
+			if (state.scenario === "batch dry edit" && !state.audited) {
+				state.request = { ...state.request, approvalReason: "edited" };
+			}
 			state.audited = true;
 			return { id: "audit", url: "synthetic" };
 		}
@@ -76,6 +79,12 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 							: "requests",
 					archived: state.scenario === "archived" && state.audited,
 					...state.request,
+					...(state.scenario === "whitespace title"
+						? { title: "Release " }
+						: {}),
+					...(state.audited && state.scenario === "approval reason changed"
+						? { approvalReason: "new reason" }
+						: {}),
 					...(state.audited && state.scenario === "incomplete requester"
 						? {
 								properties: {
@@ -280,6 +289,12 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 		};
 	},
 	evaluateActionRequestReadiness: () => [],
+	computePostDryRunReadiness: () => ({
+		executionIntent: "Ready for Live",
+		latestExecutionStatus: "Dry Run Passed",
+		providerRequestKey: "",
+		notes: [],
+	}),
 	executeGitHubAction: async (...args: unknown[]) => {
 		if (state.scenario === "token failed") throw new ProviderSetupError();
 		state.times.push(Date.now());
@@ -312,6 +327,9 @@ afterEach(() => {
 describe("outer action runner authorization revalidation", () => {
 	test.each([
 		["approved", false, false, false, false, false, false, 1],
+		["whitespace title", false, false, false, false, false, false, 1],
+		["approval reason changed", false, false, false, false, false, false, 0],
+		["batch dry edit", false, false, false, false, false, false, 0],
 		["incomplete requester", false, false, false, false, false, false, 0],
 		["changed during dispatch", false, false, false, false, false, false, 1],
 		["rejection twice", false, false, false, false, false, false, 1],
@@ -374,10 +392,11 @@ describe("outer action runner authorization revalidation", () => {
 					Approver: { type: "people", people: [{ id: "approver" }] },
 				},
 				id: "request-1",
-				title: "Synthetic",
+				title: _label === "whitespace title" ? "Release" : "Synthetic",
 				url: "synthetic",
 				status: "Approved",
-				executionIntent: "Ready for Live",
+				executionIntent:
+					_label === "batch dry edit" ? "Dry Run" : "Ready for Live",
 				latestExecutionStatus: "Dry Run Passed",
 				policyIds: ["policy-1"],
 				localProjectIds: ["project-1"],
@@ -460,7 +479,9 @@ describe("outer action runner authorization revalidation", () => {
 					preflight: preflight as never,
 				}),
 			};
-			if (_label === "rejection twice") {
+			if (_label === "batch dry edit") {
+				await runActionRunnerCommand({ mode: "dry-run" });
+			} else if (_label === "rejection twice") {
 				await runActionRunnerCommand({ mode: "live" });
 				await runActionRunnerCommand({ mode: "live" });
 			} else if (_label.startsWith("batch")) {
@@ -475,6 +496,35 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			expect(state.audited).toBe(true);
 			expect(state.dispatch).toHaveBeenCalledTimes(expected);
+			if (_label === "batch dry edit") {
+				expect(state.summary).toHaveBeenCalledWith(
+					expect.objectContaining({
+						results: [
+							expect.objectContaining({
+								requestId: "request-1",
+								status: "Failed",
+							}),
+							expect.objectContaining({
+								requestId: "request-2",
+								status: "Succeeded",
+							}),
+						],
+					}),
+					expect.anything(),
+				);
+				return;
+			}
+			if (_label === "whitespace title") {
+				expect(state.claims.size).toBe(0);
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "request-1",
+						properties: expect.objectContaining({
+							Status: { select: { name: "Executed" } },
+						}),
+					}),
+				);
+			}
 			if (_label === "batch packet failure")
 				expect(state.times[1]! - state.times[0]!).toBeGreaterThanOrEqual(25);
 			if (_label === "token failed") {

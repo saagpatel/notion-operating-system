@@ -3296,8 +3296,7 @@ export async function executeVercelRedeploy(input: {
 		return {
 			executionStatus: "Compensation Needed",
 			providerResultKey: deploymentId,
-			providerUrl:
-				normalizeVercelDeploymentUrl(body.url) || input.payload.deploymentUrl,
+			providerUrl: normalizeVercelDeploymentUrl(body.url),
 			issueNumber: 0,
 			commentId: "",
 			labelDeltaSummary: "",
@@ -3309,9 +3308,7 @@ export async function executeVercelRedeploy(input: {
 		};
 	}
 	const providerUrl =
-		normalizeVercelDeploymentUrl(body.url) ||
-		verification?.providerUrl ||
-		input.payload.deploymentUrl;
+		normalizeVercelDeploymentUrl(body.url) || verification?.providerUrl || "";
 	const reconcileStatus: GitHubReconcileStatus =
 		verification?.deploymentId === deploymentId &&
 		verification?.projectId === input.payload.projectId
