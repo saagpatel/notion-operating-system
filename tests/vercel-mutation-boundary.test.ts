@@ -59,6 +59,24 @@ test("retains accepted redeploy receipt when verification fails", async () => {
 	expect(transport).toHaveBeenCalledTimes(2);
 });
 
+test("does not attach the original deployment URL to a new receipt", async () => {
+	vi.stubEnv("VERCEL_TOKEN", "synthetic");
+	vi.stubGlobal(
+		"fetch",
+		vi
+			.fn()
+			.mockResolvedValueOnce(Response.json({ id: "accepted" }))
+			.mockRejectedValueOnce(new Error("synthetic transport failure")),
+	);
+	await expect(
+		executeVercelRedeploy({ payload: redeploy }),
+	).resolves.toMatchObject({
+		providerResultKey: "accepted",
+		providerUrl: "",
+		reconcileStatus: "Pending",
+	});
+});
+
 test("does not classify a rejected follow-up after an accepted rollback as no-write", async () => {
 	vi.stubEnv("VERCEL_TOKEN", "synthetic");
 	const transport = vi

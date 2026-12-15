@@ -145,6 +145,11 @@ function requireCompleteApprovalPeople(page: {
 
 class RequestChangedAfterExecutionError extends Error {}
 
+export function canonicalRequest(request: ActionRequestRecord) {
+	// Data-source queries trim titles, while direct page reads preserve whitespace.
+	return { ...request, title: request.title.trim() };
+}
+
 async function requireUnchangedRequest(
 	api: DirectNotionClient,
 	request: ActionRequestRecord,
@@ -167,7 +172,8 @@ async function requireUnchangedRequest(
 	]);
 	if (
 		!hydrated ||
-		JSON.stringify(toActionRequestRecord(hydrated)) !== JSON.stringify(request)
+		JSON.stringify(canonicalRequest(toActionRequestRecord(hydrated))) !==
+			JSON.stringify(canonicalRequest(request))
 	) {
 		throw new RequestChangedAfterExecutionError(
 			"Request changed during execution.",
@@ -802,6 +808,8 @@ export async function runActionRunnerCommand(
 							JSON.stringify(currentTargetConfig) ===
 								JSON.stringify(targetConfig) &&
 							current &&
+							JSON.stringify(canonicalRequest(current)) ===
+								JSON.stringify(canonicalRequest(request)) &&
 							currentPolicy &&
 							current.executionIntent === "Ready for Live" &&
 							currentPolicy.title === actionKey
@@ -1303,11 +1311,24 @@ export async function runActionRunnerCommand(
 						"Failure Notes": richTextValue(failureNotes),
 					},
 				});
-				await requireUnchangedRequest(
-					api,
-					request,
-					config.phase6Governance!.actionRequests.dataSourceId,
-				);
+				try {
+					await requireUnchangedRequest(
+						api,
+						request,
+						config.phase6Governance!.actionRequests.dataSourceId,
+					);
+				} catch (recordError) {
+					if (!(recordError instanceof RequestChangedAfterExecutionError))
+						throw recordError;
+					results.push({
+						requestId: request.id,
+						executionId: draftExecution.id,
+						status: "Failed",
+						notes:
+							"Request changed during execution. Its newer state was preserved.",
+					});
+					continue;
+				}
 				await api.updatePageProperties({
 					pageId: request.id,
 					properties: {
