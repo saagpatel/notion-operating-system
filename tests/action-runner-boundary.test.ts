@@ -82,6 +82,8 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			throw new Error("unexpected synthetic page");
 		}
 		async readPageMarkdown() {
+			if (state.scenario === "packet failed")
+				throw new Error("synthetic packet failure");
 			return { markdown: "" };
 		}
 		async patchPageMarkdown() {}
@@ -202,7 +204,8 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 	executeGitHubAction: async (...args: unknown[]) => {
 		state.dispatch(...args);
 		return {
-			executionStatus: "Succeeded",
+			executionStatus:
+				state.scenario === "no operation" ? "Skipped" : "Succeeded",
 			providerResultKey: "synthetic",
 			providerUrl: "",
 			issueNumber: 1,
@@ -241,6 +244,8 @@ describe("outer action runner authorization revalidation", () => {
 		["other success", false, false, false, false, false, false, 0],
 		["wrong parent", false, false, false, false, false, false, 0],
 		["archived", false, false, false, false, false, false, 0],
+		["packet failed", false, false, false, false, false, false, 1],
+		["no operation", false, false, false, false, false, false, 1],
 	] as const)(
 		"%s",
 		async (
@@ -347,6 +352,26 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			expect(state.audited).toBe(true);
 			expect(state.dispatch).toHaveBeenCalledTimes(expected);
+			if (_label === "packet failed") {
+				expect(state.claims.size).toBe(1);
+				expect(state.auditUpdate).toHaveBeenLastCalledWith(
+					expect.objectContaining({
+						pageId: "audit",
+						properties: expect.objectContaining({
+							Status: { select: { name: "Succeeded" } },
+						}),
+					}),
+				);
+			}
+			if (_label === "no operation") {
+				expect(state.claims.size).toBe(0);
+				expect(state.summary).toHaveBeenCalledWith(
+					expect.objectContaining({
+						results: [expect.objectContaining({ status: "Skipped" })],
+					}),
+					expect.anything(),
+				);
+			}
 			if (!expected) {
 				expect(state.summary).toHaveBeenCalledWith(
 					expect.objectContaining({
