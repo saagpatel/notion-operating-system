@@ -7,13 +7,13 @@ const require = createRequire(import.meta.url);
 const bundle = fileURLToPath(
 	new URL("../../vendor/exceljs.cjs", import.meta.url),
 );
-const excel = require(
-	import.meta.url.endsWith(".ts")
-		? require.resolve("exceljs/dist/exceljs.bare.min.js")
-		: bundle,
-) as typeof ExcelJS;
 
 export function createWorkbook(): ExcelJS.Workbook {
+	const excel = require(
+		import.meta.url.endsWith(".ts")
+			? require.resolve("exceljs/dist/exceljs.bare.min.js")
+			: bundle,
+	) as typeof ExcelJS;
 	return new excel.Workbook();
 }
 
