@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { toExternalActionExecutionRecord } from "../src/notion/local-portfolio-actuation-live.js";
 import { computeDryRunApprovalKey } from "../src/notion/actuation-approval.js";
 
 import {
@@ -36,6 +37,23 @@ describe("current live request selection", () => {
 });
 
 describe("latest linked execution", () => {
+	test("preserves same-day provider timestamps during conversion", () => {
+		const page = {
+			id: "one",
+			url: "",
+			title: "",
+			properties: {
+				"Executed At": {
+					type: "date",
+					date: { start: "2026-01-01T12:34:56Z" },
+				},
+			},
+		};
+		expect(toExternalActionExecutionRecord(page).executedAt).toBe(
+			"2026-01-01T12:34:56Z",
+		);
+	});
+
 	test("rejects older success after a newer failure regardless of query order", () => {
 		const old = baseExecution({
 			id: "old",
