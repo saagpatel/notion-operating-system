@@ -217,6 +217,7 @@ export interface CreatePageInput {
 export interface PageUpdateInput {
 	pageId: string;
 	properties?: Record<string, unknown>;
+	maxAttempts?: number;
 	recordClientErrorAsFailure?: boolean;
 }
 
@@ -224,6 +225,7 @@ export interface MarkdownPatchInput {
 	pageId: string;
 	command: "replace_content" | "update_content" | "insert_content";
 	newMarkdown?: string;
+	insertPosition?: "start" | "end";
 	contentUpdates?: ContentUpdate[];
 	maxAttempts?: number;
 	recordClientErrorAsFailure?: boolean;

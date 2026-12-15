@@ -743,6 +743,7 @@ export async function runActionDryRunCommand(
 		);
 		await api.updatePageProperties({
 			pageId: request.id,
+			maxAttempts: 1,
 			properties: {
 				"Latest Execution": relationValue([created.id]),
 				"Latest Execution Status": {
@@ -768,19 +769,19 @@ export async function runActionDryRunCommand(
 				),
 			},
 		});
-		await api.patchPageMarkdown({
-			pageId: created.id,
-			command: "update_content",
-			maxAttempts: 1,
-			contentUpdates: [
-				{
-					oldStr: markdown,
-					newStr:
-						"# Dry run invalidated\n\nThe request changed during dry run. Its newer state was preserved.",
-					replaceAllMatches: false,
-				},
-			],
-		});
+		let noticeConfirmed = true;
+		try {
+			await api.patchPageMarkdown({
+				pageId: created.id,
+				command: "insert_content",
+				insertPosition: "start",
+				maxAttempts: 1,
+				newMarkdown:
+					"> **Dry run invalidated.** The request changed during evaluation. Its newer state was preserved. The evidence below is historical.",
+			});
+		} catch {
+			noticeConfirmed = false;
+		}
 		const output = {
 			ok: false,
 			requestId: request.id,
@@ -789,6 +790,9 @@ export async function runActionDryRunCommand(
 			readyForLive: false,
 			validationNotes: [
 				"Request changed during dry run. Its newer state was preserved.",
+				...(!noticeConfirmed
+					? ["The audit notice could not be confirmed. Inspect the audit page."]
+					: []),
 			],
 		};
 		recordCommandOutputSummary(output, {

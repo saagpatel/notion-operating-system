@@ -380,6 +380,7 @@ export class DirectNotionClient implements NotionApi {
 			`/pages/${input.pageId}`,
 			{
 				method: "PATCH",
+				maxAttempts: input.maxAttempts,
 				body: {
 					properties: input.properties,
 				},
@@ -487,7 +488,7 @@ export class DirectNotionClient implements NotionApi {
 						type: "insert_content",
 						insert_content: {
 							content: input.newMarkdown ?? "",
-							position: { type: "end" },
+							position: { type: input.insertPosition ?? "end" },
 						},
 					}
 				: input.command === "replace_content"
