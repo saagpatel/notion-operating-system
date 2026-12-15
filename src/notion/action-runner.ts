@@ -62,6 +62,7 @@ import {
 	type GitHubReconcileStatus,
 	type GitHubResponseClassification,
 	ProviderSetupError,
+	ProviderRejectionError,
 	SUPPORTED_ACTION_KEYS,
 	type ExternalActionExecutionRecord,
 } from "./local-portfolio-actuation.js";
@@ -119,6 +120,28 @@ export function matchesApprovedDryRun(input: {
 		run.provider === input.payload.provider &&
 		run.idempotencyKey === computeDryRunApprovalKey(input),
 	);
+}
+
+function outcomeProperties(
+	result: GitHubExecutionResult,
+	status: string,
+	notes: string,
+) {
+	return {
+		Status: { select: { name: status } },
+		"Provider Result Key": richTextValue(result.providerResultKey),
+		"Provider URL": { url: result.providerUrl || null },
+		"Issue Number": { number: result.issueNumber || null },
+		"Comment ID": richTextValue(result.commentId),
+		"Label Delta Summary": richTextValue(result.labelDeltaSummary),
+		"Assignee Delta Summary": richTextValue(result.assigneeDeltaSummary),
+		"Response Classification": {
+			select: { name: result.responseClassification },
+		},
+		"Reconcile Status": { select: { name: result.reconcileStatus } },
+		"Response Summary": richTextValue(result.responseSummary),
+		"Failure Notes": richTextValue(notes),
+	};
 }
 
 export function selectCurrentRequest(
@@ -928,29 +951,11 @@ export async function runActionRunnerCommand(
 							: "Succeeded";
 				await api.updatePageProperties({
 					pageId: draftExecution.id,
-					properties: {
-						Status: { select: { name: finalStatus } },
-						"Provider Result Key": richTextValue(
-							providerResult.providerResultKey,
-						),
-						"Provider URL": { url: providerResult.providerUrl || null },
-						"Issue Number": { number: providerResult.issueNumber || null },
-						"Comment ID": richTextValue(providerResult.commentId),
-						"Label Delta Summary": richTextValue(
-							providerResult.labelDeltaSummary,
-						),
-						"Assignee Delta Summary": richTextValue(
-							providerResult.assigneeDeltaSummary,
-						),
-						"Response Classification": {
-							select: { name: providerResult.responseClassification },
-						},
-						"Reconcile Status": {
-							select: { name: providerResult.reconcileStatus },
-						},
-						"Response Summary": richTextValue(providerResult.responseSummary),
-						"Failure Notes": richTextValue(validationNotes.join(" ")),
-					},
+					properties: outcomeProperties(
+						providerResult,
+						finalStatus,
+						validationNotes.join(" "),
+					),
 				});
 				if (mode === "live" && providerResult.executionStatus === "Succeeded") {
 					await api.updatePageProperties({
@@ -1111,13 +1116,22 @@ export async function runActionRunnerCommand(
 				if (
 					mode === "live" &&
 					retainClaim &&
-					error instanceof ProviderSetupError
+					(error instanceof ProviderSetupError ||
+						error instanceof ProviderRejectionError)
 				) {
 					await api.updatePageProperties({
 						pageId: draftExecution.id,
 						properties: {
 							Status: { select: { name: "Failed" } },
-							"Response Classification": { select: { name: "Auth Failure" } },
+							"Response Classification": {
+								select: {
+									name:
+										error instanceof ProviderRejectionError
+											? error.classification
+											: classifyActionRunnerFailure(error)
+													.failureClassification,
+								},
+							},
 							"Reconcile Status": { select: { name: "Not Needed" } },
 							"Failure Notes": richTextValue(error.message),
 						},
@@ -1136,37 +1150,65 @@ export async function runActionRunnerCommand(
 					// claim until the operator reconciles any incomplete writes.
 					await api.updatePageProperties({
 						pageId: draftExecution.id,
-						properties: {
-							Status: {
-								select: {
-									name:
-										observedProviderResult?.executionStatus ??
-										"Compensation Needed",
+						properties: observedProviderResult
+							? outcomeProperties(
+									observedProviderResult,
+									observedProviderResult.executionStatus,
+									"Provider outcome or subsequent recording requires reconciliation.",
+								)
+							: {
+									Status: { select: { name: "Compensation Needed" } },
+									"Response Classification": {
+										select: { name: "Transient Failure" },
+									},
+									"Reconcile Status": { select: { name: "Pending" } },
+									"Failure Notes": richTextValue(
+										"Provider outcome requires reconciliation.",
+									),
 								},
-							},
-							"Response Classification": {
-								select: {
-									name:
-										observedProviderResult?.responseClassification ??
-										"Transient Failure",
-								},
-							},
-							"Provider Result Key": richTextValue(
-								observedProviderResult?.providerResultKey ?? "",
-							),
-							"Provider URL": {
-								url: observedProviderResult?.providerUrl || null,
-							},
-							"Reconcile Status": {
-								select: {
-									name: observedProviderResult?.reconcileStatus ?? "Pending",
-								},
-							},
-							"Failure Notes": richTextValue(
-								"Provider outcome or subsequent recording requires reconciliation.",
-							),
-						},
 					});
+					if (!observedProviderResult) {
+						// Clear live intent only if this request still points to the reviewed dry run.
+						const currentPage = await api.retrievePageState(request.id);
+						if (
+							!currentPage.archived &&
+							currentPage.parentDataSourceId
+								?.replace(/-/g, "")
+								.toLowerCase() ===
+								config
+									.phase6Governance!.actionRequests.dataSourceId.replace(
+										/-/g,
+										"",
+									)
+									.toLowerCase()
+						) {
+							const [hydrated] = await hydrateCompleteRelationProperties(api, [
+								currentPage as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef,
+							]);
+							if (hydrated) {
+								const current = toActionRequestRecord(hydrated);
+								if (
+									current.executionIntent === "Ready for Live" &&
+									JSON.stringify(current.latestExecutionIds) ===
+										JSON.stringify(request.latestExecutionIds)
+								) {
+									await api.updatePageProperties({
+										pageId: request.id,
+										properties: {
+											"Latest Execution": relationValue([draftExecution.id]),
+											"Latest Execution Status": {
+												select: { name: "Problem" },
+											},
+											"Execution Intent": { select: { name: "Dry Run" } },
+											"Execution Notes": richTextValue(
+												"Provider outcome is uncertain. Reconcile the linked execution before retrying.",
+											),
+										},
+									});
+								}
+							}
+						}
+					}
 					results.push({
 						requestId: request.id,
 						executionId: draftExecution.id,
