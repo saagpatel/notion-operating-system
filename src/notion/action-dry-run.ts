@@ -539,7 +539,7 @@ export async function runActionDryRunCommand(
 	const payload = preparation.payload;
 	const preflight = preparation.preflight;
 	const idempotencyKey =
-		target && payload && preflight
+		target && payload
 			? computeDryRunApprovalKey({
 					requestId: request.id,
 					actionKey,

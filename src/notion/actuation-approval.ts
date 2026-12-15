@@ -29,6 +29,12 @@ export function computeDryRunApprovalKey(input: {
 			? {
 					title: preflight.titleWillChange,
 					body: preflight.bodyWillChange,
+					previousTitle: preflight.titleWillChange
+						? (preflight.issueSnapshot?.title ?? null)
+						: null,
+					previousBody: preflight.bodyWillChange
+						? (preflight.issueSnapshot?.body ?? null)
+						: null,
 					labels: [...preflight.labelsToAdd].sort(),
 					assignees: [...preflight.assigneesToAdd].sort(),
 				}
@@ -51,10 +57,8 @@ export function computeDryRunApprovalKey(input: {
 					defaultExpiryHours: policy.defaultExpiryHours,
 					allowedSources: [...policy.allowedSources].sort(),
 				},
-				projectName:
-					input.payload.provider === "Vercel"
-						? input.payload.projectName
-						: null,
+				vercelPayload:
+					input.payload.provider === "Vercel" ? input.payload : null,
 				mutation,
 			}),
 		)

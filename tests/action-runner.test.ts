@@ -57,6 +57,15 @@ describe("approved dry run binding", () => {
 		idempotencyKey: computeDryRunApprovalKey(input),
 	});
 
+	test("accepts issue creation without a preflight", () => {
+		const noPreflight = { ...input, preflight: undefined };
+		const run = {
+			...dryRun,
+			idempotencyKey: computeDryRunApprovalKey(noPreflight),
+		};
+		expect(matchesApprovedDryRun({ ...noPreflight, dryRun: run })).toBe(true);
+	});
+
 	test("accepts the matching successful dry run", () => {
 		expect(matchesApprovedDryRun({ ...input, dryRun })).toBe(true);
 	});
@@ -96,6 +105,55 @@ describe("approved dry run binding", () => {
 				preflight: { ...preflight, bodyWillChange: true },
 			}),
 		).toBe(false);
+		const snapshot = {
+			issueNumber: 1,
+			title: "old title",
+			body: "old body",
+			labels: [],
+			assignees: [],
+			isPullRequest: false,
+			providerUrl: "",
+		};
+		const observed = {
+			...preflight,
+			bodyWillChange: true,
+			issueSnapshot: snapshot,
+		};
+		const observedRun = {
+			...dryRun,
+			idempotencyKey: computeDryRunApprovalKey({
+				...input,
+				preflight: observed,
+			}),
+		};
+		expect(
+			matchesApprovedDryRun({
+				...input,
+				dryRun: observedRun,
+				preflight: observed,
+			}),
+		).toBe(true);
+		expect(
+			matchesApprovedDryRun({
+				...input,
+				dryRun: observedRun,
+				preflight: {
+					...observed,
+					issueSnapshot: { ...snapshot, body: "edited body" },
+				},
+			}),
+		).toBe(false);
+		expect(
+			matchesApprovedDryRun({
+				...input,
+				dryRun: observedRun,
+				preflight: {
+					...observed,
+					issueSnapshot: { ...snapshot, title: "edited title" },
+				},
+			}),
+		).toBe(false);
+
 		expect(
 			matchesApprovedDryRun({
 				...input,
@@ -139,6 +197,13 @@ describe("approved dry run binding", () => {
 			idempotencyKey: computeDryRunApprovalKey(original),
 		});
 		expect(matchesApprovedDryRun({ ...original, dryRun: run })).toBe(true);
+		expect(
+			matchesApprovedDryRun({
+				...original,
+				dryRun: run,
+				payload: { ...vercel, deploymentUrl: "https://changed.example" },
+			}),
+		).toBe(false);
 		expect(
 			matchesApprovedDryRun({
 				...original,
