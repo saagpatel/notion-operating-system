@@ -1,10 +1,11 @@
+import { readWorkbook } from "../workbooks/file-workbook.js";
 import { execFileSync } from "node:child_process";
 import { type Dirent, type Stats, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
 
 const PROJECTS_ROOT =
 	process.env["PROJECTS_ROOT"] ?? path.join(homedir(), "Projects");
@@ -796,8 +797,7 @@ async function loadParsedSources(): Promise<ParsedSources> {
 }
 
 async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
-	const workbook = new ExcelJS.Workbook();
-	await workbook.xlsx.readFile(WORKBOOK_PATH);
+	const workbook = await readWorkbook(WORKBOOK_PATH);
 	const worksheet = workbook.getWorksheet("Projects");
 	if (!worksheet) {
 		return new Map();
