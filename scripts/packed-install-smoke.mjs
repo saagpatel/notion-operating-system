@@ -53,6 +53,12 @@ async function run() {
 			"--input-type=module",
 			"-e",
 			[
+				"const { createRequire } = await import('node:module');",
+				"const { resolve } = await import('node:path');",
+				"const packageRequire = createRequire(resolve('node_modules/notion-operating-system/package.json'));",
+				"const excelRequire = createRequire(packageRequire.resolve('exceljs'));",
+				"const unzipper = excelRequire('unzipper/package.json');",
+				"if (unzipper.version !== '0.12.5') throw new Error('unexpected unzipper version: ' + unzipper.version);",
 				"const core = await import('notion-operating-system');",
 				"if (!('Publisher' in core) || !('loadRuntimeConfig' in core)) throw new Error('missing core exports');",
 				"const advanced = await import('notion-operating-system/advanced');",
