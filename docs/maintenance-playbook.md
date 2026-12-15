@@ -155,12 +155,13 @@ npm run sandbox:smoke
 If the doctor or sandbox smoke path reports token overlap, target overlap, path masking, or mixed-result failures you do not understand, fix the sandbox state first instead of continuing to the primary profile.
 
 
-### ExcelJS unzipper override
+### Workbook dependency and packaging
 
-ExcelJS 4.4.0 declares unzipper 0.10.x. The scoped override to 0.12.5
-addresses the high-severity advisory. The supported application paths use
-workbook.xlsx.readFile and writeFile, which use JSZip. Synthetic file
-round-trip and corrupt-file tests cover those paths. ExcelJS streaming
-WorkbookReader was observed to fail with the override and is outside the
-current application paths. Reassess the override before introducing streaming
-workbook consumers or when an upstream ExcelJS fix becomes available.
+ExcelJS 4.4.0 is a development dependency. The build copies the official
+bare browser bundle and its MIT license to the distribution. The file
+adapter uses the buffer APIs for workbook reads and writes. This keeps
+unzipper out of consumer installations while the scoped override patches
+the development dependency tree. The application does not expose streaming
+workbook APIs. A synthetic compatibility check covers file round-trips,
+styles, formulas and corrupt input rejection. Reassess the bundle when
+upgrading ExcelJS.

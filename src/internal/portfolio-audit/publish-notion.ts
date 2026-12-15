@@ -1,3 +1,4 @@
+import { readWorkbook } from "../../workbooks/file-workbook.js";
 // Internal historical utility. Kept for compatibility scripts, not the shared operator surface.
 import "../../config/load-default-env.js";
 
@@ -6,7 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import type { Client } from "@notionhq/client";
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
 import { DirectNotionClient } from "../../notion/direct-notion-client.js";
 import { createNotionSdkClient } from "../../notion/notion-sdk.js";
 import { AppError, toErrorMessage } from "../../utils/errors.js";
@@ -284,8 +285,7 @@ async function discoverProjects(): Promise<InventoryProject[]> {
 }
 
 async function loadWorkbookRows(): Promise<CanonicalWorkbookRow[]> {
-	const workbook = new ExcelJS.Workbook();
-	await workbook.xlsx.readFile(WORKBOOK_PATH);
+	const workbook = await readWorkbook(WORKBOOK_PATH);
 
 	const worksheet = workbook.getWorksheet("Projects");
 	if (!worksheet) {
