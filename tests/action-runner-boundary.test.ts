@@ -34,6 +34,7 @@ const state = vi.hoisted(() => ({
 	packet: vi.fn(),
 	patch: vi.fn(),
 	markdown: "",
+	auditMarkdown: "",
 }));
 
 vi.mock("../src/notion/live-action-claim.js", () => ({
@@ -42,6 +43,12 @@ vi.mock("../src/notion/live-action-claim.js", () => ({
 		state.claims.add(key);
 		return {
 			release: async () => {
+				if (
+					state.scenario === "batch release fails" &&
+					state.dispatch.mock.calls.length === 1
+				) {
+					throw new Error("synthetic claim release failure");
+				}
 				state.claims.delete(key);
 			},
 		};
@@ -70,7 +77,8 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		async retrieveDataSource() {
 			return { titlePropertyName: "Name" };
 		}
-		async createPageWithMarkdown() {
+		async createPageWithMarkdown(input: { markdown: string }) {
+			state.auditMarkdown = input.markdown;
 			if (state.scenario === "batch dry incomplete" && !state.audited) {
 				state.request = {
 					...state.request,
@@ -153,11 +161,15 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			return { markdown: "" };
 		}
 		async patchPageMarkdown(input: {
+			pageId: string;
 			command: string;
 			newMarkdown?: string;
 			contentUpdates?: Array<{ oldStr: string; newStr: string }>;
 		}) {
 			state.patch(input);
+			if (input.pageId === "audit" && input.command === "insert_content") {
+				state.auditMarkdown = input.newMarkdown + "\n\n" + state.auditMarkdown;
+			}
 			if (!state.scenario.includes("packet interleave")) return;
 			state.markdown = state.markdown.replace(
 				"Original paragraph",
@@ -351,6 +363,7 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 			assigneesToAdd: [],
 		};
 	},
+	describeGitHubActionPreflight: () => ["synthetic preflight evidence"],
 	evaluateActionRequestReadiness: () => [],
 	computePostDryRunReadiness: () => ({
 		executionIntent: "Ready for Live",
@@ -415,6 +428,7 @@ describe("outer action runner authorization revalidation", () => {
 		["standalone paginated", false, false, false, false, false, false, 0],
 		["dry paginated", false, false, false, false, false, false, 0],
 		["batch second read fails", false, false, false, false, false, false, 1],
+		["batch release fails", false, false, false, false, false, false, 2],
 		["runner packet interleave", false, false, false, false, false, false, 1],
 		[
 			"standalone packet interleave",
@@ -678,20 +692,23 @@ describe("outer action runner authorization revalidation", () => {
 				expect(state.patch).toHaveBeenCalledWith(
 					expect.objectContaining({
 						pageId: "audit",
-						command: "update_content",
-						contentUpdates: [
-							expect.objectContaining({
-								newStr: expect.stringContaining("Dry run invalidated"),
-							}),
-						],
+						command: "insert_content",
+						insertPosition: "start",
+						newMarkdown: expect.stringContaining("Dry run invalidated"),
 					}),
 				);
+				expect(state.auditMarkdown).toContain("Payload Preview");
+				expect(state.auditMarkdown).toContain("synthetic preflight evidence");
+				expect(
+					state.auditMarkdown.startsWith("> **Dry run invalidated.**"),
+				).toBe(true);
 				return;
 			}
 			if (_label === "standalone approved") {
 				expect(state.auditUpdate).toHaveBeenCalledWith(
 					expect.objectContaining({
 						pageId: "request-1",
+						maxAttempts: 1,
 						properties: expect.objectContaining({
 							"Execution Intent": { select: { name: "Ready for Live" } },
 						}),
@@ -738,7 +755,15 @@ describe("outer action runner authorization revalidation", () => {
 					}),
 				);
 			}
-			if (_label === "batch packet failure")
+			if (_label === "approved") {
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "request-1",
+						maxAttempts: 1,
+					}),
+				);
+			}
+			if (_label === "batch packet failure" || _label === "batch release fails")
 				expect(state.times[1]! - state.times[0]!).toBeGreaterThanOrEqual(25);
 			if (_label === "token failed") {
 				expect(state.claims.size).toBe(0);

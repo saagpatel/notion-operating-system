@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { writeManagedActuationPacket } from "../src/notion/actuation-managed-packet.js";
 import { DirectNotionClient } from "../src/notion/direct-notion-client.js";
 import { hydrateCompleteRelationProperties } from "../src/notion/local-portfolio-control-tower-live.js";
@@ -8,6 +8,80 @@ import { requireUnchangedRequest } from "../src/notion/action-request-snapshot.j
 const start = "<!-- codex:notion-actuation-packet:start -->";
 const end = "<!-- codex:notion-actuation-packet:end -->";
 const section = `${start}\nnew packet\n${end}`;
+
+afterEach(() => vi.unstubAllGlobals());
+
+test("rejects ambiguous markers before any section write", async () => {
+	const patchPageMarkdown = vi.fn();
+	for (const markdown of [
+		`${start}\nUser paragraph\n${start}\nold packet\n${end}`,
+		`${start}\nfirst\n${end}\nUser paragraph\n${start}\nsecond\n${end}`,
+		`${end}\nUser paragraph\n${start}`,
+	]) {
+		await expect(
+			writeManagedActuationPacket({
+				api: {
+					readPageMarkdown: async () => ({ markdown }),
+					patchPageMarkdown,
+				} as never,
+				pageId: "page",
+				section,
+			}),
+		).rejects.toThrow("ambiguous or incomplete");
+	}
+	expect(patchPageMarkdown).not.toHaveBeenCalled();
+});
+
+test("updates a single escaped packet without changing surrounding content", async () => {
+	const old = `${start}\nold packet\n${end}`
+		.replace(/:/g, "\\:")
+		.replace(/</g, "\\<")
+		.replace(/>/g, "\\>");
+	const patchPageMarkdown = vi.fn();
+	await writeManagedActuationPacket({
+		api: {
+			readPageMarkdown: async () => ({ markdown: "User text\n\n" + old }),
+			patchPageMarkdown,
+		} as never,
+		pageId: "page",
+		section,
+	});
+	expect(patchPageMarkdown).toHaveBeenCalledWith(
+		expect.objectContaining({
+			command: "update_content",
+			contentUpdates: [
+				{ oldStr: old, newStr: section, replaceAllMatches: false },
+			],
+		}),
+	);
+});
+
+test("a guarded request write never retries after a rate limit and withdrawal", async () => {
+	let withdrawn = false;
+	const transport = vi.fn(async () => {
+		if (!withdrawn) {
+			withdrawn = true;
+			return Response.json({ message: "rate limited" }, { status: 429 });
+		}
+		return Response.json({
+			id: "11111111111141118111111111111111",
+			url: "synthetic",
+		});
+	});
+	vi.stubGlobal("fetch", transport);
+	const api = new DirectNotionClient("synthetic");
+	await expect(
+		api.updatePageProperties({
+			pageId: "11111111111141118111111111111111",
+			maxAttempts: 1,
+			properties: {
+				"Execution Intent": { select: { name: "Ready for Live" } },
+			},
+		}),
+	).rejects.toThrow();
+	expect(withdrawn).toBe(true);
+	expect(transport).toHaveBeenCalledTimes(1);
+});
 
 test("inserts the first packet without replacing page content", async () => {
 	const patchPageMarkdown = vi.fn();

@@ -1061,6 +1061,7 @@ export async function runActionRunnerCommand(
 				if (mode === "live" && providerResult.executionStatus === "Succeeded") {
 					await api.updatePageProperties({
 						pageId: request.id,
+						maxAttempts: 1,
 						properties: {
 							Status: { select: { name: "Executed" } },
 							"Latest Execution": relationValue([draftExecution.id]),
@@ -1081,6 +1082,7 @@ export async function runActionRunnerCommand(
 				} else if (mode === "live") {
 					await api.updatePageProperties({
 						pageId: request.id,
+						maxAttempts: 1,
 						properties: {
 							"Latest Execution": relationValue([draftExecution.id]),
 							"Latest Execution Status": {
@@ -1099,6 +1101,7 @@ export async function runActionRunnerCommand(
 				} else {
 					await api.updatePageProperties({
 						pageId: request.id,
+						maxAttempts: 1,
 						properties: {
 							"Latest Execution": relationValue([draftExecution.id]),
 							"Latest Execution Status": {
@@ -1250,6 +1253,7 @@ export async function runActionRunnerCommand(
 					}
 					await api.updatePageProperties({
 						pageId: request.id,
+						maxAttempts: 1,
 						properties: {
 							"Latest Execution": relationValue([draftExecution.id]),
 							"Latest Execution Status": { select: { name: "Problem" } },
@@ -1297,6 +1301,7 @@ export async function runActionRunnerCommand(
 							);
 							await api.updatePageProperties({
 								pageId: request.id,
+								maxAttempts: 1,
 								properties: {
 									"Latest Execution": relationValue([draftExecution.id]),
 									"Latest Execution Status": { select: { name: "Problem" } },
@@ -1420,6 +1425,7 @@ export async function runActionRunnerCommand(
 				);
 				await api.updatePageProperties({
 					pageId: request.id,
+					maxAttempts: 1,
 					properties: {
 						"Latest Execution": relationValue([draftExecution.id]),
 						"Latest Execution Status": { select: { name: "Problem" } },
@@ -1437,9 +1443,12 @@ export async function runActionRunnerCommand(
 				});
 			}
 		} finally {
-			if (claim && !retainClaim) await claim.release();
-			if (mode === "live" && attemptedProvider) {
-				await delay(phase7.runnerLimits.minSecondsBetweenWrites * 1000);
+			try {
+				if (claim && !retainClaim) await claim.release();
+			} finally {
+				if (mode === "live" && attemptedProvider) {
+					await delay(phase7.runnerLimits.minSecondsBetweenWrites * 1000);
+				}
 			}
 		}
 	};
