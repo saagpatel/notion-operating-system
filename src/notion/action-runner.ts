@@ -1,3 +1,4 @@
+import { writeManagedActuationPacket } from "./actuation-managed-packet.js";
 import {
 	canonicalRequest,
 	requireCompleteApprovalPeople,
@@ -23,7 +24,6 @@ import {
 	richTextValue,
 	titleValue,
 } from "./local-portfolio-control-tower-live.js";
-import { mergeManagedSection } from "./local-portfolio-execution.js";
 import { toExternalSignalSourceRecord } from "./local-portfolio-external-signals-live.js";
 import type {
 	ActionPolicyRecord,
@@ -74,9 +74,6 @@ import {
 } from "./local-portfolio-actuation.js";
 import { toExternalActionExecutionRecord } from "./local-portfolio-actuation-live.js";
 import { AppError, toErrorMessage } from "../utils/errors.js";
-
-const ACTUATION_PACKET_START = "<!-- codex:notion-actuation-packet:start -->";
-const ACTUATION_PACKET_END = "<!-- codex:notion-actuation-packet:end -->";
 
 export interface ActionRunnerResult {
 	requestId: string;
@@ -345,24 +342,24 @@ export async function runActionRunnerCommand(
 
 	const results: ActionRunnerResult[] = [];
 
-	for (const candidate of requests) {
+	const processCandidate = async (candidate: ActionRequestRecord) => {
 		// Refresh authorization inputs for each live action after any earlier batch work.
 		const refreshed =
 			mode === "live"
 				? await Promise.all([
 						fetchAllPages(
 							sdk,
-							config.phase6Governance.actionRequests.dataSourceId,
+							config.phase6Governance!.actionRequests.dataSourceId,
 							requestSchema.titlePropertyName,
 						),
 						fetchAllPages(
 							sdk,
-							config.phase6Governance.policies.dataSourceId,
+							config.phase6Governance!.policies.dataSourceId,
 							policySchema.titlePropertyName,
 						),
 						fetchAllPages(
 							sdk,
-							config.phase5ExternalSignals.sources.dataSourceId,
+							config.phase5ExternalSignals!.sources.dataSourceId,
 							sourceSchema.titlePropertyName,
 						),
 						fetchAllPages(
@@ -372,24 +369,25 @@ export async function runActionRunnerCommand(
 						),
 					])
 				: undefined;
+		const selectedPages = await hydrateCompleteRelationProperties(
+			api,
+			(refreshed?.[0] ?? requestPages).filter(
+				(page) => page.id === candidate.id,
+			),
+		);
 		const request = refreshed
 			? selectCurrentRequest(
 					candidate,
-					(
-						await hydrateCompleteRelationProperties(
-							api,
-							refreshed[0].filter((page) => page.id === candidate.id),
-						)
-					).map((page) => toActionRequestRecord(page)),
+					selectedPages.map(toActionRequestRecord),
 				)
-			: candidate;
+			: selectedPages.map(toActionRequestRecord)[0];
 		if (!request) {
 			results.push({
 				requestId: candidate.id,
 				status: "Skipped",
 				notes: "Request is missing or approval was revoked.",
 			});
-			continue;
+			return;
 		}
 		const policies = refreshed
 			? refreshed[1].map((page) => toActionPolicyRecord(page))
@@ -415,7 +413,7 @@ export async function runActionRunnerCommand(
 				status: "Skipped",
 				notes: baselineDecision.notes,
 			});
-			continue;
+			return;
 		}
 		const actionKey = policy!.title as ActuationActionKey;
 		const latestDryRun = latestLinkedDryRun(request, executions);
@@ -469,7 +467,7 @@ export async function runActionRunnerCommand(
 				status: "Skipped",
 				notes: toErrorMessage(error),
 			});
-			continue;
+			return;
 		}
 
 		const validationNotes = evaluateActionRequestReadiness({
@@ -532,7 +530,7 @@ export async function runActionRunnerCommand(
 				status: "Skipped",
 				notes: decision.notes,
 			});
-			continue;
+			return;
 		}
 
 		const claim =
@@ -543,7 +541,7 @@ export async function runActionRunnerCommand(
 				status: "Skipped",
 				notes: "A local live-action claim is held. Reconcile before retrying.",
 			});
-			continue;
+			return;
 		}
 		let retainClaim = false;
 		let attemptedProvider = false;
@@ -669,7 +667,7 @@ export async function runActionRunnerCommand(
 						};
 						const latestRequestPage = await readPage(
 							request.id,
-							config.phase6Governance.actionRequests.dataSourceId,
+							config.phase6Governance!.actionRequests.dataSourceId,
 						);
 						requireCompleteApprovalPeople(latestRequestPage);
 						const [freshRequestPage] = await hydrateCompleteRelationProperties(
@@ -704,7 +702,7 @@ export async function runActionRunnerCommand(
 							]);
 						const finalRequestPage = await readPage(
 							request.id,
-							config.phase6Governance.actionRequests.dataSourceId,
+							config.phase6Governance!.actionRequests.dataSourceId,
 						);
 						requireCompleteApprovalPeople(finalRequestPage);
 						const [finalHydrated] = await hydrateCompleteRelationProperties(
@@ -863,7 +861,7 @@ export async function runActionRunnerCommand(
 								status: "Failed",
 								notes: "Authorization changed before dispatch.",
 							});
-							continue;
+							return;
 						}
 					}
 				} catch {
@@ -886,7 +884,7 @@ export async function runActionRunnerCommand(
 						status: "Failed",
 						notes: "Authorization revalidation failed before dispatch.",
 					});
-					continue;
+					return;
 				}
 				const postDryRun =
 					mode === "dry-run"
@@ -973,6 +971,12 @@ export async function runActionRunnerCommand(
 					config.phase6Governance!.actionRequests.dataSourceId,
 				);
 				await updateActuationPacket({
+					beforeWrite: () =>
+						requireUnchangedRequest(
+							api,
+							request,
+							config.phase6Governance!.actionRequests.dataSourceId,
+						),
 					api,
 					request:
 						mode === "live" && providerResult.executionStatus === "Succeeded"
@@ -1163,6 +1167,12 @@ export async function runActionRunnerCommand(
 							config.phase6Governance!.actionRequests.dataSourceId,
 						);
 						await updateActuationPacket({
+							beforeWrite: () =>
+								requireUnchangedRequest(
+									api,
+									request,
+									config.phase6Governance!.actionRequests.dataSourceId,
+								),
 							api,
 							request: {
 								...request,
@@ -1236,7 +1246,7 @@ export async function runActionRunnerCommand(
 							notes:
 								"Request changed; failed execution requires reconciliation.",
 						});
-						continue;
+						return;
 					}
 					await api.updatePageProperties({
 						pageId: request.id,
@@ -1254,7 +1264,7 @@ export async function runActionRunnerCommand(
 						status: "Failed",
 						notes: error.message,
 					});
-					continue;
+					return;
 				}
 				if (mode === "live" && retainClaim) {
 					// Preserve the provider outcome even if recording it failed. Keep the
@@ -1308,7 +1318,7 @@ export async function runActionRunnerCommand(
 						notes:
 							"Provider outcome or subsequent recording requires reconciliation. Inspect the audit and request updates before retrying.",
 					});
-					continue;
+					return;
 				}
 				const { failureNotes, failureClassification } =
 					classifyActionRunnerFailure(error);
@@ -1338,20 +1348,16 @@ export async function runActionRunnerCommand(
 						notes:
 							"Request changed during execution. Its newer state was preserved.",
 					});
-					continue;
+					return;
 				}
-				await api.updatePageProperties({
-					pageId: request.id,
-					properties: {
-						"Latest Execution": relationValue([draftExecution.id]),
-						"Latest Execution Status": { select: { name: "Problem" } },
-						"Execution Intent": { select: { name: "Dry Run" } },
-						"Execution Notes": richTextValue(
-							`Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${failureNotes}`,
-						),
-					},
-				});
+
 				await updateActuationPacket({
+					beforeWrite: () =>
+						requireUnchangedRequest(
+							api,
+							request,
+							config.phase6Governance!.actionRequests.dataSourceId,
+						),
 					api,
 					request: {
 						...request,
@@ -1407,6 +1413,22 @@ export async function runActionRunnerCommand(
 					idempotencyKey,
 					validationNotes: [failureNotes],
 				});
+				await requireUnchangedRequest(
+					api,
+					request,
+					config.phase6Governance!.actionRequests.dataSourceId,
+				);
+				await api.updatePageProperties({
+					pageId: request.id,
+					properties: {
+						"Latest Execution": relationValue([draftExecution.id]),
+						"Latest Execution Status": { select: { name: "Problem" } },
+						"Execution Intent": { select: { name: "Dry Run" } },
+						"Execution Notes": richTextValue(
+							`Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${failureNotes}`,
+						),
+					},
+				});
 				results.push({
 					requestId: request.id,
 					executionId: draftExecution.id,
@@ -1418,6 +1440,27 @@ export async function runActionRunnerCommand(
 			if (claim && !retainClaim) await claim.release();
 			if (mode === "live" && attemptedProvider) {
 				await delay(phase7.runnerLimits.minSecondsBetweenWrites * 1000);
+			}
+		}
+	};
+	for (const candidate of requests) {
+		try {
+			await processCandidate(candidate);
+		} catch {
+			const existing = results.find(
+				(result) => result.requestId === candidate.id,
+			);
+			if (existing) {
+				existing.status = "Failed";
+				existing.notes =
+					"Request processing or claim cleanup failed. Inspect the execution before retrying.";
+			} else {
+				results.push({
+					requestId: candidate.id,
+					status: "Failed",
+					notes:
+						"Request processing failed. Inspect any execution record before retrying.",
+				});
 			}
 		}
 	}
@@ -1442,6 +1485,7 @@ export async function runActionRunnerCommand(
 }
 
 async function updateActuationPacket(input: {
+	beforeWrite: () => Promise<void>;
 	api: DirectNotionClient;
 	request: ReturnType<typeof toActionRequestRecord>;
 	payload:
@@ -1459,7 +1503,6 @@ async function updateActuationPacket(input: {
 	idempotencyKey: string;
 	validationNotes: string[];
 }): Promise<void> {
-	const markdown = await input.api.readPageMarkdown(input.request.id);
 	const section = renderActuationPacketSection({
 		request: {
 			...input.request,
@@ -1476,19 +1519,12 @@ async function updateActuationPacket(input: {
 		validationNotes: input.validationNotes,
 		idempotencyKey: input.idempotencyKey,
 	});
-	const updated = mergeManagedSection(
-		markdown.markdown,
+	await writeManagedActuationPacket({
+		api: input.api,
+		pageId: input.request.id,
 		section,
-		ACTUATION_PACKET_START,
-		ACTUATION_PACKET_END,
-	);
-	if (updated !== markdown.markdown) {
-		await input.api.patchPageMarkdown({
-			pageId: input.request.id,
-			command: "replace_content",
-			newMarkdown: updated,
-		});
-	}
+		beforeWrite: input.beforeWrite,
+	});
 }
 
 function delay(ms: number): Promise<void> {

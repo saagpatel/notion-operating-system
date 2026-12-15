@@ -32,6 +32,8 @@ const state = vi.hoisted(() => ({
 	scenario: "",
 	preflight: vi.fn(),
 	packet: vi.fn(),
+	patch: vi.fn(),
+	markdown: "",
 }));
 
 vi.mock("../src/notion/live-action-claim.js", () => ({
@@ -56,6 +58,15 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 }));
 vi.mock("../src/notion/direct-notion-client.js", () => ({
 	DirectNotionClient: class {
+		async retrievePagePropertyItems() {
+			return {
+				relationIds: [
+					"11111111111141118111111111111111",
+					"22222222222242228222222222222222",
+				],
+				hasMore: false,
+			};
+		}
 		async retrieveDataSource() {
 			return { titlePropertyName: "Name" };
 		}
@@ -133,13 +144,35 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			throw new Error("unexpected synthetic page");
 		}
 		async readPageMarkdown(id: string) {
+			if (state.scenario.includes("packet interleave"))
+				return { markdown: state.markdown };
 			if (state.scenario === "batch packet failure" && id === "request-1")
 				throw new Error("synthetic packet failure");
 			if (state.scenario === "packet failed")
 				throw new Error("synthetic packet failure");
 			return { markdown: "" };
 		}
-		async patchPageMarkdown() {}
+		async patchPageMarkdown(input: {
+			command: string;
+			newMarkdown?: string;
+			contentUpdates?: Array<{ oldStr: string; newStr: string }>;
+		}) {
+			state.patch(input);
+			if (!state.scenario.includes("packet interleave")) return;
+			state.markdown = state.markdown.replace(
+				"Original paragraph",
+				"Edited paragraph",
+			);
+			if (input.command === "update_content") {
+				for (const update of input.contentUpdates ?? []) {
+					state.markdown = state.markdown.replace(update.oldStr, update.newStr);
+				}
+			} else if (input.command === "insert_content") {
+				state.markdown += "\n\n" + input.newMarkdown;
+			} else {
+				throw new Error("Full-page replacement is forbidden.");
+			}
+		}
 		async updatePageProperties(input: unknown) {
 			state.auditUpdate(input);
 			if (
@@ -202,6 +235,13 @@ vi.mock(
 			typeof import("../src/notion/local-portfolio-control-tower-live.js")
 		>()),
 		fetchAllPages: async (_sdk: unknown, id: string) => {
+			if (
+				state.scenario === "batch second read fails" &&
+				state.dispatch.mock.calls.length &&
+				id === "requests"
+			) {
+				throw new Error("synthetic refresh failure");
+			}
 			if (id === "requests" && state.audited && state.readError)
 				throw new Error("synthetic read failure");
 			if (id === "requests" && state.scenario.startsWith("batch"))
@@ -233,7 +273,14 @@ vi.mock(
 		hydrateCompleteRelationProperties: async (
 			_api: unknown,
 			pages: unknown[],
-		) => pages,
+		) =>
+			state.scenario.includes("paginated")
+				? (
+						await original<
+							typeof import("../src/notion/local-portfolio-control-tower-live.js")
+						>()
+					).hydrateCompleteRelationProperties(_api as never, pages as never)
+				: pages,
 	}),
 );
 vi.mock(
@@ -350,7 +397,7 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 	},
 	renderActuationPacketSection: (...args: unknown[]) => {
 		state.packet(...args);
-		return "synthetic packet";
+		return "<!-- codex:notion-actuation-packet:start -->\nsynthetic packet\n<!-- codex:notion-actuation-packet:end -->";
 	},
 }));
 
@@ -365,6 +412,20 @@ describe("outer action runner authorization revalidation", () => {
 		["batch dry incomplete", false, false, false, false, false, false, 0],
 		["standalone withdrawn", false, false, false, false, false, false, 0],
 		["standalone approved", false, false, false, false, false, false, 0],
+		["standalone paginated", false, false, false, false, false, false, 0],
+		["dry paginated", false, false, false, false, false, false, 0],
+		["batch second read fails", false, false, false, false, false, false, 1],
+		["runner packet interleave", false, false, false, false, false, false, 1],
+		[
+			"standalone packet interleave",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			0,
+		],
 		["batch dry edit", false, false, false, false, false, false, 0],
 		["incomplete requester", false, false, false, false, false, false, 0],
 		["changed during dispatch", false, false, false, false, false, false, 1],
@@ -423,11 +484,24 @@ describe("outer action runner authorization revalidation", () => {
 			state.preflight.mockClear();
 			state.summary.mockClear();
 			state.packet.mockClear();
+			state.patch.mockClear();
+			state.markdown =
+				"Original paragraph\n\n<!-- codex:notion-actuation-packet:start -->\nold packet\n<!-- codex:notion-actuation-packet:end -->";
 			vi.spyOn(console, "log").mockImplementation(() => {});
 			const request = {
 				properties: {
 					"Requested By": { type: "people", people: [{ id: "requester" }] },
 					Approver: { type: "people", people: [{ id: "approver" }] },
+					...(_label.includes("paginated")
+						? {
+								"Recommendation Run": {
+									type: "relation",
+									id: "recommendation",
+									has_more: true,
+									relation: [{ id: "11111111111141118111111111111111" }],
+								},
+							}
+						: {}),
 				},
 				id: "request-1",
 				title: _label === "whitespace title" ? "Release" : "Synthetic",
@@ -518,8 +592,14 @@ describe("outer action runner authorization revalidation", () => {
 					preflight: preflight as never,
 				}),
 			};
-			if (_label === "standalone approved") {
+			if (
+				_label === "standalone approved" ||
+				_label === "standalone paginated" ||
+				_label === "standalone packet interleave"
+			) {
 				await runActionDryRunCommand({ request: request.id });
+			} else if (_label === "dry paginated") {
+				await runActionRunnerCommand({ mode: "dry-run", request: request.id });
 			} else if (_label === "standalone withdrawn") {
 				await runActionDryRunCommand({ request: request.id });
 				await runActionRunnerCommand({ mode: "live", request: request.id });
@@ -540,6 +620,14 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			expect(state.audited).toBe(true);
 			expect(state.dispatch).toHaveBeenCalledTimes(expected);
+			if (_label.includes("packet interleave")) {
+				expect(state.markdown).toContain("Edited paragraph");
+				expect(state.markdown).toContain("synthetic packet");
+				expect(state.patch).toHaveBeenCalledWith(
+					expect.objectContaining({ command: "update_content" }),
+				);
+				return;
+			}
 			if (_label.startsWith("batch dry")) {
 				expect(state.summary).toHaveBeenCalledWith(
 					expect.objectContaining({
@@ -569,6 +657,35 @@ describe("outer action runner authorization revalidation", () => {
 					expect.objectContaining({ readyForLive: false }),
 					expect.anything(),
 				);
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "audit",
+						properties: expect.objectContaining({
+							Status: { select: { name: "Failed" } },
+							"Response Summary": {
+								rich_text: [
+									expect.objectContaining({
+										text: {
+											content:
+												"Dry run invalidated because the request changed.",
+										},
+									}),
+								],
+							},
+						}),
+					}),
+				);
+				expect(state.patch).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "audit",
+						command: "update_content",
+						contentUpdates: [
+							expect.objectContaining({
+								newStr: expect.stringContaining("Dry run invalidated"),
+							}),
+						],
+					}),
+				);
 				return;
 			}
 			if (_label === "standalone approved") {
@@ -581,6 +698,34 @@ describe("outer action runner authorization revalidation", () => {
 					}),
 				);
 				return;
+			}
+			if (_label === "standalone paginated" || _label === "dry paginated") {
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "request-1",
+						properties: expect.objectContaining({
+							"Execution Intent": { select: { name: "Ready for Live" } },
+						}),
+					}),
+				);
+				return;
+			}
+			if (_label === "batch second read fails") {
+				expect(state.summary).toHaveBeenCalledWith(
+					expect.objectContaining({
+						results: [
+							expect.objectContaining({
+								requestId: "request-1",
+								status: "Succeeded",
+							}),
+							expect.objectContaining({
+								requestId: "request-2",
+								status: "Failed",
+							}),
+						],
+					}),
+					expect.anything(),
+				);
 			}
 			if (_label === "whitespace title") {
 				expect(state.claims.size).toBe(0);

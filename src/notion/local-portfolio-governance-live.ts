@@ -379,7 +379,7 @@ export function toActionPolicyRecord(
 	return {
 		id: page.id,
 		url: page.url,
-		title: page.title,
+		title: page.title.trim(),
 		provider: selectValue(
 			page.properties.Provider,
 		) as ActionPolicyRecord["provider"],

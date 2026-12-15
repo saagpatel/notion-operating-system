@@ -1,3 +1,4 @@
+import { writeManagedActuationPacket } from "./actuation-managed-packet.js";
 import {
 	requireUnchangedRequest,
 	RequestChangedAfterExecutionError,
@@ -15,11 +16,11 @@ import {
 } from "./local-portfolio-control-tower.js";
 import {
 	fetchAllPages,
+	hydrateCompleteRelationProperties,
 	relationValue,
 	richTextValue,
 	titleValue,
 } from "./local-portfolio-control-tower-live.js";
-import { mergeManagedSection } from "./local-portfolio-execution.js";
 import { toExternalSignalSourceRecord } from "./local-portfolio-external-signals-live.js";
 import type {
 	ActionPolicyRecord,
@@ -66,9 +67,6 @@ import {
 	UNTRUSTED_CONTENT_NOTICE,
 	untrustedMarkdownEvidence,
 } from "./untrusted-content.js";
-
-const ACTUATION_PACKET_START = "<!-- codex:notion-actuation-packet:start -->";
-const ACTUATION_PACKET_END = "<!-- codex:notion-actuation-packet:end -->";
 
 export interface ActionDryRunPreparation {
 	target: ReturnType<typeof resolveActuationTarget> | null;
@@ -490,9 +488,11 @@ export async function runActionDryRunCommand(
 			),
 		]);
 
-	const request = requestPages
-		.map((page) => toActionRequestRecord(page))
-		.find((entry) => entry.id === options.request);
+	const selectedPages = await hydrateCompleteRelationProperties(
+		api,
+		requestPages.filter((page) => page.id === options.request),
+	);
+	const request = selectedPages.map(toActionRequestRecord)[0];
 	if (!request) {
 		throw new AppError(`Could not find action request "${options.request}"`);
 	}
@@ -663,7 +663,6 @@ export async function runActionDryRunCommand(
 			request,
 			config.phase6Governance!.actionRequests.dataSourceId,
 		);
-		const requestMarkdown = await api.readPageMarkdown(request.id);
 		const packet = renderActuationPacketSection({
 			request: {
 				...request,
@@ -725,24 +724,17 @@ export async function runActionDryRunCommand(
 			validationNotes: postDryRun.notes,
 			idempotencyKey,
 		});
-		const updatedMarkdown = mergeManagedSection(
-			requestMarkdown.markdown,
-			packet,
-			ACTUATION_PACKET_START,
-			ACTUATION_PACKET_END,
-		);
-		if (updatedMarkdown !== requestMarkdown.markdown) {
-			await requireUnchangedRequest(
-				api,
-				request,
-				config.phase6Governance!.actionRequests.dataSourceId,
-			);
-			await api.patchPageMarkdown({
-				pageId: request.id,
-				command: "replace_content",
-				newMarkdown: updatedMarkdown,
-			});
-		}
+		await writeManagedActuationPacket({
+			api,
+			pageId: request.id,
+			section: packet,
+			beforeWrite: () =>
+				requireUnchangedRequest(
+					api,
+					request,
+					config.phase6Governance!.actionRequests.dataSourceId,
+				),
+		});
 
 		await requireUnchangedRequest(
 			api,
@@ -771,7 +763,23 @@ export async function runActionDryRunCommand(
 				"Failure Notes": richTextValue(
 					"Request changed during dry run. Its newer state was preserved.",
 				),
+				"Response Summary": richTextValue(
+					"Dry run invalidated because the request changed.",
+				),
 			},
+		});
+		await api.patchPageMarkdown({
+			pageId: created.id,
+			command: "update_content",
+			maxAttempts: 1,
+			contentUpdates: [
+				{
+					oldStr: markdown,
+					newStr:
+						"# Dry run invalidated\n\nThe request changed during dry run. Its newer state was preserved.",
+					replaceAllMatches: false,
+				},
+			],
 		});
 		const output = {
 			ok: false,

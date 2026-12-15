@@ -222,7 +222,7 @@ export interface PageUpdateInput {
 
 export interface MarkdownPatchInput {
 	pageId: string;
-	command: "replace_content" | "update_content";
+	command: "replace_content" | "update_content" | "insert_content";
 	newMarkdown?: string;
 	contentUpdates?: ContentUpdate[];
 	maxAttempts?: number;

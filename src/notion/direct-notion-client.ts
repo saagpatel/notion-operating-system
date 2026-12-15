@@ -482,27 +482,35 @@ export class DirectNotionClient implements NotionApi {
 
 	public async patchPageMarkdown(input: MarkdownPatchInput): Promise<void> {
 		const body =
-			input.command === "replace_content"
+			input.command === "insert_content"
 				? {
-						type: "replace_content",
-						replace_content: {
-							new_str: input.newMarkdown ?? "",
-							allow_deleting_content: false,
+						type: "insert_content",
+						insert_content: {
+							content: input.newMarkdown ?? "",
+							position: { type: "end" },
 						},
 					}
-				: {
-						type: "update_content",
-						update_content: {
-							content_updates: (input.contentUpdates ?? []).map(
-								(update: ContentUpdate) => ({
-									old_str: update.oldStr,
-									new_str: update.newStr,
-									replace_all_matches: update.replaceAllMatches,
-								}),
-							),
-							allow_deleting_content: false,
-						},
-					};
+				: input.command === "replace_content"
+					? {
+							type: "replace_content",
+							replace_content: {
+								new_str: input.newMarkdown ?? "",
+								allow_deleting_content: false,
+							},
+						}
+					: {
+							type: "update_content",
+							update_content: {
+								content_updates: (input.contentUpdates ?? []).map(
+									(update: ContentUpdate) => ({
+										old_str: update.oldStr,
+										new_str: update.newStr,
+										replace_all_matches: update.replaceAllMatches,
+									}),
+								),
+								allow_deleting_content: false,
+							},
+						};
 
 		await this.http.requestJson(`/pages/${input.pageId}/markdown`, {
 			method: "PATCH",
