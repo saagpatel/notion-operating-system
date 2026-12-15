@@ -1,3 +1,4 @@
+import { computeDryRunApprovalKey } from "./actuation-approval.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
 
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
@@ -537,7 +538,17 @@ export async function runActionDryRunCommand(
 	const target = preparation.target;
 	const payload = preparation.payload;
 	const preflight = preparation.preflight;
-	const idempotencyKey = preparation.idempotencyKey;
+	const idempotencyKey =
+		target && payload && preflight
+			? computeDryRunApprovalKey({
+					requestId: request.id,
+					actionKey,
+					targetSourceId: target.source.id,
+					policy,
+					payload,
+					preflight,
+				})
+			: "";
 	const preflightNotes =
 		payload?.provider === "GitHub" && preflight
 			? describeGitHubActionPreflight({

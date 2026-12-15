@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { computeDryRunApprovalKey } from "../src/notion/actuation-approval.js";
 
 import {
 	classifyActionRunnerFailure,
@@ -11,9 +12,10 @@ import {
 	type ActionRunnerResult,
 } from "../src/notion/action-runner.js";
 import {
-	computeActuationExecutionKey,
 	type ExternalActionExecutionRecord,
 	type GitHubExecutionPayload,
+	type GitHubActionPreflight,
+	type VercelRedeployExecutionPayload,
 } from "../src/notion/local-portfolio-actuation.js";
 import type {
 	ActionPolicyRecord,
@@ -31,22 +33,28 @@ describe("approved dry run binding", () => {
 		labels: ["one", "two"],
 		assignees: [],
 	};
+	const preflight: GitHubActionPreflight = {
+		titleWillChange: true,
+		bodyWillChange: false,
+		labelsToAdd: [],
+		blockedLabelRemovals: [],
+		assigneesToAdd: [],
+		blockedAssigneeRemovals: [],
+		unassignableAssignees: [],
+		missingPullRequestPermission: false,
+		noMaterialChange: false,
+	};
 	const input = {
 		requestId: "request-1",
-		policyId: "policy-1",
+		policy: basePolicy(),
 		targetSourceId: "source-1",
 		actionKey: "github.create_issue",
 		payload,
+		preflight,
 	};
 	const dryRun = baseExecution({
 		mode: "Dry Run",
-		idempotencyKey: computeActuationExecutionKey({
-			requestId: input.requestId,
-			actionKey: input.actionKey,
-			targetSourceId: input.targetSourceId,
-			mode: "Dry Run",
-			payload,
-		}),
+		idempotencyKey: computeDryRunApprovalKey(input),
 	});
 
 	test("accepts the matching successful dry run", () => {
@@ -64,11 +72,36 @@ describe("approved dry run binding", () => {
 		expect(
 			matchesApprovedDryRun({ ...input, dryRun, targetSourceId: "other" }),
 		).toBe(false);
-		expect(matchesApprovedDryRun({ ...input, dryRun, policyId: "other" })).toBe(
-			false,
-		);
+		expect(
+			matchesApprovedDryRun({
+				...input,
+				dryRun,
+				policy: basePolicy({ id: "other" }),
+			}),
+		).toBe(false);
 		expect(
 			matchesApprovedDryRun({ ...input, dryRun, requestId: "other" }),
+		).toBe(false);
+		expect(
+			matchesApprovedDryRun({
+				...input,
+				dryRun,
+				policy: { ...input.policy, approvalRule: "Dual Approval" },
+			}),
+		).toBe(false);
+		expect(
+			matchesApprovedDryRun({
+				...input,
+				dryRun,
+				preflight: { ...preflight, bodyWillChange: true },
+			}),
+		).toBe(false);
+		expect(
+			matchesApprovedDryRun({
+				...input,
+				dryRun,
+				policy: basePolicy({ id: "policy-2" }),
+			}),
 		).toBe(false);
 		for (const changed of [
 			{ ...payload, owner: "other" },
@@ -80,6 +113,39 @@ describe("approved dry run binding", () => {
 				matchesApprovedDryRun({ ...input, dryRun, payload: changed }),
 			).toBe(false);
 		}
+	});
+	test("rejects a changed Vercel project name", () => {
+		const vercel: VercelRedeployExecutionPayload = {
+			provider: "Vercel",
+			actionKey: "vercel.redeploy",
+			projectId: "project-1",
+			projectName: "approved",
+			scopeType: "Team",
+			targetEnvironment: "Production",
+			deploymentId: "deployment-1",
+			deploymentUrl: "https://example.com",
+			deploymentReadyState: "READY",
+		};
+		const original = {
+			...input,
+			actionKey: "vercel.redeploy",
+			payload: vercel,
+			preflight: undefined,
+		};
+		const run = baseExecution({
+			mode: "Dry Run",
+			provider: "Vercel",
+			actionKey: "vercel.redeploy",
+			idempotencyKey: computeDryRunApprovalKey(original),
+		});
+		expect(matchesApprovedDryRun({ ...original, dryRun: run })).toBe(true);
+		expect(
+			matchesApprovedDryRun({
+				...original,
+				dryRun: run,
+				payload: { ...vercel, projectName: "changed" },
+			}),
+		).toBe(false);
 	});
 });
 

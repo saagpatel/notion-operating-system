@@ -1,3 +1,4 @@
+import { computeDryRunApprovalKey } from "./actuation-approval.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
 
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
@@ -92,10 +93,15 @@ export interface ActionRunnerDecisionInput {
 // A successful dry run must describe the exact action about to be dispatched.
 export function matchesApprovedDryRun(input: {
 	requestId: string;
-	policyId: string;
+	policy: ActionPolicyRecord;
 	targetSourceId: string;
 	actionKey: string;
 	payload: Parameters<typeof computeActuationExecutionKey>[0]["payload"];
+	preflight?:
+		| GitHubActionPreflight
+		| VercelRedeployPreflight
+		| VercelPromotePreflight
+		| VercelRollbackPreflight;
 	dryRun?: ExternalActionExecutionRecord;
 }): boolean {
 	const run = input.dryRun;
@@ -104,18 +110,11 @@ export function matchesApprovedDryRun(input: {
 		run.mode === "Dry Run" &&
 		run.status === "Succeeded" &&
 		run.actionRequestIds.includes(input.requestId) &&
-		run.policyIds.includes(input.policyId) &&
+		run.policyIds.includes(input.policy.id) &&
 		run.targetSourceIds.includes(input.targetSourceId) &&
 		run.actionKey === input.actionKey &&
 		run.provider === input.payload.provider &&
-		run.idempotencyKey ===
-			computeActuationExecutionKey({
-				requestId: input.requestId,
-				actionKey: input.actionKey,
-				targetSourceId: input.targetSourceId,
-				mode: "Dry Run",
-				payload: input.payload,
-			}),
+		run.idempotencyKey === computeDryRunApprovalKey(input),
 	);
 }
 
@@ -368,10 +367,11 @@ export async function runActionRunnerCommand(
 			mode === "live" &&
 			!matchesApprovedDryRun({
 				requestId: request.id,
-				policyId: policy!.id,
+				policy: policy!,
 				targetSourceId: target.source.id,
 				actionKey,
 				payload,
+				preflight,
 				dryRun: latestDryRun,
 			})
 		) {
@@ -380,13 +380,23 @@ export async function runActionRunnerCommand(
 			);
 		}
 		const modeLabel = mode === "live" ? "Live" : "Dry Run";
-		const idempotencyKey = computeActuationExecutionKey({
-			requestId: request.id,
-			actionKey,
-			targetSourceId: target.source.id,
-			mode: modeLabel,
-			payload,
-		});
+		const idempotencyKey =
+			mode === "dry-run"
+				? computeDryRunApprovalKey({
+						requestId: request.id,
+						actionKey,
+						targetSourceId: target.source.id,
+						policy: policy!,
+						payload,
+						preflight,
+					})
+				: computeActuationExecutionKey({
+						requestId: request.id,
+						actionKey,
+						targetSourceId: target.source.id,
+						mode: modeLabel,
+						payload,
+					});
 		const decision = evaluateActionRunnerDecision({
 			request,
 			policies,
