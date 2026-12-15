@@ -3230,6 +3230,25 @@ export async function fetchVercelPromotePreflight(input: {
 	};
 }
 
+function vercelFollowupFailure(
+	providerResultKey: string,
+	providerUrl: string,
+	stage: string,
+): GitHubExecutionResult {
+	return {
+		executionStatus: "Compensation Needed",
+		providerResultKey,
+		providerUrl,
+		issueNumber: 0,
+		commentId: "",
+		labelDeltaSummary: "",
+		assigneeDeltaSummary: "",
+		responseClassification: "Verification Failure",
+		reconcileStatus: "Pending",
+		responseSummary: `Vercel accepted the mutation, but ${stage} failed. Reconcile the recorded deployment.`,
+	};
+}
+
 function throwFirstVercelMutationFailure(
 	status: number,
 	message?: string,
@@ -3382,30 +3401,47 @@ export async function executeVercelRollback(input: {
 			resolveVercelErrorMessage(body),
 		);
 	}
-	await updateVercelRollbackDescription({
-		projectId: input.payload.projectId,
-		deploymentId: input.payload.rollbackDeploymentId,
-		description: input.payload.rollbackDescription,
-		teamId: input.payload.teamId,
-		teamSlug: input.payload.teamSlug,
-		token,
-	});
-
-	const verification = await verifyVercelRollback({
-		projectId: input.payload.projectId,
-		rollbackDeploymentId: input.payload.rollbackDeploymentId,
-		environment: input.payload.targetEnvironment,
-		teamId: input.payload.teamId,
-		teamSlug: input.payload.teamSlug,
-		token,
-	});
 	const providerResultKey = formatVercelRollbackRequestKey({
 		projectId: input.payload.projectId,
 		deploymentId: input.payload.rollbackDeploymentId,
 	});
-	if (!verification.confirmed) {
+	try {
+		await updateVercelRollbackDescription({
+			projectId: input.payload.projectId,
+			deploymentId: input.payload.rollbackDeploymentId,
+			description: input.payload.rollbackDescription,
+			teamId: input.payload.teamId,
+			teamSlug: input.payload.teamSlug,
+			token,
+		});
+
+		const verification = await verifyVercelRollback({
+			projectId: input.payload.projectId,
+			rollbackDeploymentId: input.payload.rollbackDeploymentId,
+			environment: input.payload.targetEnvironment,
+			teamId: input.payload.teamId,
+			teamSlug: input.payload.teamSlug,
+			token,
+		});
+
+		if (!verification.confirmed) {
+			return {
+				executionStatus: "Compensation Needed",
+				providerResultKey,
+				providerUrl:
+					verification.providerUrl || input.payload.rollbackDeploymentUrl,
+				issueNumber: 0,
+				commentId: "",
+				labelDeltaSummary: "",
+				assigneeDeltaSummary: "",
+				responseClassification: "Verification Failure",
+				reconcileStatus: "Mismatch",
+				responseSummary: `Triggered Vercel rollback for ${input.payload.projectName}, but production could not be confirmed on the pinned rollback target.`,
+			};
+		}
+
 		return {
-			executionStatus: "Compensation Needed",
+			executionStatus: "Succeeded",
 			providerResultKey,
 			providerUrl:
 				verification.providerUrl || input.payload.rollbackDeploymentUrl,
@@ -3413,25 +3449,17 @@ export async function executeVercelRollback(input: {
 			commentId: "",
 			labelDeltaSummary: "",
 			assigneeDeltaSummary: "",
-			responseClassification: "Verification Failure",
-			reconcileStatus: "Mismatch",
-			responseSummary: `Triggered Vercel rollback for ${input.payload.projectName}, but production could not be confirmed on the pinned rollback target.`,
+			responseClassification: "Success",
+			reconcileStatus: "Confirmed",
+			responseSummary: `Rolled back ${input.payload.projectName} to deployment ${input.payload.rollbackDeploymentId}.`,
 		};
+	} catch {
+		return vercelFollowupFailure(
+			providerResultKey,
+			input.payload.rollbackDeploymentUrl,
+			"description update or verification",
+		);
 	}
-
-	return {
-		executionStatus: "Succeeded",
-		providerResultKey,
-		providerUrl:
-			verification.providerUrl || input.payload.rollbackDeploymentUrl,
-		issueNumber: 0,
-		commentId: "",
-		labelDeltaSummary: "",
-		assigneeDeltaSummary: "",
-		responseClassification: "Success",
-		reconcileStatus: "Confirmed",
-		responseSummary: `Rolled back ${input.payload.projectName} to deployment ${input.payload.rollbackDeploymentId}.`,
-	};
 }
 
 export async function executeVercelPromote(input: {
@@ -3473,21 +3501,38 @@ export async function executeVercelPromote(input: {
 		);
 	}
 
-	const verification = await verifyVercelPromote({
-		projectId: input.payload.projectId,
-		promoteDeploymentId: input.payload.promoteDeploymentId,
-		environment: input.payload.targetEnvironment,
-		teamId: input.payload.teamId,
-		teamSlug: input.payload.teamSlug,
-		token,
-	});
 	const providerResultKey = formatVercelPromoteRequestKey({
 		projectId: input.payload.projectId,
 		deploymentId: input.payload.promoteDeploymentId,
 	});
-	if (!verification.confirmed) {
+	try {
+		const verification = await verifyVercelPromote({
+			projectId: input.payload.projectId,
+			promoteDeploymentId: input.payload.promoteDeploymentId,
+			environment: input.payload.targetEnvironment,
+			teamId: input.payload.teamId,
+			teamSlug: input.payload.teamSlug,
+			token,
+		});
+
+		if (!verification.confirmed) {
+			return {
+				executionStatus: "Compensation Needed",
+				providerResultKey,
+				providerUrl:
+					verification.providerUrl || input.payload.promoteDeploymentUrl,
+				issueNumber: 0,
+				commentId: "",
+				labelDeltaSummary: "",
+				assigneeDeltaSummary: "",
+				responseClassification: "Verification Failure",
+				reconcileStatus: "Mismatch",
+				responseSummary: `Triggered Vercel promote for ${input.payload.projectName}, but production could not be confirmed on the pinned promote target.`,
+			};
+		}
+
 		return {
-			executionStatus: "Compensation Needed",
+			executionStatus: "Succeeded",
 			providerResultKey,
 			providerUrl:
 				verification.providerUrl || input.payload.promoteDeploymentUrl,
@@ -3495,24 +3540,17 @@ export async function executeVercelPromote(input: {
 			commentId: "",
 			labelDeltaSummary: "",
 			assigneeDeltaSummary: "",
-			responseClassification: "Verification Failure",
-			reconcileStatus: "Mismatch",
-			responseSummary: `Triggered Vercel promote for ${input.payload.projectName}, but production could not be confirmed on the pinned promote target.`,
+			responseClassification: "Success",
+			reconcileStatus: "Confirmed",
+			responseSummary: `Promoted ${input.payload.projectName} to deployment ${input.payload.promoteDeploymentId}.`,
 		};
+	} catch {
+		return vercelFollowupFailure(
+			providerResultKey,
+			input.payload.promoteDeploymentUrl,
+			"verification",
+		);
 	}
-
-	return {
-		executionStatus: "Succeeded",
-		providerResultKey,
-		providerUrl: verification.providerUrl || input.payload.promoteDeploymentUrl,
-		issueNumber: 0,
-		commentId: "",
-		labelDeltaSummary: "",
-		assigneeDeltaSummary: "",
-		responseClassification: "Success",
-		reconcileStatus: "Confirmed",
-		responseSummary: `Promoted ${input.payload.projectName} to deployment ${input.payload.promoteDeploymentId}.`,
-	};
 }
 
 async function fetchGitHubIssueSnapshot(input: {

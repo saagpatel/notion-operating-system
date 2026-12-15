@@ -1,3 +1,9 @@
+import {
+	canonicalRequest,
+	requireCompleteApprovalPeople,
+	requireUnchangedRequest,
+	RequestChangedAfterExecutionError,
+} from "./action-request-snapshot.js";
 import { claimLiveAction } from "./live-action-claim.js";
 import { computeDryRunApprovalKey } from "./actuation-approval.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
@@ -120,65 +126,6 @@ export function matchesApprovedDryRun(input: {
 		run.provider === input.payload.provider &&
 		run.idempotencyKey === computeDryRunApprovalKey(input),
 	);
-}
-
-// Notion can truncate people properties at 25 without a has_more flag.
-function requireCompleteApprovalPeople(page: {
-	properties: Record<string, unknown>;
-}) {
-	for (const name of ["Requested By", "Approver"]) {
-		const property = page.properties?.[name] as
-			| import("./local-portfolio-control-tower-live.js").NotionPageProperty
-			| undefined;
-		if (
-			!property ||
-			property.type !== "people" ||
-			!Array.isArray(property.people) ||
-			property.has_more ||
-			property.people.length >= 25 ||
-			property.people.some((person) => !person.id)
-		) {
-			throw new Error("Approval people list is incomplete.");
-		}
-	}
-}
-
-class RequestChangedAfterExecutionError extends Error {}
-
-export function canonicalRequest(request: ActionRequestRecord) {
-	// Data-source queries trim titles, while direct page reads preserve whitespace.
-	return { ...request, title: request.title.trim() };
-}
-
-async function requireUnchangedRequest(
-	api: DirectNotionClient,
-	request: ActionRequestRecord,
-	sourceId: string,
-) {
-	const page = await api.retrievePageState(request.id);
-	const normalize = (id: string) => id.replace(/-/g, "").toLowerCase();
-	if (
-		page.archived ||
-		!page.parentDataSourceId ||
-		normalize(page.parentDataSourceId) !== normalize(sourceId)
-	) {
-		throw new RequestChangedAfterExecutionError(
-			"Request is no longer active in its source.",
-		);
-	}
-	requireCompleteApprovalPeople(page);
-	const [hydrated] = await hydrateCompleteRelationProperties(api, [
-		page as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef,
-	]);
-	if (
-		!hydrated ||
-		JSON.stringify(canonicalRequest(toActionRequestRecord(hydrated))) !==
-			JSON.stringify(canonicalRequest(request))
-	) {
-		throw new RequestChangedAfterExecutionError(
-			"Request changed during execution.",
-		);
-	}
 }
 
 function outcomeProperties(
@@ -1210,6 +1157,70 @@ export async function runActionRunnerCommand(
 						},
 					});
 					try {
+						await requireUnchangedRequest(
+							api,
+							request,
+							config.phase6Governance!.actionRequests.dataSourceId,
+						);
+						await updateActuationPacket({
+							api,
+							request: {
+								...request,
+								executionIntent: "Dry Run",
+								latestExecutionStatus: "Problem",
+								executionNotes: `Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${error.message}`,
+							},
+							payload,
+							preflight,
+							target,
+							latestExecution: {
+								id: draftExecution.id,
+								url: draftExecution.url,
+								title: executionTitle,
+								actionRequestIds: [request.id],
+								localProjectIds: request.localProjectIds,
+								policyIds: request.policyIds,
+								targetSourceIds: [target.source.id],
+								provider: payload?.provider ?? "GitHub",
+								actionKey,
+								mode: modeLabel,
+								status: "Failed",
+								idempotencyKey,
+								executedAt: now.slice(0, 10),
+								providerResultKey: "",
+								providerUrl: "",
+								issueNumber:
+									payload?.provider === "GitHub" ? request.targetNumber : 0,
+								commentId: "",
+								labelDeltaSummary:
+									payload?.provider === "GitHub"
+										? summarizeGitHubLabelDelta({
+												payload,
+												preflight: preflight as GitHubActionPreflight,
+											})
+										: "",
+								assigneeDeltaSummary:
+									payload?.provider === "GitHub"
+										? summarizeGitHubAssigneeDelta({
+												payload,
+												preflight: preflight as GitHubActionPreflight,
+											})
+										: "",
+								responseClassification:
+									error instanceof ProviderRejectionError
+										? error.classification
+										: classifyActionRunnerFailure(error).failureClassification,
+								reconcileStatus: "Not Needed" as GitHubReconcileStatus,
+								responseSummary: "",
+								failureNotes: error.message,
+								compensationPlan:
+									payload?.provider === "Vercel"
+										? buildVercelCompensationPlan(payload.actionKey)
+										: buildGitHubCompensationPlan(actionKey),
+							},
+							idempotencyKey,
+							validationNotes: [error.message],
+						});
 						await requireUnchangedRequest(
 							api,
 							request,

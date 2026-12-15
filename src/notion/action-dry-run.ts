@@ -1,3 +1,7 @@
+import {
+	requireUnchangedRequest,
+	RequestChangedAfterExecutionError,
+} from "./action-request-snapshot.js";
 import { computeDryRunApprovalKey } from "./actuation-approval.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
 
@@ -653,95 +657,141 @@ export async function runActionDryRunCommand(
 		},
 	});
 
-	await api.updatePageProperties({
-		pageId: request.id,
-		properties: {
-			"Latest Execution": relationValue([created.id]),
-			"Latest Execution Status": {
-				select: { name: postDryRun.latestExecutionStatus },
+	try {
+		await requireUnchangedRequest(
+			api,
+			request,
+			config.phase6Governance!.actionRequests.dataSourceId,
+		);
+		const requestMarkdown = await api.readPageMarkdown(request.id);
+		const packet = renderActuationPacketSection({
+			request: {
+				...request,
+				executionIntent: postDryRun.executionIntent,
+				latestExecutionStatus: postDryRun.latestExecutionStatus,
+				providerRequestKey: postDryRun.providerRequestKey,
+				executionNotes: postDryRun.notes.join(" "),
 			},
-			"Execution Intent": { select: { name: postDryRun.executionIntent } },
-			"Provider Request Key": richTextValue(postDryRun.providerRequestKey),
-			"Execution Notes": richTextValue(postDryRun.notes.join(" ")),
-		},
-	});
-
-	const requestMarkdown = await api.readPageMarkdown(request.id);
-	const packet = renderActuationPacketSection({
-		request: {
-			...request,
-			executionIntent: postDryRun.executionIntent,
-			latestExecutionStatus: postDryRun.latestExecutionStatus,
-			providerRequestKey: postDryRun.providerRequestKey,
-			executionNotes: postDryRun.notes.join(" "),
-		},
-		payload,
-		preflight,
-		target,
-		latestExecution: {
-			id: created.id,
-			url: created.url,
-			title: executionTitle,
-			actionRequestIds: [request.id],
-			localProjectIds: request.localProjectIds,
-			policyIds: request.policyIds,
-			targetSourceIds: target ? [target.source.id] : [],
-			provider: payload?.provider ?? "GitHub",
-			actionKey,
-			mode: "Dry Run",
-			status: validationNotes.length > 0 ? "Failed" : "Succeeded",
+			payload,
+			preflight,
+			target,
+			latestExecution: {
+				id: created.id,
+				url: created.url,
+				title: executionTitle,
+				actionRequestIds: [request.id],
+				localProjectIds: request.localProjectIds,
+				policyIds: request.policyIds,
+				targetSourceIds: target ? [target.source.id] : [],
+				provider: payload?.provider ?? "GitHub",
+				actionKey,
+				mode: "Dry Run",
+				status: validationNotes.length > 0 ? "Failed" : "Succeeded",
+				idempotencyKey,
+				executedAt: now.slice(0, 10),
+				providerResultKey: "",
+				providerUrl: "",
+				issueNumber: payload?.provider === "GitHub" ? request.targetNumber : 0,
+				commentId: "",
+				labelDeltaSummary:
+					payload?.provider === "GitHub"
+						? summarizeGitHubLabelDelta({
+								payload,
+								preflight: preflight as GitHubActionPreflight,
+							})
+						: "",
+				assigneeDeltaSummary:
+					payload?.provider === "GitHub"
+						? summarizeGitHubAssigneeDelta({
+								payload,
+								preflight: preflight as GitHubActionPreflight,
+							})
+						: "",
+				responseClassification:
+					validationNotes.length > 0 ? "Validation Failure" : "Success",
+				reconcileStatus: "Not Needed",
+				responseSummary:
+					validationNotes.length > 0
+						? "Dry run found validation blockers."
+						: preflightNotes.length > 0
+							? `Dry run succeeded. ${preflightNotes.join(" ")}`
+							: "Dry run succeeded.",
+				failureNotes: validationNotes.join(" "),
+				compensationPlan:
+					payload?.provider === "Vercel"
+						? buildVercelCompensationPlan(payload.actionKey)
+						: buildGitHubCompensationPlan(actionKey),
+			},
+			validationNotes: postDryRun.notes,
 			idempotencyKey,
-			executedAt: now.slice(0, 10),
-			providerResultKey: "",
-			providerUrl: "",
-			issueNumber: payload?.provider === "GitHub" ? request.targetNumber : 0,
-			commentId: "",
-			labelDeltaSummary:
-				payload?.provider === "GitHub"
-					? summarizeGitHubLabelDelta({
-							payload,
-							preflight: preflight as GitHubActionPreflight,
-						})
-					: "",
-			assigneeDeltaSummary:
-				payload?.provider === "GitHub"
-					? summarizeGitHubAssigneeDelta({
-							payload,
-							preflight: preflight as GitHubActionPreflight,
-						})
-					: "",
-			responseClassification:
-				validationNotes.length > 0 ? "Validation Failure" : "Success",
-			reconcileStatus: "Not Needed",
-			responseSummary:
-				validationNotes.length > 0
-					? "Dry run found validation blockers."
-					: preflightNotes.length > 0
-						? `Dry run succeeded. ${preflightNotes.join(" ")}`
-						: "Dry run succeeded.",
-			failureNotes: validationNotes.join(" "),
-			compensationPlan:
-				payload?.provider === "Vercel"
-					? buildVercelCompensationPlan(payload.actionKey)
-					: buildGitHubCompensationPlan(actionKey),
-		},
-		validationNotes: postDryRun.notes,
-		idempotencyKey,
-	});
-	const updatedMarkdown = mergeManagedSection(
-		requestMarkdown.markdown,
-		packet,
-		ACTUATION_PACKET_START,
-		ACTUATION_PACKET_END,
-	);
-	if (updatedMarkdown !== requestMarkdown.markdown) {
-		await api.patchPageMarkdown({
-			pageId: request.id,
-			command: "replace_content",
-			newMarkdown: updatedMarkdown,
 		});
-	}
+		const updatedMarkdown = mergeManagedSection(
+			requestMarkdown.markdown,
+			packet,
+			ACTUATION_PACKET_START,
+			ACTUATION_PACKET_END,
+		);
+		if (updatedMarkdown !== requestMarkdown.markdown) {
+			await requireUnchangedRequest(
+				api,
+				request,
+				config.phase6Governance!.actionRequests.dataSourceId,
+			);
+			await api.patchPageMarkdown({
+				pageId: request.id,
+				command: "replace_content",
+				newMarkdown: updatedMarkdown,
+			});
+		}
 
+		await requireUnchangedRequest(
+			api,
+			request,
+			config.phase6Governance!.actionRequests.dataSourceId,
+		);
+		await api.updatePageProperties({
+			pageId: request.id,
+			properties: {
+				"Latest Execution": relationValue([created.id]),
+				"Latest Execution Status": {
+					select: { name: postDryRun.latestExecutionStatus },
+				},
+				"Execution Intent": { select: { name: postDryRun.executionIntent } },
+				"Provider Request Key": richTextValue(postDryRun.providerRequestKey),
+				"Execution Notes": richTextValue(postDryRun.notes.join(" ")),
+			},
+		});
+	} catch (error) {
+		if (!(error instanceof RequestChangedAfterExecutionError)) throw error;
+		await api.updatePageProperties({
+			pageId: created.id,
+			properties: {
+				Status: { select: { name: "Failed" } },
+				"Response Classification": { select: { name: "Validation Failure" } },
+				"Failure Notes": richTextValue(
+					"Request changed during dry run. Its newer state was preserved.",
+				),
+			},
+		});
+		const output = {
+			ok: false,
+			requestId: request.id,
+			executionId: created.id,
+			executionUrl: created.url,
+			readyForLive: false,
+			validationNotes: [
+				"Request changed during dry run. Its newer state was preserved.",
+			],
+		};
+		recordCommandOutputSummary(output, {
+			mode: "dry-run",
+			status: "warning",
+			warningCategories: ["validation_gap"],
+			metadata: { requestId: request.id },
+		});
+		console.log(JSON.stringify(output, null, 2));
+		return;
+	}
 	const output = {
 		ok: true,
 		requestId: request.id,
