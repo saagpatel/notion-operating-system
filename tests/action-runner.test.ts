@@ -6,14 +6,82 @@ import {
 	deriveActionRunnerSummaryStatus,
 	deriveActionRunnerWarningCategories,
 	evaluateActionRunnerDecision,
+	matchesApprovedDryRun,
 	summarizeActionRunnerResults,
 	type ActionRunnerResult,
 } from "../src/notion/action-runner.js";
-import type { ExternalActionExecutionRecord } from "../src/notion/local-portfolio-actuation.js";
+import {
+	computeActuationExecutionKey,
+	type ExternalActionExecutionRecord,
+	type GitHubExecutionPayload,
+} from "../src/notion/local-portfolio-actuation.js";
 import type {
 	ActionPolicyRecord,
 	ActionRequestRecord,
 } from "../src/notion/local-portfolio-governance.js";
+
+describe("approved dry run binding", () => {
+	const payload: GitHubExecutionPayload = {
+		provider: "GitHub",
+		actionKey: "github.create_issue",
+		owner: "example",
+		repo: "project",
+		title: "Approved title",
+		body: "Approved body",
+		labels: ["one", "two"],
+		assignees: [],
+	};
+	const input = {
+		requestId: "request-1",
+		policyId: "policy-1",
+		targetSourceId: "source-1",
+		actionKey: "github.create_issue",
+		payload,
+	};
+	const dryRun = baseExecution({
+		mode: "Dry Run",
+		idempotencyKey: computeActuationExecutionKey({
+			requestId: input.requestId,
+			actionKey: input.actionKey,
+			targetSourceId: input.targetSourceId,
+			mode: "Dry Run",
+			payload,
+		}),
+	});
+
+	test("accepts the matching successful dry run", () => {
+		expect(matchesApprovedDryRun({ ...input, dryRun })).toBe(true);
+	});
+
+	test("rejects changed payloads, destinations and missing evidence", () => {
+		expect(matchesApprovedDryRun({ ...input })).toBe(false);
+		expect(
+			matchesApprovedDryRun({
+				...input,
+				dryRun: { ...dryRun, status: "Failed" },
+			}),
+		).toBe(false);
+		expect(
+			matchesApprovedDryRun({ ...input, dryRun, targetSourceId: "other" }),
+		).toBe(false);
+		expect(matchesApprovedDryRun({ ...input, dryRun, policyId: "other" })).toBe(
+			false,
+		);
+		expect(
+			matchesApprovedDryRun({ ...input, dryRun, requestId: "other" }),
+		).toBe(false);
+		for (const changed of [
+			{ ...payload, owner: "other" },
+			{ ...payload, repo: "other" },
+			{ ...payload, body: "Changed" },
+			{ ...payload, labels: ["other"] },
+		]) {
+			expect(
+				matchesApprovedDryRun({ ...input, dryRun, payload: changed }),
+			).toBe(false);
+		}
+	});
+});
 
 describe("action runner hardening", () => {
 	test("skips duplicate successful live executions", () => {

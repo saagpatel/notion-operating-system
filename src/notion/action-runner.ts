@@ -89,6 +89,36 @@ export interface ActionRunnerDecisionInput {
 	validationNotes?: string[];
 }
 
+// A successful dry run must describe the exact action about to be dispatched.
+export function matchesApprovedDryRun(input: {
+	requestId: string;
+	policyId: string;
+	targetSourceId: string;
+	actionKey: string;
+	payload: Parameters<typeof computeActuationExecutionKey>[0]["payload"];
+	dryRun?: ExternalActionExecutionRecord;
+}): boolean {
+	const run = input.dryRun;
+	return Boolean(
+		run &&
+		run.mode === "Dry Run" &&
+		run.status === "Succeeded" &&
+		run.actionRequestIds.includes(input.requestId) &&
+		run.policyIds.includes(input.policyId) &&
+		run.targetSourceIds.includes(input.targetSourceId) &&
+		run.actionKey === input.actionKey &&
+		run.provider === input.payload.provider &&
+		run.idempotencyKey ===
+			computeActuationExecutionKey({
+				requestId: input.requestId,
+				actionKey: input.actionKey,
+				targetSourceId: input.targetSourceId,
+				mode: "Dry Run",
+				payload: input.payload,
+			}),
+	);
+}
+
 export function evaluateActionRunnerDecision(
 	input: ActionRunnerDecisionInput,
 ): { status: "execute" } | { status: "Skipped"; notes: string } {
@@ -334,6 +364,21 @@ export async function runActionRunnerCommand(
 			preflight,
 			today: new Date().toISOString().slice(0, 10),
 		});
+		if (
+			mode === "live" &&
+			!matchesApprovedDryRun({
+				requestId: request.id,
+				policyId: policy!.id,
+				targetSourceId: target.source.id,
+				actionKey,
+				payload,
+				dryRun: latestDryRun,
+			})
+		) {
+			validationNotes.push(
+				"The successful dry run does not match the current action. Run a new dry run before live execution.",
+			);
+		}
 		const modeLabel = mode === "live" ? "Live" : "Dry Run";
 		const idempotencyKey = computeActuationExecutionKey({
 			requestId: request.id,
