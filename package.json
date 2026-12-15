@@ -166,15 +166,15 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "10.0.1",
-		"@types/node": "^26.6.6",
+		"@types/node": "^26.6.12",
 		"@typescript/native": "npm:typescript@^7.0.2",
-		"eslint": "10.14.0",
-		"globals": "17.13.0",
-		"prettier": "3.9.10",
+		"eslint": "10.17.0",
+		"globals": "17.15.0",
+		"prettier": "3.10.2",
 		"tsx": "^4.23.15",
 		"typescript": "npm:@typescript/typescript6@6.0.2",
-		"typescript-eslint": "8.72.1",
-		"vitest": "5.0.5"
+		"typescript-eslint": "8.75.0",
+		"vitest": "5.1.2"
 	},
 	"overrides": {
 		"uuid": "11.1.1",
