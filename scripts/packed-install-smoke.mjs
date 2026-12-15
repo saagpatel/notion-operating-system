@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +19,13 @@ const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
 await run();
 
 async function run() {
+	const bundleDigest = createHash("sha256")
+		.update(
+			await readFile(
+				path.join(repoRoot, "node_modules/exceljs/dist/exceljs.bare.min.js"),
+			),
+		)
+		.digest("hex");
 	const workspace = await mkdtemp(
 		path.join(os.tmpdir(), "notion-os-packed-install-"),
 	);
@@ -53,7 +62,11 @@ async function run() {
 			"--input-type=module",
 			"-e",
 			[
-				"const { existsSync } = await import('node:fs');",
+				"const { existsSync, readFileSync } = await import('node:fs');",
+				"const { createHash } = await import('node:crypto');",
+				"const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));",
+				"if (Object.keys(lock.packages).some(key => key === 'node_modules/unzipper' || key.endsWith('/node_modules/unzipper'))) throw new Error('unexpected unzipper in consumer');",
+				`const digest = createHash('sha256').update(readFileSync('node_modules/notion-operating-system/dist/vendor/exceljs.cjs')).digest('hex'); if (digest !== '${bundleDigest}') throw new Error('workbook bundle mismatch');`,
 				"if (!existsSync('node_modules/notion-operating-system/dist/vendor/exceljs.cjs')) throw new Error('missing workbook bundle');",
 				"const { mkdtemp, rm } = await import('node:fs/promises');",
 				"const { tmpdir } = await import('node:os');",
