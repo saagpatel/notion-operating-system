@@ -180,6 +180,9 @@
 		"uuid": "11.1.1",
 		"js-yaml": "3.15.2",
 		"minimatch": "11.0.10",
+		"exceljs": {
+			"unzipper": "0.12.5"
+		},
 		"why-is-node-running": "3.2.2"
 	},
 	"packageManager": "npm@11.21.0"
