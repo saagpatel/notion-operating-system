@@ -1147,6 +1147,7 @@ describe("local portfolio actuation", () => {
 			actionKey: "vercel.rollback",
 			preflight,
 			today: "2026-03-17",
+			now: "2026-03-17T12:00:00Z",
 		});
 
 		expect(liveNotes).toEqual([]);
@@ -1404,6 +1405,7 @@ describe("local portfolio actuation", () => {
 			actionKey: "vercel.promote",
 			preflight,
 			today: "2026-03-17",
+			now: "2026-03-17T12:00:00Z",
 		});
 
 		expect(liveNotes).toEqual([]);

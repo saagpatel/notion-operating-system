@@ -2162,6 +2162,7 @@ export function evaluateActionRequestReadiness(input: {
 		| VercelRollbackPreflight
 		| VercelPromotePreflight;
 	today: string;
+	now?: string;
 }): string[] {
 	const notes: string[] = [];
 	const githubPreflight = input.preflight as GitHubActionPreflight | undefined;
@@ -2397,8 +2398,11 @@ export function evaluateActionRequestReadiness(input: {
 		input.request.executionIntent === "Ready for Live" &&
 		(!input.latestDryRun ||
 			input.latestDryRun.status !== "Succeeded" ||
-			hoursBetween(input.latestDryRun.executedAt, `${input.today}T00:00:00Z`) >
-				phase7.liveGating.freshDryRunMaxAgeHours)
+			!isFreshDryRun(
+				input.latestDryRun.executedAt,
+				input.now ?? `${input.today}T00:00:00Z`,
+				phase7.liveGating.freshDryRunMaxAgeHours,
+			))
 	) {
 		notes.push("A fresh successful dry run is required before live execution.");
 	}
@@ -2515,6 +2519,7 @@ export function computePostDryRunReadiness(input: {
 		actionKey: input.actionKey,
 		preflight: input.preflight,
 		today: input.executedAt.slice(0, 10),
+		now: input.executedAt,
 	});
 
 	if (liveNotes.length > 0) {
@@ -4554,13 +4559,17 @@ function parseStringEnum<TValue extends string>(
 	return parsed;
 }
 
-function hoursBetween(left: string, right: string): number {
-	const leftDate = new Date(left).getTime();
-	const rightDate = new Date(right).getTime();
-	if (Number.isNaN(leftDate) || Number.isNaN(rightDate)) {
-		return Number.POSITIVE_INFINITY;
-	}
-	return Math.abs(rightDate - leftDate) / (1000 * 60 * 60);
+export function isFreshDryRun(
+	executedAt: string,
+	now: string,
+	maxHours: number,
+): boolean {
+	const elapsed = Date.parse(now) - Date.parse(executedAt);
+	return (
+		Number.isFinite(elapsed) &&
+		elapsed >= 0 &&
+		elapsed <= maxHours * 60 * 60 * 1000
+	);
 }
 
 export function missingGitHubLiveCredentials(): string[] {

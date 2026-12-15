@@ -1,0 +1,242 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { computeDryRunApprovalKey } from "../src/notion/actuation-approval.js";
+import { runActionRunnerCommand } from "../src/notion/action-runner.js";
+
+const state = vi.hoisted(() => ({
+	revoked: false,
+	changedPreflight: false,
+	audited: false,
+	request: {} as Record<string, unknown>,
+	policy: {} as Record<string, unknown>,
+	source: {} as Record<string, unknown>,
+	dryRun: {} as Record<string, unknown>,
+	dispatch: vi.fn(),
+	auditUpdate: vi.fn(),
+	preflight: vi.fn(),
+}));
+
+vi.mock("../src/cli/context.js", () => ({
+	resolveRequiredNotionToken: () => "synthetic",
+}));
+vi.mock("../src/cli/command-summary.js", () => ({
+	recordCommandOutputSummary: vi.fn(),
+}));
+vi.mock("../src/notion/notion-sdk.js", () => ({
+	createNotionSdkClient: () => ({}),
+}));
+vi.mock("../src/notion/direct-notion-client.js", () => ({
+	DirectNotionClient: class {
+		async retrieveDataSource() {
+			return { titlePropertyName: "Name" };
+		}
+		async createPageWithMarkdown() {
+			state.audited = true;
+			return { id: "audit", url: "synthetic" };
+		}
+		async readPageMarkdown() {
+			return { markdown: "" };
+		}
+		async patchPageMarkdown() {}
+		async updatePageProperties(input: unknown) {
+			state.auditUpdate(input);
+		}
+	},
+}));
+vi.mock("../src/notion/local-portfolio-control-tower.js", async (original) => ({
+	...(await original<
+		typeof import("../src/notion/local-portfolio-control-tower.js")
+	>()),
+	loadLocalPortfolioControlTowerConfig: async () => ({
+		phase6Governance: {
+			actionRequests: { dataSourceId: "requests" },
+			policies: { dataSourceId: "policies" },
+		},
+		phase5ExternalSignals: { sources: { dataSourceId: "sources" } },
+	}),
+}));
+vi.mock(
+	"../src/notion/local-portfolio-control-tower-live.js",
+	async (original) => ({
+		...(await original<
+			typeof import("../src/notion/local-portfolio-control-tower-live.js")
+		>()),
+		fetchAllPages: async (_sdk: unknown, id: string) => {
+			if (id === "requests")
+				return [
+					{
+						...state.request,
+						...(state.audited && state.revoked ? { status: "Rejected" } : {}),
+					},
+				];
+			if (id === "policies") return [state.policy];
+			if (id === "sources") return [state.source];
+			if (id === "executions") return [state.dryRun];
+			throw new Error("unexpected synthetic datasource");
+		},
+		hydrateCompleteRelationProperties: async (
+			_api: unknown,
+			pages: unknown[],
+		) => pages,
+	}),
+);
+vi.mock(
+	"../src/notion/local-portfolio-governance-live.js",
+	async (original) => ({
+		...(await original<
+			typeof import("../src/notion/local-portfolio-governance-live.js")
+		>()),
+		toActionRequestRecord: (page: unknown) => page,
+		toActionPolicyRecord: (page: unknown) => page,
+	}),
+);
+vi.mock(
+	"../src/notion/local-portfolio-external-signals-live.js",
+	async (original) => ({
+		...(await original<
+			typeof import("../src/notion/local-portfolio-external-signals-live.js")
+		>()),
+		toExternalSignalSourceRecord: (page: unknown) => page,
+	}),
+);
+vi.mock(
+	"../src/notion/local-portfolio-actuation-live.js",
+	async (original) => ({
+		...(await original<
+			typeof import("../src/notion/local-portfolio-actuation-live.js")
+		>()),
+		toExternalActionExecutionRecord: (page: unknown) => page,
+	}),
+);
+vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
+	...(await original<
+		typeof import("../src/notion/local-portfolio-actuation.js")
+	>()),
+	requirePhase7Actuation: () => ({
+		executions: { dataSourceId: "executions" },
+		runnerLimits: { maxLivePerRun: 1, minSecondsBetweenWrites: 0 },
+	}),
+	loadLocalPortfolioActuationTargetConfig: async () => ({}),
+	resolveActuationTarget: () => ({ source: { id: "source-1" } }),
+	buildGitHubExecutionPayload: () => ({
+		provider: "GitHub",
+		actionKey: "github.create_issue",
+		owner: "example",
+		repo: "project",
+		title: "Title",
+		body: "Body",
+		labels: [],
+		assignees: [],
+	}),
+	fetchGitHubActionPreflight: async () => {
+		state.preflight();
+		return {
+			titleWillChange: false,
+			bodyWillChange: false,
+			labelsToAdd: state.audited && state.changedPreflight ? ["changed"] : [],
+			assigneesToAdd: [],
+		};
+	},
+	evaluateActionRequestReadiness: () => [],
+	executeGitHubAction: async (...args: unknown[]) => {
+		state.dispatch(...args);
+		return {
+			executionStatus: "Succeeded",
+			providerResultKey: "synthetic",
+			providerUrl: "",
+			issueNumber: 1,
+			commentId: "",
+			labelDeltaSummary: "",
+			assigneeDeltaSummary: "",
+			responseClassification: "Success",
+			reconcileStatus: "Not Needed",
+			responseSummary: "synthetic success",
+		};
+	},
+	renderActuationPacketSection: () => "synthetic packet",
+}));
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+describe("outer action runner authorization revalidation", () => {
+	test.each([
+		["approved", false, false, 1],
+		["revoked after audit", true, false, 0],
+		["preflight changed after audit", false, true, 0],
+	] as const)("%s", async (_label, revoked, changedPreflight, expected) => {
+		state.revoked = revoked;
+		state.changedPreflight = changedPreflight;
+		state.audited = false;
+		state.dispatch.mockClear();
+		state.auditUpdate.mockClear();
+		state.preflight.mockClear();
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const request = {
+			id: "request-1",
+			title: "Synthetic",
+			url: "synthetic",
+			status: "Approved",
+			executionIntent: "Ready for Live",
+			policyIds: ["policy-1"],
+			localProjectIds: ["project-1"],
+			targetSourceIds: ["source-1"],
+			latestExecutionIds: ["dry-1"],
+		};
+		const policy = {
+			id: "policy-1",
+			title: "github.create_issue",
+			allowedSources: [],
+		};
+		const payload = {
+			provider: "GitHub",
+			actionKey: "github.create_issue",
+			owner: "example",
+			repo: "project",
+			title: "Title",
+			body: "Body",
+			labels: [],
+			assignees: [],
+		};
+		const preflight = {
+			titleWillChange: false,
+			bodyWillChange: false,
+			labelsToAdd: [],
+			assigneesToAdd: [],
+		};
+		state.request = request;
+		state.policy = policy;
+		state.source = { id: "source-1" };
+		state.dryRun = {
+			id: "dry-1",
+			mode: "Dry Run",
+			status: "Succeeded",
+			executedAt: "2026-01-01T00:00:00Z",
+			actionRequestIds: ["request-1"],
+			policyIds: ["policy-1"],
+			targetSourceIds: ["source-1"],
+			provider: "GitHub",
+			actionKey: "github.create_issue",
+			idempotencyKey: computeDryRunApprovalKey({
+				requestId: request.id,
+				actionKey: "github.create_issue",
+				targetSourceId: "source-1",
+				policy: policy as never,
+				payload: payload as never,
+				preflight: preflight as never,
+			}),
+		};
+		await runActionRunnerCommand({ mode: "live", request: request.id });
+		expect(state.audited).toBe(true);
+		expect(state.dispatch).toHaveBeenCalledTimes(expected);
+		if (!expected) {
+			expect(state.auditUpdate).toHaveBeenCalledWith(
+				expect.objectContaining({
+					pageId: "audit",
+					properties: expect.objectContaining({
+						Status: { select: { name: "Failed" } },
+					}),
+				}),
+			);
+		}
+	});
+});
