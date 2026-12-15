@@ -118,6 +118,35 @@ export function matchesApprovedDryRun(input: {
 	);
 }
 
+export function selectCurrentRequest(
+	candidate: ActionRequestRecord,
+	current: ActionRequestRecord[],
+): ActionRequestRecord | undefined {
+	const request = current.find((entry) => entry.id === candidate.id);
+	return request?.status === "Approved" ? request : undefined;
+}
+
+export function latestLinkedDryRun(
+	request: Pick<ActionRequestRecord, "latestExecutionIds">,
+	executions: ExternalActionExecutionRecord[],
+): ExternalActionExecutionRecord | undefined {
+	const linked = executions.filter((entry) =>
+		request.latestExecutionIds.includes(entry.id),
+	);
+	if (
+		!linked.length ||
+		linked.length !== new Set(request.latestExecutionIds).size
+	)
+		return undefined;
+	const times = linked.map((entry) => Date.parse(entry.executedAt));
+	if (times.some((time) => !Number.isFinite(time))) return undefined;
+	const latest = Math.max(...times);
+	const winners = linked.filter((_, index) => times[index] === latest);
+	return winners.length === 1 && winners[0]?.mode === "Dry Run"
+		? winners[0]
+		: undefined;
+}
+
 export function evaluateActionRunnerDecision(
 	input: ActionRunnerDecisionInput,
 ): { status: "execute" } | { status: "Skipped"; notes: string } {
@@ -253,9 +282,11 @@ export async function runActionRunnerCommand(
 			),
 		]);
 
-	const policies = policyPages.map((page) => toActionPolicyRecord(page));
-	const sources = sourcePages.map((page) => toExternalSignalSourceRecord(page));
-	const executions = executionPages.map((page) =>
+	const initialPolicies = policyPages.map((page) => toActionPolicyRecord(page));
+	const initialSources = sourcePages.map((page) =>
+		toExternalSignalSourceRecord(page),
+	);
+	const initialExecutions = executionPages.map((page) =>
 		toExternalActionExecutionRecord(page),
 	);
 	const requests = requestPages
@@ -278,7 +309,56 @@ export async function runActionRunnerCommand(
 
 	const results: ActionRunnerResult[] = [];
 
-	for (const request of requests) {
+	for (const candidate of requests) {
+		// Refresh authorization inputs for each live action after any earlier batch work.
+		const refreshed =
+			mode === "live"
+				? await Promise.all([
+						fetchAllPages(
+							sdk,
+							config.phase6Governance.actionRequests.dataSourceId,
+							requestSchema.titlePropertyName,
+						),
+						fetchAllPages(
+							sdk,
+							config.phase6Governance.policies.dataSourceId,
+							policySchema.titlePropertyName,
+						),
+						fetchAllPages(
+							sdk,
+							config.phase5ExternalSignals.sources.dataSourceId,
+							sourceSchema.titlePropertyName,
+						),
+						fetchAllPages(
+							sdk,
+							phase7.executions.dataSourceId,
+							executionSchema.titlePropertyName,
+						),
+					])
+				: undefined;
+		const request = refreshed
+			? selectCurrentRequest(
+					candidate,
+					refreshed[0].map((page) => toActionRequestRecord(page)),
+				)
+			: candidate;
+		if (!request) {
+			results.push({
+				requestId: candidate.id,
+				status: "Skipped",
+				notes: "Request is missing or approval was revoked.",
+			});
+			continue;
+		}
+		const policies = refreshed
+			? refreshed[1].map((page) => toActionPolicyRecord(page))
+			: initialPolicies;
+		const sources = refreshed
+			? refreshed[2].map((page) => toExternalSignalSourceRecord(page))
+			: initialSources;
+		const executions = refreshed
+			? refreshed[3].map((page) => toExternalActionExecutionRecord(page))
+			: initialExecutions;
 		const policy = policies.find((entry) =>
 			request.policyIds.includes(entry.id),
 		);
@@ -297,9 +377,7 @@ export async function runActionRunnerCommand(
 			continue;
 		}
 		const actionKey = policy!.title as ActuationActionKey;
-		const latestDryRun = executions
-			.filter((execution) => request.latestExecutionIds.includes(execution.id))
-			.find((execution) => execution.mode === "Dry Run");
+		const latestDryRun = latestLinkedDryRun(request, executions);
 		let target;
 		let payload;
 		let preflight:
