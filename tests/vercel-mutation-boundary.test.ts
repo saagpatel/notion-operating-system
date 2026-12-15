@@ -110,6 +110,33 @@ test("retains the rollback target when its follow-up is rejected", async () => {
 	expect(transport).toHaveBeenCalledTimes(2);
 });
 
+test("retains rollback receipt when the accepted response body is unreadable", async () => {
+	vi.stubEnv("VERCEL_TOKEN", "synthetic");
+	const transport = vi
+		.fn()
+		.mockResolvedValueOnce(new Response("not-json", { status: 200 }))
+		.mockRejectedValueOnce(new Error("synthetic verification failure"));
+	vi.stubGlobal("fetch", transport);
+	const payload: VercelRollbackExecutionPayload = {
+		provider: "Vercel",
+		actionKey: "vercel.rollback",
+		projectId: "project",
+		projectName: "example",
+		scopeType: "Team",
+		targetEnvironment: "Production",
+		currentDeploymentId: "current",
+		currentDeploymentUrl: "https://example.invalid",
+		rollbackDeploymentId: "previous",
+		rollbackDeploymentUrl: "https://previous.invalid",
+		rollbackDeploymentReadyState: "READY",
+		rollbackDescription: "",
+	};
+	await expect(executeVercelRollback({ payload })).resolves.toMatchObject({
+		providerResultKey: "vercel.rollback:project:previous",
+		executionStatus: "Compensation Needed",
+	});
+});
+
 test("retains the promotion target when verification fails", async () => {
 	vi.stubEnv("VERCEL_TOKEN", "synthetic");
 	const transport = vi
@@ -137,4 +164,30 @@ test("retains the promotion target when verification fails", async () => {
 		reconcileStatus: "Pending",
 	});
 	expect(transport).toHaveBeenCalledTimes(2);
+});
+
+test("retains promotion receipt when the accepted response body is unreadable", async () => {
+	vi.stubEnv("VERCEL_TOKEN", "synthetic");
+	const transport = vi
+		.fn()
+		.mockResolvedValueOnce(new Response("not-json", { status: 200 }))
+		.mockRejectedValueOnce(new Error("synthetic verification failure"));
+	vi.stubGlobal("fetch", transport);
+	const payload: VercelPromoteExecutionPayload = {
+		provider: "Vercel",
+		actionKey: "vercel.promote",
+		projectId: "project",
+		projectName: "example",
+		scopeType: "Team",
+		targetEnvironment: "Production",
+		currentDeploymentId: "current",
+		currentDeploymentUrl: "https://example.invalid",
+		promoteDeploymentId: "candidate",
+		promoteDeploymentUrl: "https://candidate.invalid",
+		promoteDeploymentReadyState: "READY",
+	};
+	await expect(executeVercelPromote({ payload })).resolves.toMatchObject({
+		providerResultKey: "vercel.promote:project:candidate",
+		executionStatus: "Compensation Needed",
+	});
 });

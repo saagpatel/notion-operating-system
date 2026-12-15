@@ -1,4 +1,7 @@
-import { writeManagedActuationPacket } from "./actuation-managed-packet.js";
+import {
+	prependManagedPacketNotice,
+	writeManagedActuationPacket,
+} from "./actuation-managed-packet.js";
 import {
 	requireUnchangedRequest,
 	RequestChangedAfterExecutionError,
@@ -657,20 +660,37 @@ export async function runActionDryRunCommand(
 		},
 	});
 
+	let packetPublished = false;
 	try {
 		await requireUnchangedRequest(
 			api,
 			request,
 			config.phase6Governance!.actionRequests.dataSourceId,
 		);
-		const packet = renderActuationPacketSection({
-			request: {
-				...request,
-				executionIntent: postDryRun.executionIntent,
-				latestExecutionStatus: postDryRun.latestExecutionStatus,
-				providerRequestKey: postDryRun.providerRequestKey,
-				executionNotes: postDryRun.notes.join(" "),
+		await api.updatePageProperties({
+			pageId: request.id,
+			maxAttempts: 1,
+			properties: {
+				"Latest Execution": relationValue([created.id]),
+				"Latest Execution Status": {
+					select: { name: postDryRun.latestExecutionStatus },
+				},
+				"Execution Intent": { select: { name: postDryRun.executionIntent } },
+				"Provider Request Key": richTextValue(postDryRun.providerRequestKey),
+				"Execution Notes": richTextValue(postDryRun.notes.join(" ")),
 			},
+		});
+
+		const confirmedRequest: ActionRequestRecord = {
+			...request,
+			latestExecutionIds: [created.id],
+			latestExecutionStatus: postDryRun.latestExecutionStatus,
+			executionIntent: postDryRun.executionIntent,
+			providerRequestKey: postDryRun.providerRequestKey,
+			executionNotes: postDryRun.notes.join(" "),
+		};
+		const packet = renderActuationPacketSection({
+			request: confirmedRequest,
 			payload,
 			preflight,
 			target,
@@ -724,6 +744,7 @@ export async function runActionDryRunCommand(
 			validationNotes: postDryRun.notes,
 			idempotencyKey,
 		});
+		packetPublished = true;
 		await writeManagedActuationPacket({
 			api,
 			pageId: request.id,
@@ -731,31 +752,29 @@ export async function runActionDryRunCommand(
 			beforeWrite: () =>
 				requireUnchangedRequest(
 					api,
-					request,
+					confirmedRequest,
 					config.phase6Governance!.actionRequests.dataSourceId,
 				),
 		});
-
 		await requireUnchangedRequest(
 			api,
-			request,
+			confirmedRequest,
 			config.phase6Governance!.actionRequests.dataSourceId,
 		);
-		await api.updatePageProperties({
-			pageId: request.id,
-			maxAttempts: 1,
-			properties: {
-				"Latest Execution": relationValue([created.id]),
-				"Latest Execution Status": {
-					select: { name: postDryRun.latestExecutionStatus },
-				},
-				"Execution Intent": { select: { name: postDryRun.executionIntent } },
-				"Provider Request Key": richTextValue(postDryRun.providerRequestKey),
-				"Execution Notes": richTextValue(postDryRun.notes.join(" ")),
-			},
-		});
 	} catch (error) {
 		if (!(error instanceof RequestChangedAfterExecutionError)) throw error;
+		if (packetPublished) {
+			try {
+				await prependManagedPacketNotice({
+					api,
+					pageId: request.id,
+					notice:
+						"Historical evidence only. Request authorization changed after this dry run.",
+				});
+			} catch {
+				// The failed audit remains the durable invalidation record.
+			}
+		}
 		await api.updatePageProperties({
 			pageId: created.id,
 			properties: {

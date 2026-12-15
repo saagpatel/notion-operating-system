@@ -70,6 +70,14 @@ test("distinguishes a rejected first mutation from a lost response", async () =>
 	);
 	expect(error).not.toBeInstanceOf(ProviderRejectionError);
 	expect(error).not.toBeInstanceOf(ProviderSetupError);
+	const emptyRejected = setupTransport(
+		() => new Response(null, { status: 403 }),
+	);
+	await expect(executeGitHubAction({ payload })).rejects.toMatchObject({
+		name: "ProviderRejectionError",
+		classification: "Permission Failure",
+	});
+	expect(emptyRejected).toEqual(["POST"]);
 });
 
 test("blocks a PATCH when the overwritten body changed after approval", async () => {

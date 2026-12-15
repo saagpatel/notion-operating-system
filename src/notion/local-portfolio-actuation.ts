@@ -2789,6 +2789,9 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
+		if (!response.ok && [401, 403, 422].includes(response.status)) {
+			throw new ProviderRejectionError(response.status);
+		}
 		const body = (await response.json()) as {
 			number?: number;
 			html_url?: string;
@@ -2877,6 +2880,9 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
+		if (!response.ok && [401, 403, 422].includes(response.status)) {
+			throw new ProviderRejectionError(response.status);
+		}
 		const body = (await response.json()) as {
 			number?: number;
 			html_url?: string;
@@ -2933,6 +2939,9 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
+		if (!response.ok && [401, 403, 422].includes(response.status)) {
+			throw new ProviderRejectionError(response.status);
+		}
 		const body = (await response.json()) as
 			Array<{ name?: string }> | { message?: string };
 		if (!response.ok) {
@@ -2998,6 +3007,9 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
+		if (!response.ok && [401, 403, 422].includes(response.status)) {
+			throw new ProviderRejectionError(response.status);
+		}
 		const body = (await response.json()) as {
 			assignees?: Array<{ login?: string }>;
 			message?: string;
@@ -3032,6 +3044,9 @@ export async function executeGitHubAction(input: {
 			}),
 		},
 	);
+	if (!response.ok && [401, 403, 422].includes(response.status)) {
+		throw new ProviderRejectionError(response.status);
+	}
 	const body = (await response.json()) as {
 		id?: number;
 		html_url?: string;
@@ -3388,14 +3403,14 @@ export async function executeVercelRollback(input: {
 			},
 		},
 	);
-	const body = (await readVercelJsonResponse(response)) as Record<
-		string,
-		unknown
-	> & {
-		error?: { message?: string };
-		message?: string;
-	};
 	if (!response.ok) {
+		const body = (await readVercelJsonResponse(response)) as Record<
+			string,
+			unknown
+		> & {
+			error?: { message?: string };
+			message?: string;
+		};
 		throwFirstVercelMutationFailure(
 			response.status,
 			resolveVercelErrorMessage(body),
@@ -3487,14 +3502,14 @@ export async function executeVercelPromote(input: {
 			},
 		},
 	);
-	const body = (await readVercelJsonResponse(response)) as Record<
-		string,
-		unknown
-	> & {
-		error?: { message?: string };
-		message?: string;
-	};
 	if (!response.ok) {
+		const body = (await readVercelJsonResponse(response)) as Record<
+			string,
+			unknown
+		> & {
+			error?: { message?: string };
+			message?: string;
+		};
 		throwFirstVercelMutationFailure(
 			response.status,
 			resolveVercelErrorMessage(body),

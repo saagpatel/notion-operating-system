@@ -735,8 +735,18 @@ export async function runActionRunnerCommand(
 						const currentExecutions = freshExecutions.map((page) =>
 							toExternalActionExecutionRecord(page),
 						);
+						const startedPage = await readPage(
+							draftExecution.id,
+							phase7.executions.dataSourceId,
+						);
+						const currentDraft = toExternalActionExecutionRecord(startedPage);
 						let valid = false;
 						if (
+							currentDraft.id === draftExecution.id &&
+							currentDraft.mode === "Live" &&
+							currentDraft.status === "Started" &&
+							currentDraft.idempotencyKey === idempotencyKey &&
+							currentDraft.actionRequestIds.includes(request.id) &&
 							!executionPagesNow
 								.map((page) => toExternalActionExecutionRecord(page))
 								.some(
