@@ -124,7 +124,11 @@ export function selectCurrentRequest(
 	current: ActionRequestRecord[],
 ): ActionRequestRecord | undefined {
 	const request = current.find((entry) => entry.id === candidate.id);
-	return request?.status === "Approved" ? request : undefined;
+	return request?.status === "Approved" &&
+		request.executionIntent === "Ready for Live" &&
+		request.latestExecutionStatus === "Dry Run Passed"
+		? request
+		: undefined;
 }
 
 export function latestLinkedDryRun(
@@ -559,6 +563,20 @@ export async function runActionRunnerCommand(
 			try {
 				if (mode === "live") {
 					// The audit writes above may take time. Recheck current authority before dispatch.
+					const currentPreflight =
+						actionKey === "vercel.redeploy"
+							? await fetchVercelRedeployPreflight({ target })
+							: actionKey === "vercel.rollback"
+								? await fetchVercelRollbackPreflight({ target })
+								: actionKey === "vercel.promote"
+									? await fetchVercelPromotePreflight({ target })
+									: await fetchGitHubActionPreflight({
+											payload: payload as Parameters<
+												typeof fetchGitHubActionPreflight
+											>[0]["payload"],
+										});
+					const currentTargetConfig =
+						await loadLocalPortfolioActuationTargetConfig();
 					const [
 						requestPagesNow,
 						policyPagesNow,
@@ -608,6 +626,8 @@ export async function runActionRunnerCommand(
 					);
 					let valid = false;
 					if (
+						JSON.stringify(currentTargetConfig) ===
+							JSON.stringify(targetConfig) &&
 						current &&
 						currentPolicy &&
 						current.executionIntent === "Ready for Live" &&
@@ -616,27 +636,9 @@ export async function runActionRunnerCommand(
 						const currentTarget = resolveActuationTarget({
 							request: current,
 							sources: currentSources,
-							targetConfig,
+							targetConfig: currentTargetConfig,
 							actionKey,
 						});
-						const currentPreflight =
-							actionKey === "vercel.redeploy"
-								? await fetchVercelRedeployPreflight({ target: currentTarget })
-								: actionKey === "vercel.rollback"
-									? await fetchVercelRollbackPreflight({
-											target: currentTarget,
-										})
-									: actionKey === "vercel.promote"
-										? await fetchVercelPromotePreflight({
-												target: currentTarget,
-											})
-										: await fetchGitHubActionPreflight({
-												payload: buildGitHubExecutionPayload({
-													request: current,
-													target: currentTarget,
-													actionKey,
-												}),
-											});
 						const currentPayload =
 							actionKey === "vercel.redeploy"
 								? buildVercelRedeployExecutionPayload({
@@ -751,7 +753,8 @@ export async function runActionRunnerCommand(
 				});
 				results.push({
 					requestId: request.id,
-					status: "Skipped",
+					executionId: draftExecution.id,
+					status: "Failed",
 					notes: "Authorization revalidation failed before dispatch.",
 				});
 				continue;

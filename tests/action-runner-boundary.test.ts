@@ -5,6 +5,10 @@ import { runActionRunnerCommand } from "../src/notion/action-runner.js";
 const state = vi.hoisted(() => ({
 	revoked: false,
 	changedPreflight: false,
+	lateRevoked: false,
+	problem: false,
+	configChanged: false,
+	readError: false,
 	audited: false,
 	request: {} as Record<string, unknown>,
 	policy: {} as Record<string, unknown>,
@@ -12,6 +16,7 @@ const state = vi.hoisted(() => ({
 	dryRun: {} as Record<string, unknown>,
 	dispatch: vi.fn(),
 	auditUpdate: vi.fn(),
+	summary: vi.fn(),
 	preflight: vi.fn(),
 }));
 
@@ -19,7 +24,7 @@ vi.mock("../src/cli/context.js", () => ({
 	resolveRequiredNotionToken: () => "synthetic",
 }));
 vi.mock("../src/cli/command-summary.js", () => ({
-	recordCommandOutputSummary: vi.fn(),
+	recordCommandOutputSummary: state.summary,
 }));
 vi.mock("../src/notion/notion-sdk.js", () => ({
 	createNotionSdkClient: () => ({}),
@@ -61,11 +66,20 @@ vi.mock(
 			typeof import("../src/notion/local-portfolio-control-tower-live.js")
 		>()),
 		fetchAllPages: async (_sdk: unknown, id: string) => {
+			if (id === "requests" && state.audited && state.readError)
+				throw new Error("synthetic read failure");
 			if (id === "requests")
 				return [
 					{
 						...state.request,
-						...(state.audited && state.revoked ? { status: "Rejected" } : {}),
+						...(state.audited &&
+						(state.revoked ||
+							(state.lateRevoked && state.preflight.mock.calls.length >= 2))
+							? { status: "Rejected" }
+							: {}),
+						...(state.audited && state.problem
+							? { latestExecutionStatus: "Problem" }
+							: {}),
 					},
 				];
 			if (id === "policies") return [state.policy];
@@ -115,7 +129,9 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 		executions: { dataSourceId: "executions" },
 		runnerLimits: { maxLivePerRun: 1, minSecondsBetweenWrites: 0 },
 	}),
-	loadLocalPortfolioActuationTargetConfig: async () => ({}),
+	loadLocalPortfolioActuationTargetConfig: async () => ({
+		removed: state.audited && state.configChanged,
+	}),
 	resolveActuationTarget: () => ({ source: { id: "source-1" } }),
 	buildGitHubExecutionPayload: () => ({
 		provider: "GitHub",
@@ -160,83 +176,129 @@ afterEach(() => {
 });
 describe("outer action runner authorization revalidation", () => {
 	test.each([
-		["approved", false, false, 1],
-		["revoked after audit", true, false, 0],
-		["preflight changed after audit", false, true, 0],
-	] as const)("%s", async (_label, revoked, changedPreflight, expected) => {
-		state.revoked = revoked;
-		state.changedPreflight = changedPreflight;
-		state.audited = false;
-		state.dispatch.mockClear();
-		state.auditUpdate.mockClear();
-		state.preflight.mockClear();
-		vi.spyOn(console, "log").mockImplementation(() => {});
-		const request = {
-			id: "request-1",
-			title: "Synthetic",
-			url: "synthetic",
-			status: "Approved",
-			executionIntent: "Ready for Live",
-			policyIds: ["policy-1"],
-			localProjectIds: ["project-1"],
-			targetSourceIds: ["source-1"],
-			latestExecutionIds: ["dry-1"],
-		};
-		const policy = {
-			id: "policy-1",
-			title: "github.create_issue",
-			allowedSources: [],
-		};
-		const payload = {
-			provider: "GitHub",
-			actionKey: "github.create_issue",
-			owner: "example",
-			repo: "project",
-			title: "Title",
-			body: "Body",
-			labels: [],
-			assignees: [],
-		};
-		const preflight = {
-			titleWillChange: false,
-			bodyWillChange: false,
-			labelsToAdd: [],
-			assigneesToAdd: [],
-		};
-		state.request = request;
-		state.policy = policy;
-		state.source = { id: "source-1" };
-		state.dryRun = {
-			id: "dry-1",
-			mode: "Dry Run",
-			status: "Succeeded",
-			executedAt: "2026-01-01T00:00:00Z",
-			actionRequestIds: ["request-1"],
-			policyIds: ["policy-1"],
-			targetSourceIds: ["source-1"],
-			provider: "GitHub",
-			actionKey: "github.create_issue",
-			idempotencyKey: computeDryRunApprovalKey({
-				requestId: request.id,
+		["approved", false, false, false, false, false, false, 1],
+		["revoked after audit", true, false, false, false, false, false, 0],
+		[
+			"preflight changed after audit",
+			false,
+			true,
+			false,
+			false,
+			false,
+			false,
+			0,
+		],
+		["revoked during preflight", false, false, true, false, false, false, 0],
+		["problem after audit", false, false, false, true, false, false, 0],
+		["target config changed", false, false, false, false, true, false, 0],
+		["read failed", false, false, false, false, false, true, 0],
+	] as const)(
+		"%s",
+		async (
+			_label,
+			revoked,
+			changedPreflight,
+			lateRevoked,
+			problem,
+			configChanged,
+			readError,
+			expected,
+		) => {
+			Object.assign(state, {
+				revoked,
+				changedPreflight,
+				lateRevoked,
+				problem,
+				configChanged,
+				readError,
+			});
+			state.audited = false;
+			state.dispatch.mockClear();
+			state.auditUpdate.mockClear();
+			state.preflight.mockClear();
+			state.summary.mockClear();
+			vi.spyOn(console, "log").mockImplementation(() => {});
+			const request = {
+				id: "request-1",
+				title: "Synthetic",
+				url: "synthetic",
+				status: "Approved",
+				executionIntent: "Ready for Live",
+				latestExecutionStatus: "Dry Run Passed",
+				policyIds: ["policy-1"],
+				localProjectIds: ["project-1"],
+				targetSourceIds: ["source-1"],
+				latestExecutionIds: ["dry-1"],
+			};
+			const policy = {
+				id: "policy-1",
+				title: "github.create_issue",
+				allowedSources: [],
+			};
+			const payload = {
+				provider: "GitHub",
 				actionKey: "github.create_issue",
-				targetSourceId: "source-1",
-				policy: policy as never,
-				payload: payload as never,
-				preflight: preflight as never,
-			}),
-		};
-		await runActionRunnerCommand({ mode: "live", request: request.id });
-		expect(state.audited).toBe(true);
-		expect(state.dispatch).toHaveBeenCalledTimes(expected);
-		if (!expected) {
-			expect(state.auditUpdate).toHaveBeenCalledWith(
-				expect.objectContaining({
-					pageId: "audit",
-					properties: expect.objectContaining({
-						Status: { select: { name: "Failed" } },
-					}),
+				owner: "example",
+				repo: "project",
+				title: "Title",
+				body: "Body",
+				labels: [],
+				assignees: [],
+			};
+			const preflight = {
+				titleWillChange: false,
+				bodyWillChange: false,
+				labelsToAdd: [],
+				assigneesToAdd: [],
+			};
+			state.request = request;
+			state.policy = policy;
+			state.source = { id: "source-1" };
+			state.dryRun = {
+				id: "dry-1",
+				mode: "Dry Run",
+				status: "Succeeded",
+				executedAt: "2026-01-01T00:00:00Z",
+				actionRequestIds: ["request-1"],
+				policyIds: ["policy-1"],
+				targetSourceIds: ["source-1"],
+				provider: "GitHub",
+				actionKey: "github.create_issue",
+				idempotencyKey: computeDryRunApprovalKey({
+					requestId: request.id,
+					actionKey: "github.create_issue",
+					targetSourceId: "source-1",
+					policy: policy as never,
+					payload: payload as never,
+					preflight: preflight as never,
 				}),
-			);
-		}
-	});
+			};
+			await runActionRunnerCommand({ mode: "live", request: request.id });
+			expect(state.audited).toBe(true);
+			expect(state.dispatch).toHaveBeenCalledTimes(expected);
+			if (readError) {
+				expect(state.summary).toHaveBeenCalledWith(
+					expect.objectContaining({
+						results: [
+							expect.objectContaining({
+								status: "Failed",
+								executionId: "audit",
+							}),
+						],
+					}),
+					expect.objectContaining({ status: "failed" }),
+				);
+			}
+			if (!expected) {
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "audit",
+						properties: expect.objectContaining({
+							Status: { select: { name: "Failed" } },
+						}),
+					}),
+				);
+			}
+		},
+	);
 });
