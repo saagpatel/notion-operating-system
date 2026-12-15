@@ -54,6 +54,8 @@
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"prepare": "npm run build",
+		"prepack": "node scripts/pack-lock.mjs create",
+		"postpack": "node scripts/pack-lock.mjs remove",
 		"smoke:built-cli": "node scripts/built-cli-smoke.mjs",
 		"smoke:git-install": "node scripts/git-install-smoke.mjs",
 		"sandbox:smoke": "node scripts/sandbox-smoke.mjs",
