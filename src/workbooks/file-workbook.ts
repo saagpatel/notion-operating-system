@@ -11,7 +11,7 @@ const bundle = fileURLToPath(
 export function createWorkbook(): ExcelJS.Workbook {
 	const excel = require(
 		import.meta.url.endsWith(".ts")
-			? require.resolve("exceljs/dist/exceljs.bare.min.js")
+			? require.resolve("exceljs/lib/exceljs.bare.js")
 			: bundle,
 	) as typeof ExcelJS;
 	return new excel.Workbook();
