@@ -1,0 +1,20 @@
+# Live action claims
+
+The action runner takes an exclusive local claim for the live idempotency key
+before creating its Started audit record. The claim lives in the current
+user's private `~/.local/state/notion-operating-system/live-claims` directory.
+Participating processes on the same host and user account share this directory.
+The claim provides no coordination across hosts or accounts and cannot make
+Notion and provider writes atomic.
+
+A confirmed successful outcome releases the claim after the audit and request
+updates complete. A provider call with an uncertain outcome, or an interruption
+during outcome recording, leaves the claim held. A competing run stops. The
+runner also checks recorded Started and unresolved live executions for the key.
+
+For recovery, inspect the exact audit record, provider outcome and current
+request with the operator. Reconcile any uncertain external effect before an
+operator explicitly removes the matching local claim. Never remove a claim
+based solely on its age or a process ID. Preserve evidence and avoid replaying
+an unresolved action. A host that does not share the claim directory requires
+separate coordination before concurrent live use.

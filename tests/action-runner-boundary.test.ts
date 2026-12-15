@@ -17,9 +17,21 @@ const state = vi.hoisted(() => ({
 	dispatch: vi.fn(),
 	auditUpdate: vi.fn(),
 	summary: vi.fn(),
+	claims: new Set<string>(),
 	preflight: vi.fn(),
 }));
 
+vi.mock("../src/notion/live-action-claim.js", () => ({
+	claimLiveAction: async (key: string) => {
+		if (state.claims.has(key)) return undefined;
+		state.claims.add(key);
+		return {
+			release: async () => {
+				state.claims.delete(key);
+			},
+		};
+	},
+}));
 vi.mock("../src/cli/context.js", () => ({
 	resolveRequiredNotionToken: () => "synthetic",
 }));
@@ -37,6 +49,26 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		async createPageWithMarkdown() {
 			state.audited = true;
 			return { id: "audit", url: "synthetic" };
+		}
+		async retrievePageState(id: string) {
+			if (id === "request-1" && state.audited && state.readError)
+				throw new Error("synthetic read failure");
+			if (id === "request-1")
+				return {
+					...state.request,
+					...(state.audited &&
+					(state.revoked ||
+						(state.lateRevoked && state.preflight.mock.calls.length >= 2))
+						? { status: "Rejected" }
+						: {}),
+					...(state.audited && state.problem
+						? { latestExecutionStatus: "Problem" }
+						: {}),
+				};
+			if (id === "policy-1") return state.policy;
+			if (id === "source-1") return state.source;
+			if (id === "dry-1") return state.dryRun;
+			throw new Error("unexpected synthetic page");
 		}
 		async readPageMarkdown() {
 			return { markdown: "" };
@@ -273,10 +305,18 @@ describe("outer action runner authorization revalidation", () => {
 					preflight: preflight as never,
 				}),
 			};
-			await runActionRunnerCommand({ mode: "live", request: request.id });
+			state.claims.clear();
+			if (_label === "approved") {
+				await Promise.all([
+					runActionRunnerCommand({ mode: "live", request: request.id }),
+					runActionRunnerCommand({ mode: "live", request: request.id }),
+				]);
+			} else {
+				await runActionRunnerCommand({ mode: "live", request: request.id });
+			}
 			expect(state.audited).toBe(true);
 			expect(state.dispatch).toHaveBeenCalledTimes(expected);
-			if (readError) {
+			if (!expected) {
 				expect(state.summary).toHaveBeenCalledWith(
 					expect.objectContaining({
 						results: [
