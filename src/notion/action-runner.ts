@@ -574,6 +574,7 @@ export async function runActionRunnerCommand(
 				},
 			});
 
+			let observedProviderResult: GitHubExecutionResult | undefined;
 			try {
 				try {
 					if (mode === "live") {
@@ -910,6 +911,7 @@ export async function runActionRunnerCommand(
 											? `Dry run succeeded. ${describeGitHubActionPreflight({ actionKey, preflight: preflight as GitHubActionPreflight }).join(" ")}`
 											: "Dry run succeeded.",
 							};
+				observedProviderResult = providerResult;
 				const finalStatus =
 					mode === "live"
 						? providerResult.executionStatus
@@ -967,7 +969,15 @@ export async function runActionRunnerCommand(
 						pageId: request.id,
 						properties: {
 							"Latest Execution": relationValue([draftExecution.id]),
-							"Latest Execution Status": { select: { name: "Problem" } },
+							"Latest Execution Status": {
+								select: {
+									name:
+										finalStatus === "Skipped" &&
+										providerResult.reconcileStatus === "Not Needed"
+											? "None"
+											: "Problem",
+								},
+							},
 							"Execution Intent": { select: { name: "Dry Run" } },
 							"Execution Notes": richTextValue(providerResult.responseSummary),
 						},
@@ -1013,7 +1023,11 @@ export async function runActionRunnerCommand(
 								? {
 										...request,
 										executionIntent: "Dry Run",
-										latestExecutionStatus: "Problem",
+										latestExecutionStatus:
+											finalStatus === "Skipped" &&
+											providerResult.reconcileStatus === "Not Needed"
+												? "None"
+												: "Problem",
 										executionNotes: providerResult.responseSummary,
 									}
 								: {
@@ -1067,14 +1081,63 @@ export async function runActionRunnerCommand(
 				results.push({
 					requestId: request.id,
 					executionId: draftExecution.id,
-					status: finalStatus === "Succeeded" ? "Succeeded" : "Failed",
+					status:
+						finalStatus === "Succeeded"
+							? "Succeeded"
+							: finalStatus === "Skipped"
+								? "Skipped"
+								: "Failed",
 					notes:
 						finalStatus === "Succeeded"
 							? undefined
 							: providerResult.responseSummary,
 				});
-				if (mode === "live" && finalStatus === "Succeeded") retainClaim = false;
+				if (
+					mode === "live" &&
+					(finalStatus === "Succeeded" ||
+						(finalStatus === "Skipped" &&
+							providerResult.reconcileStatus === "Not Needed"))
+				)
+					retainClaim = false;
 			} catch (error) {
+				if (mode === "live" && retainClaim) {
+					// Preserve the provider outcome even if recording it failed. Keep the
+					// claim until the operator reconciles any incomplete writes.
+					await api.updatePageProperties({
+						pageId: draftExecution.id,
+						properties: {
+							Status: {
+								select: {
+									name:
+										observedProviderResult?.executionStatus ??
+										"Compensation Needed",
+								},
+							},
+							"Provider Result Key": richTextValue(
+								observedProviderResult?.providerResultKey ?? "",
+							),
+							"Provider URL": {
+								url: observedProviderResult?.providerUrl || null,
+							},
+							"Reconcile Status": {
+								select: {
+									name: observedProviderResult?.reconcileStatus ?? "Pending",
+								},
+							},
+							"Failure Notes": richTextValue(
+								"Provider outcome or subsequent recording requires reconciliation.",
+							),
+						},
+					});
+					results.push({
+						requestId: request.id,
+						executionId: draftExecution.id,
+						status: "Failed",
+						notes:
+							"Provider outcome or subsequent recording requires reconciliation. Inspect the audit and request updates before retrying.",
+					});
+					continue;
+				}
 				const { failureNotes, failureClassification } =
 					classifyActionRunnerFailure(error);
 				await api.updatePageProperties({
