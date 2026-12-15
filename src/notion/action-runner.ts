@@ -1,3 +1,4 @@
+import { claimLiveAction } from "./live-action-claim.js";
 import { computeDryRunApprovalKey } from "./actuation-approval.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
 
@@ -504,572 +505,624 @@ export async function runActionRunnerCommand(
 			continue;
 		}
 
-		const now = new Date().toISOString();
-		const executionTitle = `${modeLabel} run - ${request.title} - ${now.slice(0, 19)}`;
-		const draftExecution = await api.createPageWithMarkdown({
-			parent: { data_source_id: phase7.executions.dataSourceId },
-			properties: {
-				[executionSchema.titlePropertyName]: titleValue(executionTitle),
-			},
-			markdown: `# ${executionTitle}\n\n- Status: Started\n- Request: [${request.title}](${request.url})`,
-		});
-		await api.updatePageProperties({
-			pageId: draftExecution.id,
-			properties: {
-				"Action Request": relationValue([request.id]),
-				"Local Project": relationValue(request.localProjectIds),
-				Policy: relationValue(request.policyIds),
-				"Target Source": relationValue([target.source.id]),
-				Provider: { select: { name: payload.provider } },
-				"Action Key": richTextValue(actionKey),
-				Mode: { select: { name: modeLabel } },
-				Status: { select: { name: "Started" } },
-				"Idempotency Key": richTextValue(idempotencyKey),
-				"Executed At": { date: { start: now } },
-				"Issue Number": {
-					number:
-						payload.provider === "GitHub" ? request.targetNumber || null : null,
-				},
-				"Comment ID": richTextValue(""),
-				"Label Delta Summary": richTextValue(
-					payload.provider === "GitHub"
-						? summarizeGitHubLabelDelta({
-								payload,
-								preflight: preflight as GitHubActionPreflight,
-							})
-						: "",
-				),
-				"Assignee Delta Summary": richTextValue(
-					payload.provider === "GitHub"
-						? summarizeGitHubAssigneeDelta({
-								payload,
-								preflight: preflight as GitHubActionPreflight,
-							})
-						: "",
-				),
-				"Response Classification": { select: { name: "Success" } },
-				"Reconcile Status": {
-					select: { name: mode === "live" ? "Pending" : "Not Needed" },
-				},
-				"Compensation Plan": richTextValue(
-					payload.provider === "Vercel"
-						? buildVercelCompensationPlan(payload.actionKey)
-						: buildGitHubCompensationPlan(actionKey),
-				),
-			},
-		});
-
+		const claim =
+			mode === "live" ? await claimLiveAction(idempotencyKey) : undefined;
+		if (mode === "live" && !claim) {
+			results.push({
+				requestId: request.id,
+				status: "Skipped",
+				notes: "A local live-action claim is held. Reconcile before retrying.",
+			});
+			continue;
+		}
+		let retainClaim = false;
 		try {
+			const now = new Date().toISOString();
+			const executionTitle = `${modeLabel} run - ${request.title} - ${now.slice(0, 19)}`;
+			const draftExecution = await api.createPageWithMarkdown({
+				parent: { data_source_id: phase7.executions.dataSourceId },
+				properties: {
+					[executionSchema.titlePropertyName]: titleValue(executionTitle),
+				},
+				markdown: `# ${executionTitle}\n\n- Status: Started\n- Request: [${request.title}](${request.url})`,
+			});
+			await api.updatePageProperties({
+				pageId: draftExecution.id,
+				properties: {
+					"Action Request": relationValue([request.id]),
+					"Local Project": relationValue(request.localProjectIds),
+					Policy: relationValue(request.policyIds),
+					"Target Source": relationValue([target.source.id]),
+					Provider: { select: { name: payload.provider } },
+					"Action Key": richTextValue(actionKey),
+					Mode: { select: { name: modeLabel } },
+					Status: { select: { name: "Started" } },
+					"Idempotency Key": richTextValue(idempotencyKey),
+					"Executed At": { date: { start: now } },
+					"Issue Number": {
+						number:
+							payload.provider === "GitHub"
+								? request.targetNumber || null
+								: null,
+					},
+					"Comment ID": richTextValue(""),
+					"Label Delta Summary": richTextValue(
+						payload.provider === "GitHub"
+							? summarizeGitHubLabelDelta({
+									payload,
+									preflight: preflight as GitHubActionPreflight,
+								})
+							: "",
+					),
+					"Assignee Delta Summary": richTextValue(
+						payload.provider === "GitHub"
+							? summarizeGitHubAssigneeDelta({
+									payload,
+									preflight: preflight as GitHubActionPreflight,
+								})
+							: "",
+					),
+					"Response Classification": { select: { name: "Success" } },
+					"Reconcile Status": {
+						select: { name: mode === "live" ? "Pending" : "Not Needed" },
+					},
+					"Compensation Plan": richTextValue(
+						payload.provider === "Vercel"
+							? buildVercelCompensationPlan(payload.actionKey)
+							: buildGitHubCompensationPlan(actionKey),
+					),
+				},
+			});
+
 			try {
-				if (mode === "live") {
-					// The audit writes above may take time. Recheck current authority before dispatch.
-					const currentPreflight =
-						actionKey === "vercel.redeploy"
-							? await fetchVercelRedeployPreflight({ target })
-							: actionKey === "vercel.rollback"
-								? await fetchVercelRollbackPreflight({ target })
-								: actionKey === "vercel.promote"
-									? await fetchVercelPromotePreflight({ target })
-									: await fetchGitHubActionPreflight({
-											payload: payload as Parameters<
-												typeof fetchGitHubActionPreflight
-											>[0]["payload"],
-										});
-					const currentTargetConfig =
-						await loadLocalPortfolioActuationTargetConfig();
-					const [
-						requestPagesNow,
-						policyPagesNow,
-						sourcePagesNow,
-						executionPagesNow,
-					] = await Promise.all([
-						fetchAllPages(
-							sdk,
-							config.phase6Governance.actionRequests.dataSourceId,
-							requestSchema.titlePropertyName,
-						),
-						fetchAllPages(
-							sdk,
-							config.phase6Governance.policies.dataSourceId,
-							policySchema.titlePropertyName,
-						),
-						fetchAllPages(
-							sdk,
-							config.phase5ExternalSignals.sources.dataSourceId,
-							sourceSchema.titlePropertyName,
-						),
-						fetchAllPages(
+				try {
+					if (mode === "live") {
+						// The audit writes above may take time. Recheck current authority before dispatch.
+						const executionPagesNow = await fetchAllPages(
 							sdk,
 							phase7.executions.dataSourceId,
 							executionSchema.titlePropertyName,
-						),
-					]);
-					const hydrated = await hydrateCompleteRelationProperties(
-						api,
-						requestPagesNow.filter((page) => page.id === request.id),
-					);
-					const current = selectCurrentRequest(
-						request,
-						hydrated.map((page) => toActionRequestRecord(page)),
-					);
-					const currentPolicies = policyPagesNow.map((page) =>
-						toActionPolicyRecord(page),
-					);
-					const currentPolicy = currentPolicies.find((entry) =>
-						current?.policyIds.includes(entry.id),
-					);
-					const currentSources = sourcePagesNow.map((page) =>
-						toExternalSignalSourceRecord(page),
-					);
-					const currentExecutions = executionPagesNow.map((page) =>
-						toExternalActionExecutionRecord(page),
-					);
-					let valid = false;
-					if (
-						JSON.stringify(currentTargetConfig) ===
-							JSON.stringify(targetConfig) &&
-						current &&
-						currentPolicy &&
-						current.executionIntent === "Ready for Live" &&
-						currentPolicy.title === actionKey
-					) {
-						const currentTarget = resolveActuationTarget({
-							request: current,
-							sources: currentSources,
-							targetConfig: currentTargetConfig,
-							actionKey,
-						});
-						const currentPayload =
+						);
+						const currentPreflight =
 							actionKey === "vercel.redeploy"
-								? buildVercelRedeployExecutionPayload({
-										request: current,
-										target: currentTarget,
-										preflight: currentPreflight as VercelRedeployPreflight,
-									})
+								? await fetchVercelRedeployPreflight({ target })
 								: actionKey === "vercel.rollback"
-									? buildVercelRollbackExecutionPayload({
+									? await fetchVercelRollbackPreflight({ target })
+									: actionKey === "vercel.promote"
+										? await fetchVercelPromotePreflight({ target })
+										: await fetchGitHubActionPreflight({
+												payload: payload as Parameters<
+													typeof fetchGitHubActionPreflight
+												>[0]["payload"],
+											});
+						const currentTargetConfig =
+							await loadLocalPortfolioActuationTargetConfig();
+						const currentControlConfig =
+							await loadLocalPortfolioControlTowerConfig(
+								options.config ?? DEFAULT_LOCAL_PORTFOLIO_CONTROL_TOWER_PATH,
+							);
+						if (
+							JSON.stringify(currentControlConfig.phase6Governance) !==
+								JSON.stringify(config.phase6Governance) ||
+							JSON.stringify(currentControlConfig.phase5ExternalSignals) !==
+								JSON.stringify(config.phase5ExternalSignals) ||
+							JSON.stringify(
+								currentControlConfig.phase7Actuation?.executions,
+							) !== JSON.stringify(config.phase7Actuation?.executions)
+						) {
+							throw new Error("Governance data sources changed.");
+						}
+						const readPage = async (id: string) =>
+							(await api.retrievePageState(
+								id,
+							)) as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef;
+						const latestRequestPage = await readPage(request.id);
+						const [freshRequestPage] = await hydrateCompleteRelationProperties(
+							api,
+							[latestRequestPage],
+						);
+						if (!freshRequestPage) throw new Error("Request unavailable.");
+						const freshRequest = toActionRequestRecord(freshRequestPage);
+						const [freshPolicies, freshSources, freshExecutions] =
+							await Promise.all([
+								Promise.all(freshRequest.policyIds.map(readPage)),
+								Promise.all(freshRequest.targetSourceIds.map(readPage)),
+								Promise.all(freshRequest.latestExecutionIds.map(readPage)),
+							]);
+						const finalRequestPage = await readPage(request.id);
+						const [finalHydrated] = await hydrateCompleteRelationProperties(
+							api,
+							[finalRequestPage],
+						);
+						if (
+							!finalHydrated ||
+							JSON.stringify(toActionRequestRecord(finalHydrated)) !==
+								JSON.stringify(freshRequest)
+						) {
+							throw new Error("Request changed during revalidation.");
+						}
+						const hydrated = await hydrateCompleteRelationProperties(api, [
+							finalHydrated,
+						]);
+						const current = selectCurrentRequest(
+							request,
+							hydrated.map((page) => toActionRequestRecord(page)),
+						);
+						const currentPolicies = freshPolicies.map((page) =>
+							toActionPolicyRecord(page),
+						);
+						const currentPolicy = currentPolicies.find((entry) =>
+							current?.policyIds.includes(entry.id),
+						);
+						const currentSources = freshSources.map((page) =>
+							toExternalSignalSourceRecord(page),
+						);
+						const currentExecutions = freshExecutions.map((page) =>
+							toExternalActionExecutionRecord(page),
+						);
+						let valid = false;
+						if (
+							!executionPagesNow
+								.map((page) => toExternalActionExecutionRecord(page))
+								.some(
+									(entry) =>
+										entry.id !== draftExecution.id &&
+										entry.mode === "Live" &&
+										entry.idempotencyKey === idempotencyKey &&
+										(entry.status === "Started" ||
+											entry.status === "Compensation Needed" ||
+											entry.reconcileStatus === "Pending" ||
+											entry.reconcileStatus === "Mismatch"),
+								) &&
+							JSON.stringify(currentTargetConfig) ===
+								JSON.stringify(targetConfig) &&
+							current &&
+							currentPolicy &&
+							current.executionIntent === "Ready for Live" &&
+							currentPolicy.title === actionKey
+						) {
+							const currentTarget = resolveActuationTarget({
+								request: current,
+								sources: currentSources,
+								targetConfig: currentTargetConfig,
+								actionKey,
+							});
+							const currentPayload =
+								actionKey === "vercel.redeploy"
+									? buildVercelRedeployExecutionPayload({
 											request: current,
 											target: currentTarget,
-											preflight: currentPreflight as VercelRollbackPreflight,
+											preflight: currentPreflight as VercelRedeployPreflight,
 										})
-									: actionKey === "vercel.promote"
-										? buildVercelPromoteExecutionPayload({
+									: actionKey === "vercel.rollback"
+										? buildVercelRollbackExecutionPayload({
 												request: current,
 												target: currentTarget,
-												preflight: currentPreflight as VercelPromotePreflight,
+												preflight: currentPreflight as VercelRollbackPreflight,
 											})
-										: buildGitHubExecutionPayload({
-												request: current,
-												target: currentTarget,
-												actionKey,
-											});
-						const currentDryRun = latestLinkedDryRun(
-							current,
-							currentExecutions,
-						);
-						const notes = evaluateActionRequestReadiness({
-							request: current,
-							policies: currentPolicies,
-							target: currentTarget,
-							config,
-							latestDryRun: currentDryRun,
-							actionKey,
-							preflight: currentPreflight,
-							now: new Date().toISOString(),
-							today: new Date().toISOString().slice(0, 10),
-						});
-						valid =
-							notes.length === 0 &&
-							matchesApprovedDryRun({
-								requestId: current.id,
-								policy: currentPolicy,
-								targetSourceId: currentTarget.source.id,
-								actionKey,
-								payload: currentPayload,
-								preflight: currentPreflight,
-								dryRun: currentDryRun,
-							}) &&
-							computeDryRunApprovalKey({
-								requestId: current.id,
-								policy: currentPolicy,
-								targetSourceId: currentTarget.source.id,
-								actionKey,
-								payload: currentPayload,
-								preflight: currentPreflight,
-							}) ===
-								computeDryRunApprovalKey({
-									requestId: request.id,
-									policy: policy!,
-									targetSourceId: target.source.id,
-									actionKey,
-									payload,
-									preflight,
-								}) &&
-							evaluateActionRunnerDecision({
+										: actionKey === "vercel.promote"
+											? buildVercelPromoteExecutionPayload({
+													request: current,
+													target: currentTarget,
+													preflight: currentPreflight as VercelPromotePreflight,
+												})
+											: buildGitHubExecutionPayload({
+													request: current,
+													target: currentTarget,
+													actionKey,
+												});
+							const currentDryRun = latestLinkedDryRun(
+								current,
+								currentExecutions,
+							);
+							const notes = evaluateActionRequestReadiness({
 								request: current,
 								policies: currentPolicies,
-								executions: currentExecutions,
-								mode,
+								target: currentTarget,
+								config: currentControlConfig,
+								latestDryRun: currentDryRun,
 								actionKey,
-								idempotencyKey,
-								validationNotes: notes,
-							}).status === "execute";
-					}
-					if (!valid) {
-						await api.updatePageProperties({
-							pageId: draftExecution.id,
-							properties: {
-								Status: { select: { name: "Failed" } },
-								"Response Classification": {
-									select: { name: "Validation Failure" },
+								preflight: currentPreflight,
+								now: new Date().toISOString(),
+								today: new Date().toISOString().slice(0, 10),
+							});
+							valid =
+								notes.length === 0 &&
+								matchesApprovedDryRun({
+									requestId: current.id,
+									policy: currentPolicy,
+									targetSourceId: currentTarget.source.id,
+									actionKey,
+									payload: currentPayload,
+									preflight: currentPreflight,
+									dryRun: currentDryRun,
+								}) &&
+								computeDryRunApprovalKey({
+									requestId: current.id,
+									policy: currentPolicy,
+									targetSourceId: currentTarget.source.id,
+									actionKey,
+									payload: currentPayload,
+									preflight: currentPreflight,
+								}) ===
+									computeDryRunApprovalKey({
+										requestId: request.id,
+										policy: policy!,
+										targetSourceId: target.source.id,
+										actionKey,
+										payload,
+										preflight,
+									}) &&
+								evaluateActionRunnerDecision({
+									request: current,
+									policies: currentPolicies,
+									executions: currentExecutions,
+									mode,
+									actionKey,
+									idempotencyKey,
+									validationNotes: notes,
+								}).status === "execute";
+						}
+						if (!valid) {
+							await api.updatePageProperties({
+								pageId: draftExecution.id,
+								properties: {
+									Status: { select: { name: "Failed" } },
+									"Response Classification": {
+										select: { name: "Validation Failure" },
+									},
+									"Reconcile Status": { select: { name: "Not Needed" } },
+									"Failure Notes": richTextValue(
+										"Authorization changed before dispatch.",
+									),
 								},
-								"Reconcile Status": { select: { name: "Not Needed" } },
-								"Failure Notes": richTextValue(
-									"Authorization changed before dispatch.",
-								),
-							},
-						});
-						results.push({
-							requestId: request.id,
-							status: "Skipped",
-							notes: "Authorization changed before dispatch.",
-						});
-						continue;
+							});
+							results.push({
+								requestId: request.id,
+								executionId: draftExecution.id,
+								status: "Failed",
+								notes: "Authorization changed before dispatch.",
+							});
+							continue;
+						}
 					}
+				} catch {
+					await api.updatePageProperties({
+						pageId: draftExecution.id,
+						properties: {
+							Status: { select: { name: "Failed" } },
+							"Response Classification": {
+								select: { name: "Validation Failure" },
+							},
+							"Reconcile Status": { select: { name: "Not Needed" } },
+							"Failure Notes": richTextValue(
+								"Authorization revalidation failed before dispatch.",
+							),
+						},
+					});
+					results.push({
+						requestId: request.id,
+						executionId: draftExecution.id,
+						status: "Failed",
+						notes: "Authorization revalidation failed before dispatch.",
+					});
+					continue;
 				}
-			} catch {
+				const postDryRun =
+					mode === "dry-run"
+						? computePostDryRunReadiness({
+								request,
+								policies,
+								target,
+								config,
+								actionKey,
+								executedAt: now,
+								preflightNotes: validationNotes,
+								preflight,
+							})
+						: undefined;
+				if (mode === "live") retainClaim = true;
+				const providerResult: GitHubExecutionResult =
+					mode === "live"
+						? payload.provider === "Vercel"
+							? payload.actionKey === "vercel.rollback"
+								? await executeVercelRollback({ payload })
+								: payload.actionKey === "vercel.promote"
+									? await executeVercelPromote({ payload })
+									: await executeVercelRedeploy({ payload })
+							: await executeGitHubAction({
+									payload,
+									preflight: preflight as GitHubActionPreflight,
+								})
+						: {
+								executionStatus: "Succeeded",
+								providerResultKey: "",
+								providerUrl: "",
+								issueNumber:
+									payload.provider === "GitHub" ? request.targetNumber : 0,
+								commentId: "",
+								labelDeltaSummary:
+									payload.provider === "GitHub"
+										? summarizeGitHubLabelDelta({
+												payload,
+												preflight: preflight as GitHubActionPreflight,
+											})
+										: "",
+								assigneeDeltaSummary:
+									payload.provider === "GitHub"
+										? summarizeGitHubAssigneeDelta({
+												payload,
+												preflight: preflight as GitHubActionPreflight,
+											})
+										: "",
+								responseClassification:
+									validationNotes.length > 0 ? "Validation Failure" : "Success",
+								reconcileStatus: "Not Needed",
+								responseSummary:
+									validationNotes.length > 0
+										? "Dry run found validation blockers."
+										: payload.provider === "GitHub" &&
+											  describeGitHubActionPreflight({
+													actionKey,
+													preflight: preflight as GitHubActionPreflight,
+											  }).length > 0
+											? `Dry run succeeded. ${describeGitHubActionPreflight({ actionKey, preflight: preflight as GitHubActionPreflight }).join(" ")}`
+											: "Dry run succeeded.",
+							};
+				const finalStatus =
+					mode === "live"
+						? providerResult.executionStatus
+						: validationNotes.length > 0
+							? "Failed"
+							: "Succeeded";
+				await api.updatePageProperties({
+					pageId: draftExecution.id,
+					properties: {
+						Status: { select: { name: finalStatus } },
+						"Provider Result Key": richTextValue(
+							providerResult.providerResultKey,
+						),
+						"Provider URL": { url: providerResult.providerUrl || null },
+						"Issue Number": { number: providerResult.issueNumber || null },
+						"Comment ID": richTextValue(providerResult.commentId),
+						"Label Delta Summary": richTextValue(
+							providerResult.labelDeltaSummary,
+						),
+						"Assignee Delta Summary": richTextValue(
+							providerResult.assigneeDeltaSummary,
+						),
+						"Response Classification": {
+							select: { name: providerResult.responseClassification },
+						},
+						"Reconcile Status": {
+							select: { name: providerResult.reconcileStatus },
+						},
+						"Response Summary": richTextValue(providerResult.responseSummary),
+						"Failure Notes": richTextValue(validationNotes.join(" ")),
+					},
+				});
+				if (mode === "live" && providerResult.executionStatus === "Succeeded") {
+					await api.updatePageProperties({
+						pageId: request.id,
+						properties: {
+							Status: { select: { name: "Executed" } },
+							"Latest Execution": relationValue([draftExecution.id]),
+							"Latest Execution Status": { select: { name: "Executed" } },
+							"Execution Intent": { select: { name: "Dry Run" } },
+							"Execution Notes": richTextValue(providerResult.responseSummary),
+							"Provider Request Key": richTextValue(
+								payload.provider === "Vercel" &&
+									payload.actionKey === "vercel.rollback"
+									? request.providerRequestKey
+									: payload.provider === "Vercel" &&
+										  payload.actionKey === "vercel.promote"
+										? request.providerRequestKey
+										: providerResult.providerResultKey,
+							),
+						},
+					});
+				} else if (mode === "live") {
+					await api.updatePageProperties({
+						pageId: request.id,
+						properties: {
+							"Latest Execution": relationValue([draftExecution.id]),
+							"Latest Execution Status": { select: { name: "Problem" } },
+							"Execution Intent": { select: { name: "Dry Run" } },
+							"Execution Notes": richTextValue(providerResult.responseSummary),
+						},
+					});
+				} else {
+					await api.updatePageProperties({
+						pageId: request.id,
+						properties: {
+							"Latest Execution": relationValue([draftExecution.id]),
+							"Latest Execution Status": {
+								select: { name: postDryRun!.latestExecutionStatus },
+							},
+							"Execution Intent": {
+								select: { name: postDryRun!.executionIntent },
+							},
+							"Provider Request Key": richTextValue(
+								postDryRun!.providerRequestKey,
+							),
+							"Execution Notes": richTextValue(postDryRun!.notes.join(" ")),
+						},
+					});
+				}
+
+				await updateActuationPacket({
+					api,
+					request:
+						mode === "live" && providerResult.executionStatus === "Succeeded"
+							? {
+									...request,
+									executionIntent: "Dry Run",
+									latestExecutionStatus: "Executed",
+									providerRequestKey:
+										payload.provider === "Vercel" &&
+										payload.actionKey === "vercel.rollback"
+											? request.providerRequestKey
+											: payload.provider === "Vercel" &&
+												  payload.actionKey === "vercel.promote"
+												? request.providerRequestKey
+												: providerResult.providerResultKey,
+									executionNotes: providerResult.responseSummary,
+								}
+							: mode === "live"
+								? {
+										...request,
+										executionIntent: "Dry Run",
+										latestExecutionStatus: "Problem",
+										executionNotes: providerResult.responseSummary,
+									}
+								: {
+										...request,
+										executionIntent: postDryRun!.executionIntent,
+										latestExecutionStatus: postDryRun!.latestExecutionStatus,
+										providerRequestKey: postDryRun!.providerRequestKey,
+										executionNotes: postDryRun!.notes.join(" "),
+									},
+					payload,
+					preflight,
+					target,
+					latestExecution: {
+						id: draftExecution.id,
+						url: draftExecution.url,
+						title: executionTitle,
+						actionRequestIds: [request.id],
+						localProjectIds: request.localProjectIds,
+						policyIds: request.policyIds,
+						targetSourceIds: [target.source.id],
+						provider: payload.provider,
+						actionKey,
+						mode: modeLabel,
+						status: finalStatus,
+						idempotencyKey,
+						executedAt: now.slice(0, 10),
+						providerResultKey: providerResult.providerResultKey,
+						providerUrl: providerResult.providerUrl,
+						issueNumber:
+							payload.provider === "GitHub" ? providerResult.issueNumber : 0,
+						commentId: providerResult.commentId,
+						labelDeltaSummary: providerResult.labelDeltaSummary,
+						assigneeDeltaSummary: providerResult.assigneeDeltaSummary,
+						responseClassification: providerResult.responseClassification,
+						reconcileStatus: providerResult.reconcileStatus,
+						responseSummary: providerResult.responseSummary,
+						failureNotes: validationNotes.join(" "),
+						compensationPlan:
+							payload.provider === "Vercel"
+								? buildVercelCompensationPlan(payload.actionKey)
+								: buildGitHubCompensationPlan(actionKey),
+					},
+					idempotencyKey,
+					validationNotes:
+						mode === "live"
+							? providerResult.executionStatus === "Succeeded"
+								? []
+								: [providerResult.responseSummary]
+							: postDryRun!.notes,
+				});
+				results.push({
+					requestId: request.id,
+					executionId: draftExecution.id,
+					status: finalStatus === "Succeeded" ? "Succeeded" : "Failed",
+					notes:
+						finalStatus === "Succeeded"
+							? undefined
+							: providerResult.responseSummary,
+				});
+				if (mode === "live" && finalStatus === "Succeeded") retainClaim = false;
+			} catch (error) {
+				const { failureNotes, failureClassification } =
+					classifyActionRunnerFailure(error);
 				await api.updatePageProperties({
 					pageId: draftExecution.id,
 					properties: {
 						Status: { select: { name: "Failed" } },
 						"Response Classification": {
-							select: { name: "Validation Failure" },
+							select: { name: failureClassification },
 						},
-						"Reconcile Status": { select: { name: "Not Needed" } },
-						"Failure Notes": richTextValue(
-							"Authorization revalidation failed before dispatch.",
-						),
+						"Failure Notes": richTextValue(failureNotes),
 					},
 				});
-				results.push({
-					requestId: request.id,
-					executionId: draftExecution.id,
-					status: "Failed",
-					notes: "Authorization revalidation failed before dispatch.",
-				});
-				continue;
-			}
-			const postDryRun =
-				mode === "dry-run"
-					? computePostDryRunReadiness({
-							request,
-							policies,
-							target,
-							config,
-							actionKey,
-							executedAt: now,
-							preflightNotes: validationNotes,
-							preflight,
-						})
-					: undefined;
-			const providerResult: GitHubExecutionResult =
-				mode === "live"
-					? payload.provider === "Vercel"
-						? payload.actionKey === "vercel.rollback"
-							? await executeVercelRollback({ payload })
-							: payload.actionKey === "vercel.promote"
-								? await executeVercelPromote({ payload })
-								: await executeVercelRedeploy({ payload })
-						: await executeGitHubAction({
-								payload,
-								preflight: preflight as GitHubActionPreflight,
-							})
-					: {
-							executionStatus: "Succeeded",
-							providerResultKey: "",
-							providerUrl: "",
-							issueNumber:
-								payload.provider === "GitHub" ? request.targetNumber : 0,
-							commentId: "",
-							labelDeltaSummary:
-								payload.provider === "GitHub"
-									? summarizeGitHubLabelDelta({
-											payload,
-											preflight: preflight as GitHubActionPreflight,
-										})
-									: "",
-							assigneeDeltaSummary:
-								payload.provider === "GitHub"
-									? summarizeGitHubAssigneeDelta({
-											payload,
-											preflight: preflight as GitHubActionPreflight,
-										})
-									: "",
-							responseClassification:
-								validationNotes.length > 0 ? "Validation Failure" : "Success",
-							reconcileStatus: "Not Needed",
-							responseSummary:
-								validationNotes.length > 0
-									? "Dry run found validation blockers."
-									: payload.provider === "GitHub" &&
-										  describeGitHubActionPreflight({
-												actionKey,
-												preflight: preflight as GitHubActionPreflight,
-										  }).length > 0
-										? `Dry run succeeded. ${describeGitHubActionPreflight({ actionKey, preflight: preflight as GitHubActionPreflight }).join(" ")}`
-										: "Dry run succeeded.",
-						};
-			const finalStatus =
-				mode === "live"
-					? providerResult.executionStatus
-					: validationNotes.length > 0
-						? "Failed"
-						: "Succeeded";
-			await api.updatePageProperties({
-				pageId: draftExecution.id,
-				properties: {
-					Status: { select: { name: finalStatus } },
-					"Provider Result Key": richTextValue(
-						providerResult.providerResultKey,
-					),
-					"Provider URL": { url: providerResult.providerUrl || null },
-					"Issue Number": { number: providerResult.issueNumber || null },
-					"Comment ID": richTextValue(providerResult.commentId),
-					"Label Delta Summary": richTextValue(
-						providerResult.labelDeltaSummary,
-					),
-					"Assignee Delta Summary": richTextValue(
-						providerResult.assigneeDeltaSummary,
-					),
-					"Response Classification": {
-						select: { name: providerResult.responseClassification },
-					},
-					"Reconcile Status": {
-						select: { name: providerResult.reconcileStatus },
-					},
-					"Response Summary": richTextValue(providerResult.responseSummary),
-					"Failure Notes": richTextValue(validationNotes.join(" ")),
-				},
-			});
-			if (mode === "live" && providerResult.executionStatus === "Succeeded") {
-				await api.updatePageProperties({
-					pageId: request.id,
-					properties: {
-						Status: { select: { name: "Executed" } },
-						"Latest Execution": relationValue([draftExecution.id]),
-						"Latest Execution Status": { select: { name: "Executed" } },
-						"Execution Intent": { select: { name: "Dry Run" } },
-						"Execution Notes": richTextValue(providerResult.responseSummary),
-						"Provider Request Key": richTextValue(
-							payload.provider === "Vercel" &&
-								payload.actionKey === "vercel.rollback"
-								? request.providerRequestKey
-								: payload.provider === "Vercel" &&
-									  payload.actionKey === "vercel.promote"
-									? request.providerRequestKey
-									: providerResult.providerResultKey,
-						),
-					},
-				});
-			} else if (mode === "live") {
 				await api.updatePageProperties({
 					pageId: request.id,
 					properties: {
 						"Latest Execution": relationValue([draftExecution.id]),
 						"Latest Execution Status": { select: { name: "Problem" } },
 						"Execution Intent": { select: { name: "Dry Run" } },
-						"Execution Notes": richTextValue(providerResult.responseSummary),
+						"Execution Notes": richTextValue(
+							`Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${failureNotes}`,
+						),
 					},
 				});
-			} else {
-				await api.updatePageProperties({
-					pageId: request.id,
-					properties: {
-						"Latest Execution": relationValue([draftExecution.id]),
-						"Latest Execution Status": {
-							select: { name: postDryRun!.latestExecutionStatus },
-						},
-						"Execution Intent": {
-							select: { name: postDryRun!.executionIntent },
-						},
-						"Provider Request Key": richTextValue(
-							postDryRun!.providerRequestKey,
-						),
-						"Execution Notes": richTextValue(postDryRun!.notes.join(" ")),
+				await updateActuationPacket({
+					api,
+					request: {
+						...request,
+						executionIntent: "Dry Run",
+						latestExecutionStatus: "Problem",
+						executionNotes: `Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${failureNotes}`,
 					},
+					payload,
+					preflight,
+					target,
+					latestExecution: {
+						id: draftExecution.id,
+						url: draftExecution.url,
+						title: executionTitle,
+						actionRequestIds: [request.id],
+						localProjectIds: request.localProjectIds,
+						policyIds: request.policyIds,
+						targetSourceIds: [target.source.id],
+						provider: payload?.provider ?? "GitHub",
+						actionKey,
+						mode: modeLabel,
+						status: "Failed",
+						idempotencyKey,
+						executedAt: now.slice(0, 10),
+						providerResultKey: "",
+						providerUrl: "",
+						issueNumber:
+							payload?.provider === "GitHub" ? request.targetNumber : 0,
+						commentId: "",
+						labelDeltaSummary:
+							payload?.provider === "GitHub"
+								? summarizeGitHubLabelDelta({
+										payload,
+										preflight: preflight as GitHubActionPreflight,
+									})
+								: "",
+						assigneeDeltaSummary:
+							payload?.provider === "GitHub"
+								? summarizeGitHubAssigneeDelta({
+										payload,
+										preflight: preflight as GitHubActionPreflight,
+									})
+								: "",
+						responseClassification: failureClassification,
+						reconcileStatus: "Mismatch" as GitHubReconcileStatus,
+						responseSummary: "",
+						failureNotes,
+						compensationPlan:
+							payload?.provider === "Vercel"
+								? buildVercelCompensationPlan(payload.actionKey)
+								: buildGitHubCompensationPlan(actionKey),
+					},
+					idempotencyKey,
+					validationNotes: [failureNotes],
+				});
+				results.push({
+					requestId: request.id,
+					executionId: draftExecution.id,
+					status: "Failed",
+					notes: failureNotes,
 				});
 			}
-
-			await updateActuationPacket({
-				api,
-				request:
-					mode === "live" && providerResult.executionStatus === "Succeeded"
-						? {
-								...request,
-								executionIntent: "Dry Run",
-								latestExecutionStatus: "Executed",
-								providerRequestKey:
-									payload.provider === "Vercel" &&
-									payload.actionKey === "vercel.rollback"
-										? request.providerRequestKey
-										: payload.provider === "Vercel" &&
-											  payload.actionKey === "vercel.promote"
-											? request.providerRequestKey
-											: providerResult.providerResultKey,
-								executionNotes: providerResult.responseSummary,
-							}
-						: mode === "live"
-							? {
-									...request,
-									executionIntent: "Dry Run",
-									latestExecutionStatus: "Problem",
-									executionNotes: providerResult.responseSummary,
-								}
-							: {
-									...request,
-									executionIntent: postDryRun!.executionIntent,
-									latestExecutionStatus: postDryRun!.latestExecutionStatus,
-									providerRequestKey: postDryRun!.providerRequestKey,
-									executionNotes: postDryRun!.notes.join(" "),
-								},
-				payload,
-				preflight,
-				target,
-				latestExecution: {
-					id: draftExecution.id,
-					url: draftExecution.url,
-					title: executionTitle,
-					actionRequestIds: [request.id],
-					localProjectIds: request.localProjectIds,
-					policyIds: request.policyIds,
-					targetSourceIds: [target.source.id],
-					provider: payload.provider,
-					actionKey,
-					mode: modeLabel,
-					status: finalStatus,
-					idempotencyKey,
-					executedAt: now.slice(0, 10),
-					providerResultKey: providerResult.providerResultKey,
-					providerUrl: providerResult.providerUrl,
-					issueNumber:
-						payload.provider === "GitHub" ? providerResult.issueNumber : 0,
-					commentId: providerResult.commentId,
-					labelDeltaSummary: providerResult.labelDeltaSummary,
-					assigneeDeltaSummary: providerResult.assigneeDeltaSummary,
-					responseClassification: providerResult.responseClassification,
-					reconcileStatus: providerResult.reconcileStatus,
-					responseSummary: providerResult.responseSummary,
-					failureNotes: validationNotes.join(" "),
-					compensationPlan:
-						payload.provider === "Vercel"
-							? buildVercelCompensationPlan(payload.actionKey)
-							: buildGitHubCompensationPlan(actionKey),
-				},
-				idempotencyKey,
-				validationNotes:
-					mode === "live"
-						? providerResult.executionStatus === "Succeeded"
-							? []
-							: [providerResult.responseSummary]
-						: postDryRun!.notes,
-			});
-			results.push({
-				requestId: request.id,
-				executionId: draftExecution.id,
-				status: finalStatus === "Succeeded" ? "Succeeded" : "Failed",
-				notes:
-					finalStatus === "Succeeded"
-						? undefined
-						: providerResult.responseSummary,
-			});
-		} catch (error) {
-			const { failureNotes, failureClassification } =
-				classifyActionRunnerFailure(error);
-			await api.updatePageProperties({
-				pageId: draftExecution.id,
-				properties: {
-					Status: { select: { name: "Failed" } },
-					"Response Classification": {
-						select: { name: failureClassification },
-					},
-					"Failure Notes": richTextValue(failureNotes),
-				},
-			});
-			await api.updatePageProperties({
-				pageId: request.id,
-				properties: {
-					"Latest Execution": relationValue([draftExecution.id]),
-					"Latest Execution Status": { select: { name: "Problem" } },
-					"Execution Intent": { select: { name: "Dry Run" } },
-					"Execution Notes": richTextValue(
-						`Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${failureNotes}`,
-					),
-				},
-			});
-			await updateActuationPacket({
-				api,
-				request: {
-					...request,
-					executionIntent: "Dry Run",
-					latestExecutionStatus: "Problem",
-					executionNotes: `Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${failureNotes}`,
-				},
-				payload,
-				preflight,
-				target,
-				latestExecution: {
-					id: draftExecution.id,
-					url: draftExecution.url,
-					title: executionTitle,
-					actionRequestIds: [request.id],
-					localProjectIds: request.localProjectIds,
-					policyIds: request.policyIds,
-					targetSourceIds: [target.source.id],
-					provider: payload?.provider ?? "GitHub",
-					actionKey,
-					mode: modeLabel,
-					status: "Failed",
-					idempotencyKey,
-					executedAt: now.slice(0, 10),
-					providerResultKey: "",
-					providerUrl: "",
-					issueNumber:
-						payload?.provider === "GitHub" ? request.targetNumber : 0,
-					commentId: "",
-					labelDeltaSummary:
-						payload?.provider === "GitHub"
-							? summarizeGitHubLabelDelta({
-									payload,
-									preflight: preflight as GitHubActionPreflight,
-								})
-							: "",
-					assigneeDeltaSummary:
-						payload?.provider === "GitHub"
-							? summarizeGitHubAssigneeDelta({
-									payload,
-									preflight: preflight as GitHubActionPreflight,
-								})
-							: "",
-					responseClassification: failureClassification,
-					reconcileStatus: "Mismatch" as GitHubReconcileStatus,
-					responseSummary: "",
-					failureNotes,
-					compensationPlan:
-						payload?.provider === "Vercel"
-							? buildVercelCompensationPlan(payload.actionKey)
-							: buildGitHubCompensationPlan(actionKey),
-				},
-				idempotencyKey,
-				validationNotes: [failureNotes],
-			});
-			results.push({
-				requestId: request.id,
-				executionId: draftExecution.id,
-				status: "Failed",
-				notes: failureNotes,
-			});
+		} finally {
+			if (claim && !retainClaim) await claim.release();
 		}
-
 		if (mode === "live") {
 			await delay(phase7.runnerLimits.minSecondsBetweenWrites * 1000);
 		}
