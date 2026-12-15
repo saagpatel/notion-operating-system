@@ -5,6 +5,7 @@ import {
 	ProviderSetupError,
 } from "../src/notion/local-portfolio-actuation.js";
 import { computeDryRunApprovalKey } from "../src/notion/actuation-approval.js";
+import { runActionDryRunCommand } from "../src/notion/action-dry-run.js";
 import { runActionRunnerCommand } from "../src/notion/action-runner.js";
 
 const state = vi.hoisted(() => ({
@@ -30,6 +31,7 @@ const state = vi.hoisted(() => ({
 	times: [] as number[],
 	scenario: "",
 	preflight: vi.fn(),
+	packet: vi.fn(),
 }));
 
 vi.mock("../src/notion/live-action-claim.js", () => ({
@@ -58,6 +60,18 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			return { titlePropertyName: "Name" };
 		}
 		async createPageWithMarkdown() {
+			if (state.scenario === "batch dry incomplete" && !state.audited) {
+				state.request = {
+					...state.request,
+					properties: {
+						"Requested By": {
+							type: "people",
+							people: Array.from({ length: 25 }, (_, i) => ({ id: String(i) })),
+						},
+						Approver: { type: "people", people: [{ id: "approver" }] },
+					},
+				};
+			}
 			if (state.scenario === "batch dry edit" && !state.audited) {
 				state.request = { ...state.request, approvalReason: "edited" };
 			}
@@ -281,6 +295,8 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 	}),
 	fetchGitHubActionPreflight: async () => {
 		state.preflight();
+		if (state.scenario === "standalone withdrawn")
+			state.request = { ...state.request, executionIntent: "Dry Run" };
 		return {
 			titleWillChange: false,
 			bodyWillChange: false,
@@ -299,6 +315,20 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 		if (state.scenario === "token failed") throw new ProviderSetupError();
 		state.times.push(Date.now());
 		state.dispatch(...args);
+		if (state.scenario === "partial receipt") {
+			return {
+				executionStatus: "Compensation Needed",
+				providerResultKey: "project:deployment",
+				providerUrl: "https://deployment.invalid",
+				issueNumber: 0,
+				commentId: "",
+				labelDeltaSummary: "",
+				assigneeDeltaSummary: "",
+				responseClassification: "Verification Failure",
+				reconcileStatus: "Pending",
+				responseSummary: "Follow-up failed.",
+			};
+		}
 		if (state.scenario === "rejection twice")
 			throw new ProviderRejectionError(422);
 		if (state.scenario === "changed during dispatch") state.revoked = true;
@@ -318,7 +348,10 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 			responseSummary: "synthetic success",
 		};
 	},
-	renderActuationPacketSection: () => "synthetic packet",
+	renderActuationPacketSection: (...args: unknown[]) => {
+		state.packet(...args);
+		return "synthetic packet";
+	},
 }));
 
 afterEach(() => {
@@ -329,10 +362,14 @@ describe("outer action runner authorization revalidation", () => {
 		["approved", false, false, false, false, false, false, 1],
 		["whitespace title", false, false, false, false, false, false, 1],
 		["approval reason changed", false, false, false, false, false, false, 0],
+		["batch dry incomplete", false, false, false, false, false, false, 0],
+		["standalone withdrawn", false, false, false, false, false, false, 0],
+		["standalone approved", false, false, false, false, false, false, 0],
 		["batch dry edit", false, false, false, false, false, false, 0],
 		["incomplete requester", false, false, false, false, false, false, 0],
 		["changed during dispatch", false, false, false, false, false, false, 1],
 		["rejection twice", false, false, false, false, false, false, 1],
+		["partial receipt", false, false, false, false, false, false, 1],
 		["revoked after audit", true, false, false, false, false, false, 0],
 		[
 			"preflight changed after audit",
@@ -385,6 +422,7 @@ describe("outer action runner authorization revalidation", () => {
 			state.auditUpdate.mockClear();
 			state.preflight.mockClear();
 			state.summary.mockClear();
+			state.packet.mockClear();
 			vi.spyOn(console, "log").mockImplementation(() => {});
 			const request = {
 				properties: {
@@ -395,8 +433,9 @@ describe("outer action runner authorization revalidation", () => {
 				title: _label === "whitespace title" ? "Release" : "Synthetic",
 				url: "synthetic",
 				status: "Approved",
-				executionIntent:
-					_label === "batch dry edit" ? "Dry Run" : "Ready for Live",
+				executionIntent: _label.startsWith("batch dry")
+					? "Dry Run"
+					: "Ready for Live",
 				latestExecutionStatus: "Dry Run Passed",
 				policyIds: ["policy-1"],
 				localProjectIds: ["project-1"],
@@ -479,7 +518,12 @@ describe("outer action runner authorization revalidation", () => {
 					preflight: preflight as never,
 				}),
 			};
-			if (_label === "batch dry edit") {
+			if (_label === "standalone approved") {
+				await runActionDryRunCommand({ request: request.id });
+			} else if (_label === "standalone withdrawn") {
+				await runActionDryRunCommand({ request: request.id });
+				await runActionRunnerCommand({ mode: "live", request: request.id });
+			} else if (_label.startsWith("batch dry")) {
 				await runActionRunnerCommand({ mode: "dry-run" });
 			} else if (_label === "rejection twice") {
 				await runActionRunnerCommand({ mode: "live" });
@@ -496,7 +540,7 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			expect(state.audited).toBe(true);
 			expect(state.dispatch).toHaveBeenCalledTimes(expected);
-			if (_label === "batch dry edit") {
+			if (_label.startsWith("batch dry")) {
 				expect(state.summary).toHaveBeenCalledWith(
 					expect.objectContaining({
 						results: [
@@ -511,6 +555,30 @@ describe("outer action runner authorization revalidation", () => {
 						],
 					}),
 					expect.anything(),
+				);
+				return;
+			}
+			if (_label === "standalone withdrawn") {
+				expect(state.request.executionIntent).toBe("Dry Run");
+				expect(
+					state.auditUpdate.mock.calls.filter(
+						([update]) => update.pageId === "request-1",
+					),
+				).toHaveLength(0);
+				expect(state.summary).toHaveBeenCalledWith(
+					expect.objectContaining({ readyForLive: false }),
+					expect.anything(),
+				);
+				return;
+			}
+			if (_label === "standalone approved") {
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "request-1",
+						properties: expect.objectContaining({
+							"Execution Intent": { select: { name: "Ready for Live" } },
+						}),
+					}),
 				);
 				return;
 			}
@@ -538,6 +606,40 @@ describe("outer action runner authorization revalidation", () => {
 						}),
 					}),
 				);
+			}
+			if (_label === "rejection twice") {
+				expect(state.packet).toHaveBeenCalledWith(
+					expect.objectContaining({
+						request: expect.objectContaining({
+							executionIntent: "Dry Run",
+							latestExecutionStatus: "Problem",
+						}),
+						latestExecution: expect.objectContaining({
+							id: "audit",
+							status: "Failed",
+							responseClassification: "Validation Failure",
+						}),
+					}),
+				);
+			}
+			if (_label === "partial receipt") {
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "audit",
+						properties: expect.objectContaining({
+							Status: { select: { name: "Compensation Needed" } },
+							"Provider Result Key": {
+								rich_text: [
+									expect.objectContaining({
+										text: { content: "project:deployment" },
+									}),
+								],
+							},
+							"Provider URL": { url: "https://deployment.invalid" },
+						}),
+					}),
+				);
+				expect(state.claims.size).toBe(1);
 			}
 			if (_label === "lost response") {
 				expect(state.claims.size).toBe(1);

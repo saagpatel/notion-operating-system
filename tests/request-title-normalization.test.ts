@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { canonicalRequest } from "../src/notion/action-runner.js";
+import { canonicalRequest } from "../src/notion/action-request-snapshot.js";
 import { titleFromProperty } from "../src/notion/local-portfolio-control-tower-live.js";
 import { toActionRequestRecord } from "../src/notion/local-portfolio-governance-live.js";
 
