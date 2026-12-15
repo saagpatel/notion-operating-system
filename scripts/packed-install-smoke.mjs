@@ -20,11 +20,7 @@ await run();
 
 async function run() {
 	const bundleDigest = createHash("sha256")
-		.update(
-			await readFile(
-				path.join(repoRoot, "dist/vendor/exceljs.cjs"),
-			),
-		)
+		.update(await readFile(path.join(repoRoot, "dist/vendor/exceljs.cjs")))
 		.digest("hex");
 	const workspace = await mkdtemp(
 		path.join(os.tmpdir(), "notion-os-packed-install-"),
