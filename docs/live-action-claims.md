@@ -10,6 +10,9 @@ Authorization and provider state can change after their final readbacks. The
 GitHub issue update checks the fields it will overwrite immediately before the
 PATCH, but a change can still race the write where the provider offers no
 supported conditional write. Separate services cannot commit as one transaction.
+Managed packet updates target the previously read section, and first insertion
+appends content without replacing the page. Concurrent first insertions may
+still produce duplicate packets. Inspect ambiguous markers before retrying.
 
 A confirmed successful outcome releases the claim after the audit and request
 updates complete. A provider call with an uncertain outcome, or an interruption
