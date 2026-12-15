@@ -1,5 +1,8 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { writeManagedActuationPacket } from "../src/notion/actuation-managed-packet.js";
+import {
+	prependManagedPacketNotice,
+	writeManagedActuationPacket,
+} from "../src/notion/actuation-managed-packet.js";
 import { DirectNotionClient } from "../src/notion/direct-notion-client.js";
 import { hydrateCompleteRelationProperties } from "../src/notion/local-portfolio-control-tower-live.js";
 import { toActionRequestRecord } from "../src/notion/local-portfolio-governance-live.js";
@@ -51,6 +54,45 @@ test("updates a single escaped packet without changing surrounding content", asy
 			command: "update_content",
 			contentUpdates: [
 				{ oldStr: old, newStr: section, replaceAllMatches: false },
+			],
+		}),
+	);
+});
+
+test("adds the notice after an escaped marker and only to the expected packet", async () => {
+	const escaped = section
+		.replace(/:/g, "\\:")
+		.replace(/</g, "\\<")
+		.replace(/>/g, "\\>");
+	const patchPageMarkdown = vi.fn();
+	const api = {
+		readPageMarkdown: async () => ({ markdown: escaped, truncated: false }),
+		patchPageMarkdown,
+	};
+	await expect(
+		prependManagedPacketNotice({
+			api: api as never,
+			pageId: "page",
+			notice: "Historical evidence only.",
+			expectedSection: "newer packet",
+		}),
+	).resolves.toBe(false);
+	expect(patchPageMarkdown).not.toHaveBeenCalled();
+	await expect(
+		prependManagedPacketNotice({
+			api: api as never,
+			pageId: "page",
+			notice: "Historical evidence only.",
+			expectedSection: escaped,
+		}),
+	).resolves.toBe(true);
+	expect(patchPageMarkdown).toHaveBeenCalledWith(
+		expect.objectContaining({
+			command: "update_content",
+			contentUpdates: [
+				expect.objectContaining({
+					newStr: expect.stringContaining("Historical evidence only."),
+				}),
 			],
 		}),
 	);

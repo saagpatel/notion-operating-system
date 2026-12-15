@@ -3,21 +3,32 @@ import type { DirectNotionClient } from "./direct-notion-client.js";
 const START = "<!-- codex:notion-actuation-packet:start -->";
 const END = "<!-- codex:notion-actuation-packet:end -->";
 
+function markerVariants(marker: string): string[] {
+	const escapedColons = marker.replace(/:/g, "\\:");
+	const escapeAngles = (value: string) =>
+		value.replace("<", "\\<").replace(/>$/, "\\>");
+	return [
+		marker,
+		escapeAngles(marker),
+		escapedColons,
+		escapeAngles(escapedColons),
+	];
+}
+
+function normalizePacketMarkers(section: string): string {
+	return markerVariants(START).reduce(
+		(value, variant) => value.replaceAll(variant, START),
+		markerVariants(END).reduce(
+			(value, variant) => value.replaceAll(variant, END),
+			section,
+		),
+	);
+}
+
 function locatePacket(markdown: string): string | undefined {
-	const variants = (marker: string) => {
-		const escapedColons = marker.replace(/:/g, "\\:");
-		const escapeAngles = (value: string) =>
-			value.replace("<", "\\<").replace(/>$/, "\\>");
-		return [
-			marker,
-			escapeAngles(marker),
-			escapedColons,
-			escapeAngles(escapedColons),
-		];
-	};
 	const occurrences = (marker: string) => {
 		const matches: Array<{ index: number; length: number }> = [];
-		for (const variant of variants(marker)) {
+		for (const variant of markerVariants(marker)) {
 			let index = markdown.indexOf(variant);
 			while (index !== -1) {
 				matches.push({ index, length: variant.length });
@@ -84,12 +95,23 @@ export async function prependManagedPacketNotice(input: {
 	api: DirectNotionClient;
 	pageId: string;
 	notice: string;
+	expectedSection?: string;
 }) {
 	const page = await input.api.readPageMarkdown(input.pageId);
 	if (page.truncated || page.unknownBlockIds?.length) return false;
 	const section = locatePacket(page.markdown);
 	if (!section) return false;
-	const next = section.replace(START, `${START}\n> ${input.notice}`);
+	if (
+		input.expectedSection &&
+		normalizePacketMarkers(section) !==
+			normalizePacketMarkers(input.expectedSection.trim())
+	)
+		return false;
+	const start = markerVariants(START).find((variant) =>
+		section.includes(variant),
+	);
+	if (!start) return false;
+	const next = section.replace(start, `${start}\n> ${input.notice}`);
 	await input.api.patchPageMarkdown({
 		pageId: input.pageId,
 		command: "update_content",

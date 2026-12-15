@@ -40,6 +40,58 @@ test("classifies an explicit first-write rejection", async () => {
 	expect(transport).toHaveBeenCalledTimes(1);
 });
 
+test.each([401, 403, 422])(
+	"classifies non-JSON first-write rejection %s",
+	async (status) => {
+		vi.stubEnv("VERCEL_TOKEN", "synthetic");
+		const transport = vi.fn(async () => new Response("not-json", { status }));
+		vi.stubGlobal("fetch", transport);
+		await expect(
+			executeVercelRedeploy({ payload: redeploy }),
+		).rejects.toMatchObject({
+			name: "ProviderRejectionError",
+		});
+		const rollbackPayload: VercelRollbackExecutionPayload = {
+			provider: "Vercel",
+			actionKey: "vercel.rollback",
+			projectId: "project",
+			projectName: "example",
+			scopeType: "Team",
+			targetEnvironment: "Production",
+			currentDeploymentId: "current",
+			currentDeploymentUrl: "https://example.invalid",
+			rollbackDeploymentId: "previous",
+			rollbackDeploymentUrl: "https://previous.invalid",
+			rollbackDeploymentReadyState: "READY",
+			rollbackDescription: "synthetic",
+		};
+		await expect(
+			executeVercelRollback({ payload: rollbackPayload }),
+		).rejects.toMatchObject({
+			name: "ProviderRejectionError",
+		});
+		const promotePayload: VercelPromoteExecutionPayload = {
+			provider: "Vercel",
+			actionKey: "vercel.promote",
+			projectId: "project",
+			projectName: "example",
+			scopeType: "Team",
+			targetEnvironment: "Production",
+			currentDeploymentId: "current",
+			currentDeploymentUrl: "https://example.invalid",
+			promoteDeploymentId: "candidate",
+			promoteDeploymentUrl: "https://candidate.invalid",
+			promoteDeploymentReadyState: "READY",
+		};
+		await expect(
+			executeVercelPromote({ payload: promotePayload }),
+		).rejects.toMatchObject({
+			name: "ProviderRejectionError",
+		});
+		expect(transport).toHaveBeenCalledTimes(3);
+	},
+);
+
 test("retains accepted redeploy receipt when verification fails", async () => {
 	vi.stubEnv("VERCEL_TOKEN", "synthetic");
 	const transport = vi
