@@ -612,11 +612,30 @@ export async function runActionRunnerCommand(
 						) {
 							throw new Error("Governance data sources changed.");
 						}
-						const readPage = async (id: string) =>
-							(await api.retrievePageState(
-								id,
-							)) as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef;
-						const latestRequestPage = await readPage(request.id);
+						const readPage = async (id: string, expectedSource: string) => {
+							const page = await api.retrievePageState(id);
+							const normalized = (value: string) =>
+								value.replace(/-/g, "").toLowerCase();
+							if (
+								page.archived ||
+								!page.parentDataSourceId ||
+								normalized(page.parentDataSourceId) !==
+									normalized(expectedSource)
+							) {
+								throw new Error(
+									"Page is archived or belongs to a different data source.",
+								);
+							}
+							const [hydrated] = await hydrateCompleteRelationProperties(api, [
+								page as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef,
+							]);
+							if (!hydrated) throw new Error("Page is unavailable.");
+							return hydrated;
+						};
+						const latestRequestPage = await readPage(
+							request.id,
+							config.phase6Governance.actionRequests.dataSourceId,
+						);
 						const [freshRequestPage] = await hydrateCompleteRelationProperties(
 							api,
 							[latestRequestPage],
@@ -625,11 +644,32 @@ export async function runActionRunnerCommand(
 						const freshRequest = toActionRequestRecord(freshRequestPage);
 						const [freshPolicies, freshSources, freshExecutions] =
 							await Promise.all([
-								Promise.all(freshRequest.policyIds.map(readPage)),
-								Promise.all(freshRequest.targetSourceIds.map(readPage)),
-								Promise.all(freshRequest.latestExecutionIds.map(readPage)),
+								Promise.all(
+									freshRequest.policyIds.map((id) =>
+										readPage(
+											id,
+											config.phase6Governance!.policies.dataSourceId,
+										),
+									),
+								),
+								Promise.all(
+									freshRequest.targetSourceIds.map((id) =>
+										readPage(
+											id,
+											config.phase5ExternalSignals!.sources.dataSourceId,
+										),
+									),
+								),
+								Promise.all(
+									freshRequest.latestExecutionIds.map((id) =>
+										readPage(id, phase7.executions.dataSourceId),
+									),
+								),
 							]);
-						const finalRequestPage = await readPage(request.id);
+						const finalRequestPage = await readPage(
+							request.id,
+							config.phase6Governance.actionRequests.dataSourceId,
+						);
 						const [finalHydrated] = await hydrateCompleteRelationProperties(
 							api,
 							[finalRequestPage],
@@ -670,6 +710,7 @@ export async function runActionRunnerCommand(
 										entry.mode === "Live" &&
 										entry.idempotencyKey === idempotencyKey &&
 										(entry.status === "Started" ||
+											entry.status === "Succeeded" ||
 											entry.status === "Compensation Needed" ||
 											entry.reconcileStatus === "Pending" ||
 											entry.reconcileStatus === "Mismatch"),
