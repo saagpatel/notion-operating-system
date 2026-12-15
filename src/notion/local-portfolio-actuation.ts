@@ -2732,14 +2732,27 @@ export async function fetchGitHubActionPreflight(input: {
 	return preflight;
 }
 
+// Only raised before the provider mutation is attempted.
+export class ProviderSetupError extends AppError {
+	constructor(message = "GitHub authentication failed before the mutation.") {
+		super(message);
+		this.name = "ProviderSetupError";
+	}
+}
+
 export async function executeGitHubAction(input: {
 	payload: GitHubExecutionPayload;
 	preflight?: GitHubActionPreflight;
 }): Promise<GitHubExecutionResult> {
-	const token = await mintGitHubInstallationToken({
-		owner: input.payload.owner,
-		repo: input.payload.repo,
-	});
+	let token: string;
+	try {
+		token = await mintGitHubInstallationToken({
+			owner: input.payload.owner,
+			repo: input.payload.repo,
+		});
+	} catch {
+		throw new ProviderSetupError();
+	}
 	const baseHeaders = githubApiHeaders(token);
 
 	if (input.payload.actionKey === "github.create_issue") {
@@ -3176,7 +3189,7 @@ export async function executeVercelRedeploy(input: {
 }): Promise<GitHubExecutionResult> {
 	const token = process.env.VERCEL_TOKEN?.trim();
 	if (!token) {
-		throw new AppError("Auth Failure: Missing VERCEL_TOKEN");
+		throw new ProviderSetupError("Auth Failure: Missing VERCEL_TOKEN");
 	}
 
 	const response = await fetch(
@@ -3265,7 +3278,7 @@ export async function executeVercelRollback(input: {
 }): Promise<GitHubExecutionResult> {
 	const token = process.env.VERCEL_TOKEN?.trim();
 	if (!token) {
-		throw new AppError("Auth Failure: Missing VERCEL_TOKEN");
+		throw new ProviderSetupError("Auth Failure: Missing VERCEL_TOKEN");
 	}
 
 	const response = await fetch(
@@ -3355,7 +3368,7 @@ export async function executeVercelPromote(input: {
 }): Promise<GitHubExecutionResult> {
 	const token = process.env.VERCEL_TOKEN?.trim();
 	if (!token) {
-		throw new AppError("Auth Failure: Missing VERCEL_TOKEN");
+		throw new ProviderSetupError("Auth Failure: Missing VERCEL_TOKEN");
 	}
 
 	const response = await fetch(

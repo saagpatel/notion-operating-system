@@ -61,6 +61,7 @@ import {
 	type GitHubExecutionResult,
 	type GitHubReconcileStatus,
 	type GitHubResponseClassification,
+	ProviderSetupError,
 	SUPPORTED_ACTION_KEYS,
 	type ExternalActionExecutionRecord,
 } from "./local-portfolio-actuation.js";
@@ -516,6 +517,7 @@ export async function runActionRunnerCommand(
 			continue;
 		}
 		let retainClaim = false;
+		let attemptedProvider = false;
 		try {
 			const now = new Date().toISOString();
 			const executionTitle = `${modeLabel} run - ${request.title} - ${now.slice(0, 19)}`;
@@ -609,7 +611,10 @@ export async function runActionRunnerCommand(
 								JSON.stringify(config.phase5ExternalSignals) ||
 							JSON.stringify(
 								currentControlConfig.phase7Actuation?.executions,
-							) !== JSON.stringify(config.phase7Actuation?.executions)
+							) !== JSON.stringify(config.phase7Actuation?.executions) ||
+							JSON.stringify(
+								currentControlConfig.phase7Actuation?.runnerLimits,
+							) !== JSON.stringify(config.phase7Actuation?.runnerLimits)
 						) {
 							throw new Error("Governance data sources changed.");
 						}
@@ -863,7 +868,10 @@ export async function runActionRunnerCommand(
 								preflight,
 							})
 						: undefined;
-				if (mode === "live") retainClaim = true;
+				if (mode === "live") {
+					retainClaim = true;
+					attemptedProvider = true;
+				}
 				const providerResult: GitHubExecutionResult =
 					mode === "live"
 						? payload.provider === "Vercel"
@@ -1100,6 +1108,29 @@ export async function runActionRunnerCommand(
 				)
 					retainClaim = false;
 			} catch (error) {
+				if (
+					mode === "live" &&
+					retainClaim &&
+					error instanceof ProviderSetupError
+				) {
+					await api.updatePageProperties({
+						pageId: draftExecution.id,
+						properties: {
+							Status: { select: { name: "Failed" } },
+							"Response Classification": { select: { name: "Auth Failure" } },
+							"Reconcile Status": { select: { name: "Not Needed" } },
+							"Failure Notes": richTextValue(error.message),
+						},
+					});
+					retainClaim = false;
+					results.push({
+						requestId: request.id,
+						executionId: draftExecution.id,
+						status: "Failed",
+						notes: error.message,
+					});
+					continue;
+				}
 				if (mode === "live" && retainClaim) {
 					// Preserve the provider outcome even if recording it failed. Keep the
 					// claim until the operator reconciles any incomplete writes.
@@ -1111,6 +1142,13 @@ export async function runActionRunnerCommand(
 									name:
 										observedProviderResult?.executionStatus ??
 										"Compensation Needed",
+								},
+							},
+							"Response Classification": {
+								select: {
+									name:
+										observedProviderResult?.responseClassification ??
+										"Transient Failure",
 								},
 							},
 							"Provider Result Key": richTextValue(
@@ -1226,9 +1264,9 @@ export async function runActionRunnerCommand(
 			}
 		} finally {
 			if (claim && !retainClaim) await claim.release();
-		}
-		if (mode === "live") {
-			await delay(phase7.runnerLimits.minSecondsBetweenWrites * 1000);
+			if (mode === "live" && attemptedProvider) {
+				await delay(phase7.runnerLimits.minSecondsBetweenWrites * 1000);
+			}
 		}
 	}
 

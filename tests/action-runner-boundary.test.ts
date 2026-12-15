@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { computeActuationExecutionKey } from "../src/notion/local-portfolio-actuation.js";
+import {
+	computeActuationExecutionKey,
+	ProviderSetupError,
+} from "../src/notion/local-portfolio-actuation.js";
 import { computeDryRunApprovalKey } from "../src/notion/actuation-approval.js";
 import { runActionRunnerCommand } from "../src/notion/action-runner.js";
 
@@ -20,6 +23,9 @@ const state = vi.hoisted(() => ({
 	summary: vi.fn(),
 	claims: new Set<string>(),
 	otherExecution: {} as Record<string, unknown>,
+	request2: {} as Record<string, unknown>,
+	dryRun2: {} as Record<string, unknown>,
+	times: [] as number[],
 	scenario: "",
 	preflight: vi.fn(),
 }));
@@ -54,6 +60,10 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			return { id: "audit", url: "synthetic" };
 		}
 		async retrievePageState(id: string) {
+			if (id === "request-2")
+				return { ...state.request2, parentDataSourceId: "requests" };
+			if (id === "dry-2")
+				return { ...state.dryRun2, parentDataSourceId: "executions" };
 			if (id === "request-1" && state.audited && state.readError)
 				throw new Error("synthetic read failure");
 			if (id === "request-1")
@@ -81,7 +91,9 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				return { ...state.dryRun, parentDataSourceId: "executions" };
 			throw new Error("unexpected synthetic page");
 		}
-		async readPageMarkdown() {
+		async readPageMarkdown(id: string) {
+			if (state.scenario === "batch packet failure" && id === "request-1")
+				throw new Error("synthetic packet failure");
 			if (state.scenario === "packet failed")
 				throw new Error("synthetic packet failure");
 			return { markdown: "" };
@@ -102,6 +114,20 @@ vi.mock("../src/notion/local-portfolio-control-tower.js", async (original) => ({
 			policies: { dataSourceId: "policies" },
 		},
 		phase5ExternalSignals: { sources: { dataSourceId: "sources" } },
+		...(state.scenario.startsWith("batch")
+			? {
+					phase7Actuation: {
+						runnerLimits: {
+							maxLivePerRun:
+								state.scenario === "batch limit change" &&
+								state.dispatch.mock.calls.length
+									? 1
+									: 2,
+							minSecondsBetweenWrites: 0.03,
+						},
+					},
+				}
+			: {}),
 	}),
 }));
 vi.mock(
@@ -113,6 +139,8 @@ vi.mock(
 		fetchAllPages: async (_sdk: unknown, id: string) => {
 			if (id === "requests" && state.audited && state.readError)
 				throw new Error("synthetic read failure");
+			if (id === "requests" && state.scenario.startsWith("batch"))
+				return [state.request, state.request2];
 			if (id === "requests")
 				return [
 					{
@@ -129,6 +157,8 @@ vi.mock(
 				];
 			if (id === "policies") return [state.policy];
 			if (id === "sources") return [state.source];
+			if (id === "executions" && state.scenario.startsWith("batch"))
+				return [state.dryRun, state.dryRun2];
 			if (id === "executions")
 				return state.audited && state.scenario === "other success"
 					? [state.dryRun, state.otherExecution]
@@ -175,7 +205,9 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 	>()),
 	requirePhase7Actuation: () => ({
 		executions: { dataSourceId: "executions" },
-		runnerLimits: { maxLivePerRun: 1, minSecondsBetweenWrites: 0 },
+		runnerLimits: state.scenario.startsWith("batch")
+			? { maxLivePerRun: 2, minSecondsBetweenWrites: 0.03 }
+			: { maxLivePerRun: 1, minSecondsBetweenWrites: 0 },
 	}),
 	loadLocalPortfolioActuationTargetConfig: async () => ({
 		removed: state.audited && state.configChanged,
@@ -202,7 +234,11 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 	},
 	evaluateActionRequestReadiness: () => [],
 	executeGitHubAction: async (...args: unknown[]) => {
+		if (state.scenario === "token failed") throw new ProviderSetupError();
+		state.times.push(Date.now());
 		state.dispatch(...args);
+		if (state.scenario === "lost response")
+			throw new Error("synthetic timeout");
 		return {
 			executionStatus:
 				state.scenario === "no operation" ? "Skipped" : "Succeeded",
@@ -246,6 +282,10 @@ describe("outer action runner authorization revalidation", () => {
 		["archived", false, false, false, false, false, false, 0],
 		["packet failed", false, false, false, false, false, false, 1],
 		["no operation", false, false, false, false, false, false, 1],
+		["token failed", false, false, false, false, false, false, 0],
+		["lost response", false, false, false, false, false, false, 1],
+		["batch packet failure", false, false, false, false, false, false, 2],
+		["batch limit change", false, false, false, false, false, false, 1],
 	] as const)(
 		"%s",
 		async (
@@ -342,7 +382,28 @@ describe("outer action runner authorization revalidation", () => {
 				}),
 			};
 			state.claims.clear();
-			if (_label === "approved") {
+			state.times = [];
+			state.request2 = {
+				...request,
+				id: "request-2",
+				latestExecutionIds: ["dry-2"],
+			};
+			state.dryRun2 = {
+				...state.dryRun,
+				id: "dry-2",
+				actionRequestIds: ["request-2"],
+				idempotencyKey: computeDryRunApprovalKey({
+					requestId: "request-2",
+					actionKey: "github.create_issue",
+					targetSourceId: "source-1",
+					policy: policy as never,
+					payload: payload as never,
+					preflight: preflight as never,
+				}),
+			};
+			if (_label.startsWith("batch")) {
+				await runActionRunnerCommand({ mode: "live" });
+			} else if (_label === "approved") {
 				await Promise.all([
 					runActionRunnerCommand({ mode: "live", request: request.id }),
 					runActionRunnerCommand({ mode: "live", request: request.id }),
@@ -352,6 +413,34 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			expect(state.audited).toBe(true);
 			expect(state.dispatch).toHaveBeenCalledTimes(expected);
+			if (_label === "batch packet failure")
+				expect(state.times[1]! - state.times[0]!).toBeGreaterThanOrEqual(25);
+			if (_label === "token failed") {
+				expect(state.claims.size).toBe(0);
+				expect(state.auditUpdate).toHaveBeenLastCalledWith(
+					expect.objectContaining({
+						pageId: "audit",
+						properties: expect.objectContaining({
+							Status: { select: { name: "Failed" } },
+							"Response Classification": { select: { name: "Auth Failure" } },
+						}),
+					}),
+				);
+			}
+			if (_label === "lost response") {
+				expect(state.claims.size).toBe(1);
+				expect(state.auditUpdate).toHaveBeenLastCalledWith(
+					expect.objectContaining({
+						pageId: "audit",
+						properties: expect.objectContaining({
+							Status: { select: { name: "Compensation Needed" } },
+							"Response Classification": {
+								select: { name: "Transient Failure" },
+							},
+						}),
+					}),
+				);
+			}
 			if (_label === "packet failed") {
 				expect(state.claims.size).toBe(1);
 				expect(state.auditUpdate).toHaveBeenLastCalledWith(
