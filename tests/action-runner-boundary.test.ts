@@ -35,6 +35,11 @@ const state = vi.hoisted(() => ({
 	patch: vi.fn(),
 	markdown: "",
 	auditMarkdown: "",
+	draftRecord: {} as Record<string, unknown>,
+	draftRecords: {} as Record<string, Record<string, unknown>>,
+	currentAuditId: "audit",
+	auditCount: 0,
+	packetWritten: false,
 }));
 
 vi.mock("../src/notion/live-action-claim.js", () => ({
@@ -79,6 +84,10 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		}
 		async createPageWithMarkdown(input: { markdown: string }) {
 			state.auditMarkdown = input.markdown;
+			state.auditCount += 1;
+			state.currentAuditId = state.scenario.startsWith("batch")
+				? `audit-${state.auditCount}`
+				: "audit";
 			if (state.scenario === "batch dry incomplete" && !state.audited) {
 				state.request = {
 					...state.request,
@@ -95,13 +104,23 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				state.request = { ...state.request, approvalReason: "edited" };
 			}
 			state.audited = true;
-			return { id: "audit", url: "synthetic" };
+			return { id: state.currentAuditId, url: "synthetic" };
 		}
 		async retrievePageState(id: string) {
 			if (id === "request-2")
 				return { ...state.request2, parentDataSourceId: "requests" };
 			if (id === "dry-2")
 				return { ...state.dryRun2, parentDataSourceId: "executions" };
+			if (id.startsWith("audit")) {
+				return {
+					parentDataSourceId: "executions",
+					archived: state.scenario === "archived draft" && state.audited,
+					...(state.draftRecords[id] ?? state.draftRecord),
+					...(state.scenario === "changed draft" && state.audited
+						? { status: "Failed" }
+						: {}),
+				};
+			}
 			if (id === "request-1" && state.audited && state.readError)
 				throw new Error("synthetic read failure");
 			if (id === "request-1")
@@ -136,7 +155,9 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						: {}),
 					...(state.audited &&
 					(state.revoked ||
-						(state.lateRevoked && state.preflight.mock.calls.length >= 2))
+						(state.lateRevoked && state.preflight.mock.calls.length >= 2) ||
+						(state.scenario === "packet request changed" &&
+							state.packetWritten))
 						? { status: "Rejected" }
 						: {}),
 					...(state.audited && state.problem
@@ -152,7 +173,10 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			throw new Error("unexpected synthetic page");
 		}
 		async readPageMarkdown(id: string) {
-			if (state.scenario.includes("packet interleave"))
+			if (
+				state.scenario.includes("packet interleave") ||
+				state.scenario === "packet request changed"
+			)
 				return { markdown: state.markdown };
 			if (state.scenario === "batch packet failure" && id === "request-1")
 				throw new Error("synthetic packet failure");
@@ -167,14 +191,23 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			contentUpdates?: Array<{ oldStr: string; newStr: string }>;
 		}) {
 			state.patch(input);
+			if (input.pageId === "request-1" && input.command === "update_content") {
+				state.packetWritten = true;
+			}
 			if (input.pageId === "audit" && input.command === "insert_content") {
 				state.auditMarkdown = input.newMarkdown + "\n\n" + state.auditMarkdown;
 			}
-			if (!state.scenario.includes("packet interleave")) return;
-			state.markdown = state.markdown.replace(
-				"Original paragraph",
-				"Edited paragraph",
-			);
+			if (
+				!state.scenario.includes("packet interleave") &&
+				state.scenario !== "packet request changed"
+			)
+				return;
+			if (state.scenario.includes("packet interleave")) {
+				state.markdown = state.markdown.replace(
+					"Original paragraph",
+					"Edited paragraph",
+				);
+			}
 			if (input.command === "update_content") {
 				for (const update of input.contentUpdates ?? []) {
 					state.markdown = state.markdown.replace(update.oldStr, update.newStr);
@@ -187,6 +220,72 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		}
 		async updatePageProperties(input: unknown) {
 			state.auditUpdate(input);
+			const updateInput = input as {
+				pageId?: string;
+				properties?: Record<string, unknown>;
+			};
+			if (
+				updateInput.pageId?.startsWith("audit") &&
+				updateInput.properties?.Status
+			) {
+				const draftRecord = {
+					id: updateInput.pageId,
+					mode: "Live",
+					status: (
+						updateInput.properties.Status as { select?: { name?: string } }
+					).select?.name,
+					actionRequestIds: (
+						updateInput.properties["Action Request"] as
+							{ relation?: Array<{ id: string }> } | undefined
+					)?.relation?.map((item) => item.id) ?? ["request-1"],
+					idempotencyKey:
+						(
+							updateInput.properties["Idempotency Key"] as
+								| { rich_text?: Array<{ text?: { content?: string } }> }
+								| undefined
+						)?.rich_text?.[0]?.text?.content ?? "",
+				};
+				state.draftRecord = draftRecord;
+				state.draftRecords[updateInput.pageId] = draftRecord;
+			}
+			if (updateInput.pageId === "request-1" && updateInput.properties) {
+				const properties = updateInput.properties;
+				state.request = {
+					...state.request,
+					latestExecutionIds:
+						(
+							properties["Latest Execution"] as
+								{ relation?: Array<{ id: string }> } | undefined
+						)?.relation?.map((item) => item.id) ??
+						state.request.latestExecutionIds,
+					latestExecutionStatus:
+						(
+							properties["Latest Execution Status"] as
+								{ select?: { name?: string } } | undefined
+						)?.select?.name ?? state.request.latestExecutionStatus,
+					executionIntent:
+						(
+							properties["Execution Intent"] as
+								{ select?: { name?: string } } | undefined
+						)?.select?.name ?? state.request.executionIntent,
+					providerRequestKey:
+						(
+							properties["Provider Request Key"] as
+								| { rich_text?: Array<{ text?: { content?: string } }> }
+								| undefined
+						)?.rich_text?.[0]?.text?.content ??
+						state.request.providerRequestKey ??
+						"",
+					executionNotes:
+						(
+							properties["Execution Notes"] as
+								| { rich_text?: Array<{ text?: { content?: string } }> }
+								| undefined
+						)?.rich_text?.[0]?.text?.content ??
+						state.request.executionNotes ??
+						"",
+				};
+			}
 			if (
 				state.scenario === "rejection twice" &&
 				(input as { pageId?: string }).pageId === "request-1"
@@ -420,6 +519,8 @@ afterEach(() => {
 describe("outer action runner authorization revalidation", () => {
 	test.each([
 		["approved", false, false, false, false, false, false, 1],
+		["archived draft", false, false, false, false, false, false, 0],
+		["changed draft", false, false, false, false, false, false, 0],
 		["whitespace title", false, false, false, false, false, false, 1],
 		["approval reason changed", false, false, false, false, false, false, 0],
 		["batch dry incomplete", false, false, false, false, false, false, 0],
@@ -440,6 +541,7 @@ describe("outer action runner authorization revalidation", () => {
 			false,
 			0,
 		],
+		["packet request changed", false, false, false, false, false, false, 0],
 		["batch dry edit", false, false, false, false, false, false, 0],
 		["incomplete requester", false, false, false, false, false, false, 0],
 		["changed during dispatch", false, false, false, false, false, false, 1],
@@ -493,6 +595,9 @@ describe("outer action runner authorization revalidation", () => {
 				readError,
 			});
 			state.audited = false;
+			state.packetWritten = false;
+			state.draftRecords = {};
+			state.auditCount = 0;
 			state.dispatch.mockClear();
 			state.auditUpdate.mockClear();
 			state.preflight.mockClear();
@@ -609,7 +714,8 @@ describe("outer action runner authorization revalidation", () => {
 			if (
 				_label === "standalone approved" ||
 				_label === "standalone paginated" ||
-				_label === "standalone packet interleave"
+				_label === "standalone packet interleave" ||
+				_label === "packet request changed"
 			) {
 				await runActionDryRunCommand({ request: request.id });
 			} else if (_label === "dry paginated") {
@@ -640,6 +746,11 @@ describe("outer action runner authorization revalidation", () => {
 				expect(state.patch).toHaveBeenCalledWith(
 					expect.objectContaining({ command: "update_content" }),
 				);
+				return;
+			}
+			if (_label === "packet request changed") {
+				expect(state.markdown).toContain("synthetic packet");
+				expect(state.markdown).toContain("Historical evidence only.");
 				return;
 			}
 			if (_label.startsWith("batch dry")) {

@@ -79,3 +79,24 @@ export async function writeManagedActuationPacket(input: {
 				},
 	);
 }
+
+export async function prependManagedPacketNotice(input: {
+	api: DirectNotionClient;
+	pageId: string;
+	notice: string;
+}) {
+	const page = await input.api.readPageMarkdown(input.pageId);
+	if (page.truncated || page.unknownBlockIds?.length) return false;
+	const section = locatePacket(page.markdown);
+	if (!section) return false;
+	const next = section.replace(START, `${START}\n> ${input.notice}`);
+	await input.api.patchPageMarkdown({
+		pageId: input.pageId,
+		command: "update_content",
+		maxAttempts: 1,
+		contentUpdates: [
+			{ oldStr: section, newStr: next, replaceAllMatches: false },
+		],
+	});
+	return true;
+}
