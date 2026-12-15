@@ -3301,6 +3301,9 @@ export async function executeVercelRedeploy(input: {
 			}),
 		},
 	);
+	if (!response.ok && [401, 403, 422].includes(response.status)) {
+		throwFirstVercelMutationFailure(response.status);
+	}
 	const body = (await readVercelJsonResponse(response)) as Record<
 		string,
 		unknown
@@ -3404,6 +3407,9 @@ export async function executeVercelRollback(input: {
 		},
 	);
 	if (!response.ok) {
+		if ([401, 403, 422].includes(response.status)) {
+			throwFirstVercelMutationFailure(response.status);
+		}
 		const body = (await readVercelJsonResponse(response)) as Record<
 			string,
 			unknown
@@ -3503,6 +3509,9 @@ export async function executeVercelPromote(input: {
 		},
 	);
 	if (!response.ok) {
+		if ([401, 403, 422].includes(response.status)) {
+			throwFirstVercelMutationFailure(response.status);
+		}
 		const body = (await readVercelJsonResponse(response)) as Record<
 			string,
 			unknown

@@ -5,6 +5,7 @@ import {
 	requireUnchangedRequest,
 	RequestChangedAfterExecutionError,
 } from "./action-request-snapshot.js";
+
 import { claimLiveAction } from "./live-action-claim.js";
 import { computeDryRunApprovalKey } from "./actuation-approval.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
@@ -74,6 +75,8 @@ import {
 } from "./local-portfolio-actuation.js";
 import { toExternalActionExecutionRecord } from "./local-portfolio-actuation-live.js";
 import { AppError, toErrorMessage } from "../utils/errors.js";
+
+class LiveAuditOwnershipLostError extends Error {}
 
 export interface ActionRunnerResult {
 	requestId: string;
@@ -735,11 +738,29 @@ export async function runActionRunnerCommand(
 						const currentExecutions = freshExecutions.map((page) =>
 							toExternalActionExecutionRecord(page),
 						);
-						const startedPage = await readPage(
-							draftExecution.id,
-							phase7.executions.dataSourceId,
-						);
+						let startedPage;
+						try {
+							startedPage = await readPage(
+								draftExecution.id,
+								phase7.executions.dataSourceId,
+							);
+						} catch {
+							throw new LiveAuditOwnershipLostError(
+								"The live audit could not be verified. Reconcile before retrying.",
+							);
+						}
 						const currentDraft = toExternalActionExecutionRecord(startedPage);
+						if (
+							currentDraft.id !== draftExecution.id ||
+							currentDraft.mode !== "Live" ||
+							currentDraft.status !== "Started" ||
+							currentDraft.idempotencyKey !== idempotencyKey ||
+							!currentDraft.actionRequestIds.includes(request.id)
+						) {
+							throw new LiveAuditOwnershipLostError(
+								"The live audit changed before dispatch. Reconcile before retrying.",
+							);
+						}
 						let valid = false;
 						if (
 							currentDraft.id === draftExecution.id &&
@@ -874,7 +895,17 @@ export async function runActionRunnerCommand(
 							return;
 						}
 					}
-				} catch {
+				} catch (error) {
+					if (error instanceof LiveAuditOwnershipLostError) {
+						retainClaim = true;
+						results.push({
+							requestId: request.id,
+							executionId: draftExecution.id,
+							status: "Failed",
+							notes: error.message,
+						});
+						return;
+					}
 					await api.updatePageProperties({
 						pageId: draftExecution.id,
 						properties: {
