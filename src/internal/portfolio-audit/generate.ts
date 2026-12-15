@@ -1,3 +1,7 @@
+import {
+	createWorkbook,
+	writeWorkbookFile,
+} from "../../workbooks/file-workbook.js";
 // Internal historical utility. Kept for compatibility scripts, not the shared operator surface.
 
 import { type Stats, statSync } from "node:fs";
@@ -5,7 +9,7 @@ import fs from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
 import { isDirectExecution } from "../../cli/legacy.js";
 
 const PROJECTS_ROOT =
@@ -1108,7 +1112,7 @@ function buildFieldCoverage(
 }
 
 async function writeWorkbook(dataset: ProjectDatasetRow[]): Promise<void> {
-	const workbook = new ExcelJS.Workbook();
+	const workbook = createWorkbook();
 	workbook.created = new Date();
 	workbook.modified = new Date();
 
@@ -1184,7 +1188,7 @@ async function writeWorkbook(dataset: ProjectDatasetRow[]): Promise<void> {
 		"Projects missing one or more high-value fields";
 	analysisSheet.getCell("E4").value = countHighValueGaps(dataset);
 
-	await workbook.xlsx.writeFile(WORKBOOK_PATH);
+	await writeWorkbookFile(workbook, WORKBOOK_PATH);
 }
 
 function countBy(

@@ -153,3 +153,15 @@ npm run sandbox:smoke
 ```
 
 If the doctor or sandbox smoke path reports token overlap, target overlap, path masking, or mixed-result failures you do not understand, fix the sandbox state first instead of continuing to the primary profile.
+
+
+### Workbook dependency and packaging
+
+ExcelJS 4.4.0 is a development dependency. The build bundles its official
+bare Node entry with esbuild and keeps third-party packages external as
+declared runtime dependencies. The build checks the input paths and external
+imports, excludes streaming workbook code, and copies the ExcelJS license.
+The file adapter handles workbook reads and writes. This keeps unzipper out
+of consumer installations while the scoped override patches the development
+dependency tree. Synthetic tests cover file round-trips, styles, formulas
+and corrupt input rejection. Reassess the bundle when upgrading ExcelJS.
