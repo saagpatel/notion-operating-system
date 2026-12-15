@@ -122,6 +122,59 @@ export function matchesApprovedDryRun(input: {
 	);
 }
 
+// Notion can truncate people properties at 25 without a has_more flag.
+function requireCompleteApprovalPeople(page: {
+	properties: Record<string, unknown>;
+}) {
+	for (const name of ["Requested By", "Approver"]) {
+		const property = page.properties?.[name] as
+			| import("./local-portfolio-control-tower-live.js").NotionPageProperty
+			| undefined;
+		if (
+			!property ||
+			property.type !== "people" ||
+			!Array.isArray(property.people) ||
+			property.has_more ||
+			property.people.length >= 25 ||
+			property.people.some((person) => !person.id)
+		) {
+			throw new Error("Approval people list is incomplete.");
+		}
+	}
+}
+
+class RequestChangedAfterExecutionError extends Error {}
+
+async function requireUnchangedRequest(
+	api: DirectNotionClient,
+	request: ActionRequestRecord,
+	sourceId: string,
+) {
+	const page = await api.retrievePageState(request.id);
+	const normalize = (id: string) => id.replace(/-/g, "").toLowerCase();
+	if (
+		page.archived ||
+		!page.parentDataSourceId ||
+		normalize(page.parentDataSourceId) !== normalize(sourceId)
+	) {
+		throw new RequestChangedAfterExecutionError(
+			"Request is no longer active in its source.",
+		);
+	}
+	requireCompleteApprovalPeople(page);
+	const [hydrated] = await hydrateCompleteRelationProperties(api, [
+		page as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef,
+	]);
+	if (
+		!hydrated ||
+		JSON.stringify(toActionRequestRecord(hydrated)) !== JSON.stringify(request)
+	) {
+		throw new RequestChangedAfterExecutionError(
+			"Request changed during execution.",
+		);
+	}
+}
+
 function outcomeProperties(
 	result: GitHubExecutionResult,
 	status: string,
@@ -665,6 +718,7 @@ export async function runActionRunnerCommand(
 							request.id,
 							config.phase6Governance.actionRequests.dataSourceId,
 						);
+						requireCompleteApprovalPeople(latestRequestPage);
 						const [freshRequestPage] = await hydrateCompleteRelationProperties(
 							api,
 							[latestRequestPage],
@@ -699,6 +753,7 @@ export async function runActionRunnerCommand(
 							request.id,
 							config.phase6Governance.actionRequests.dataSourceId,
 						);
+						requireCompleteApprovalPeople(finalRequestPage);
 						const [finalHydrated] = await hydrateCompleteRelationProperties(
 							api,
 							[finalRequestPage],
@@ -957,63 +1012,11 @@ export async function runActionRunnerCommand(
 						validationNotes.join(" "),
 					),
 				});
-				if (mode === "live" && providerResult.executionStatus === "Succeeded") {
-					await api.updatePageProperties({
-						pageId: request.id,
-						properties: {
-							Status: { select: { name: "Executed" } },
-							"Latest Execution": relationValue([draftExecution.id]),
-							"Latest Execution Status": { select: { name: "Executed" } },
-							"Execution Intent": { select: { name: "Dry Run" } },
-							"Execution Notes": richTextValue(providerResult.responseSummary),
-							"Provider Request Key": richTextValue(
-								payload.provider === "Vercel" &&
-									payload.actionKey === "vercel.rollback"
-									? request.providerRequestKey
-									: payload.provider === "Vercel" &&
-										  payload.actionKey === "vercel.promote"
-										? request.providerRequestKey
-										: providerResult.providerResultKey,
-							),
-						},
-					});
-				} else if (mode === "live") {
-					await api.updatePageProperties({
-						pageId: request.id,
-						properties: {
-							"Latest Execution": relationValue([draftExecution.id]),
-							"Latest Execution Status": {
-								select: {
-									name:
-										finalStatus === "Skipped" &&
-										providerResult.reconcileStatus === "Not Needed"
-											? "None"
-											: "Problem",
-								},
-							},
-							"Execution Intent": { select: { name: "Dry Run" } },
-							"Execution Notes": richTextValue(providerResult.responseSummary),
-						},
-					});
-				} else {
-					await api.updatePageProperties({
-						pageId: request.id,
-						properties: {
-							"Latest Execution": relationValue([draftExecution.id]),
-							"Latest Execution Status": {
-								select: { name: postDryRun!.latestExecutionStatus },
-							},
-							"Execution Intent": {
-								select: { name: postDryRun!.executionIntent },
-							},
-							"Provider Request Key": richTextValue(
-								postDryRun!.providerRequestKey,
-							),
-							"Execution Notes": richTextValue(postDryRun!.notes.join(" ")),
-						},
-					});
-				}
-
+				await requireUnchangedRequest(
+					api,
+					request,
+					config.phase6Governance!.actionRequests.dataSourceId,
+				);
 				await updateActuationPacket({
 					api,
 					request:
@@ -1091,6 +1094,68 @@ export async function runActionRunnerCommand(
 								: [providerResult.responseSummary]
 							: postDryRun!.notes,
 				});
+				await requireUnchangedRequest(
+					api,
+					request,
+					config.phase6Governance!.actionRequests.dataSourceId,
+				);
+				if (mode === "live" && providerResult.executionStatus === "Succeeded") {
+					await api.updatePageProperties({
+						pageId: request.id,
+						properties: {
+							Status: { select: { name: "Executed" } },
+							"Latest Execution": relationValue([draftExecution.id]),
+							"Latest Execution Status": { select: { name: "Executed" } },
+							"Execution Intent": { select: { name: "Dry Run" } },
+							"Execution Notes": richTextValue(providerResult.responseSummary),
+							"Provider Request Key": richTextValue(
+								payload.provider === "Vercel" &&
+									payload.actionKey === "vercel.rollback"
+									? request.providerRequestKey
+									: payload.provider === "Vercel" &&
+										  payload.actionKey === "vercel.promote"
+										? request.providerRequestKey
+										: providerResult.providerResultKey,
+							),
+						},
+					});
+				} else if (mode === "live") {
+					await api.updatePageProperties({
+						pageId: request.id,
+						properties: {
+							"Latest Execution": relationValue([draftExecution.id]),
+							"Latest Execution Status": {
+								select: {
+									name:
+										finalStatus === "Skipped" &&
+										providerResult.reconcileStatus === "Not Needed"
+											? "None"
+											: "Problem",
+								},
+							},
+							"Execution Intent": { select: { name: "Dry Run" } },
+							"Execution Notes": richTextValue(providerResult.responseSummary),
+						},
+					});
+				} else {
+					await api.updatePageProperties({
+						pageId: request.id,
+						properties: {
+							"Latest Execution": relationValue([draftExecution.id]),
+							"Latest Execution Status": {
+								select: { name: postDryRun!.latestExecutionStatus },
+							},
+							"Execution Intent": {
+								select: { name: postDryRun!.executionIntent },
+							},
+							"Provider Request Key": richTextValue(
+								postDryRun!.providerRequestKey,
+							),
+							"Execution Notes": richTextValue(postDryRun!.notes.join(" ")),
+						},
+					});
+				}
+
 				results.push({
 					requestId: request.id,
 					executionId: draftExecution.id,
@@ -1136,6 +1201,33 @@ export async function runActionRunnerCommand(
 							"Failure Notes": richTextValue(error.message),
 						},
 					});
+					try {
+						await requireUnchangedRequest(
+							api,
+							request,
+							config.phase6Governance!.actionRequests.dataSourceId,
+						);
+					} catch (recordError) {
+						if (!(recordError instanceof RequestChangedAfterExecutionError))
+							throw recordError;
+						results.push({
+							requestId: request.id,
+							executionId: draftExecution.id,
+							status: "Failed",
+							notes:
+								"Request changed; failed execution requires reconciliation.",
+						});
+						continue;
+					}
+					await api.updatePageProperties({
+						pageId: request.id,
+						properties: {
+							"Latest Execution": relationValue([draftExecution.id]),
+							"Latest Execution Status": { select: { name: "Problem" } },
+							"Execution Intent": { select: { name: "Dry Run" } },
+							"Execution Notes": richTextValue(error.message),
+						},
+					});
 					retainClaim = false;
 					results.push({
 						requestId: request.id,
@@ -1152,7 +1244,7 @@ export async function runActionRunnerCommand(
 						pageId: draftExecution.id,
 						properties: observedProviderResult
 							? outcomeProperties(
-									observedProviderResult,
+									{ ...observedProviderResult, reconcileStatus: "Pending" },
 									observedProviderResult.executionStatus,
 									"Provider outcome or subsequent recording requires reconciliation.",
 								)
@@ -1168,45 +1260,26 @@ export async function runActionRunnerCommand(
 								},
 					});
 					if (!observedProviderResult) {
-						// Clear live intent only if this request still points to the reviewed dry run.
-						const currentPage = await api.retrievePageState(request.id);
-						if (
-							!currentPage.archived &&
-							currentPage.parentDataSourceId
-								?.replace(/-/g, "")
-								.toLowerCase() ===
-								config
-									.phase6Governance!.actionRequests.dataSourceId.replace(
-										/-/g,
-										"",
-									)
-									.toLowerCase()
-						) {
-							const [hydrated] = await hydrateCompleteRelationProperties(api, [
-								currentPage as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef,
-							]);
-							if (hydrated) {
-								const current = toActionRequestRecord(hydrated);
-								if (
-									current.executionIntent === "Ready for Live" &&
-									JSON.stringify(current.latestExecutionIds) ===
-										JSON.stringify(request.latestExecutionIds)
-								) {
-									await api.updatePageProperties({
-										pageId: request.id,
-										properties: {
-											"Latest Execution": relationValue([draftExecution.id]),
-											"Latest Execution Status": {
-												select: { name: "Problem" },
-											},
-											"Execution Intent": { select: { name: "Dry Run" } },
-											"Execution Notes": richTextValue(
-												"Provider outcome is uncertain. Reconcile the linked execution before retrying.",
-											),
-										},
-									});
-								}
-							}
+						try {
+							await requireUnchangedRequest(
+								api,
+								request,
+								config.phase6Governance!.actionRequests.dataSourceId,
+							);
+							await api.updatePageProperties({
+								pageId: request.id,
+								properties: {
+									"Latest Execution": relationValue([draftExecution.id]),
+									"Latest Execution Status": { select: { name: "Problem" } },
+									"Execution Intent": { select: { name: "Dry Run" } },
+									"Execution Notes": richTextValue(
+										"Provider outcome is uncertain. Reconcile the linked execution before retrying.",
+									),
+								},
+							});
+						} catch (recordError) {
+							if (!(recordError instanceof RequestChangedAfterExecutionError))
+								throw recordError;
 						}
 					}
 					results.push({
@@ -1230,6 +1303,11 @@ export async function runActionRunnerCommand(
 						"Failure Notes": richTextValue(failureNotes),
 					},
 				});
+				await requireUnchangedRequest(
+					api,
+					request,
+					config.phase6Governance!.actionRequests.dataSourceId,
+				);
 				await api.updatePageProperties({
 					pageId: request.id,
 					properties: {

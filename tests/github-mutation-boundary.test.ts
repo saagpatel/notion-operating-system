@@ -96,9 +96,25 @@ test("blocks a PATCH when the overwritten body changed after approval", async ()
 	};
 	await expect(
 		executeGitHubAction({
-			payload: { ...payload, actionKey: "github.update_issue", issueNumber: 1 },
+			payload: {
+				...payload,
+				title: "old",
+				actionKey: "github.update_issue",
+				issueNumber: 1,
+			},
 			preflight,
 		}),
 	).rejects.toBeInstanceOf(ProviderSetupError);
 	expect(writes).toEqual([]);
+	preflight.issueSnapshot!.body = "edited";
+	await executeGitHubAction({
+		payload: {
+			...payload,
+			title: "old",
+			actionKey: "github.update_issue",
+			issueNumber: 1,
+		},
+		preflight,
+	});
+	expect(writes).toEqual(["PATCH"]);
 });

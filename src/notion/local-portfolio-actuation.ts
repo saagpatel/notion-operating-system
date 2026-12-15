@@ -2744,9 +2744,9 @@ export class ProviderSetupError extends AppError {
 
 export class ProviderRejectionError extends AppError {
 	public readonly classification: GitHubResponseClassification;
-	constructor(status: number) {
+	constructor(status: number, provider: "GitHub" | "Vercel" = "GitHub") {
 		const classification = classifyGitHubResponse(status);
-		super(`${classification}: GitHub rejected the first mutation.`);
+		super(`${classification}: ${provider} rejected the first mutation.`);
 		this.classification = classification;
 		this.name = "ProviderRejectionError";
 	}
@@ -3230,6 +3230,15 @@ export async function fetchVercelPromotePreflight(input: {
 	};
 }
 
+function throwFirstVercelMutationFailure(
+	status: number,
+	message?: string,
+): never {
+	if ([401, 403, 422].includes(status))
+		throw new ProviderRejectionError(status, "Vercel");
+	return throwVercelExecutionFailure(status, message);
+}
+
 export async function executeVercelRedeploy(input: {
 	payload: VercelRedeployExecutionPayload;
 }): Promise<GitHubExecutionResult> {
@@ -3266,20 +3275,39 @@ export async function executeVercelRedeploy(input: {
 		message?: string;
 	};
 	if (!response.ok) {
-		throwVercelExecutionFailure(
+		throwFirstVercelMutationFailure(
 			response.status,
 			resolveVercelErrorMessage(body),
 		);
 	}
 	const deploymentId = String(body.id ?? body.uid ?? "");
-	const verification = deploymentId
-		? await verifyVercelRedeploy({
-				deploymentId,
-				teamId: input.payload.teamId,
-				teamSlug: input.payload.teamSlug,
-				token,
-			})
-		: undefined;
+	let verification:
+		Awaited<ReturnType<typeof verifyVercelRedeploy>> | undefined;
+	try {
+		verification = deploymentId
+			? await verifyVercelRedeploy({
+					deploymentId,
+					teamId: input.payload.teamId,
+					teamSlug: input.payload.teamSlug,
+					token,
+				})
+			: undefined;
+	} catch {
+		return {
+			executionStatus: "Compensation Needed",
+			providerResultKey: deploymentId,
+			providerUrl:
+				normalizeVercelDeploymentUrl(body.url) || input.payload.deploymentUrl,
+			issueNumber: 0,
+			commentId: "",
+			labelDeltaSummary: "",
+			assigneeDeltaSummary: "",
+			responseClassification: "Verification Failure",
+			reconcileStatus: "Pending",
+			responseSummary:
+				"Vercel accepted the redeploy, but verification failed. Reconcile the recorded deployment.",
+		};
+	}
 	const providerUrl =
 		normalizeVercelDeploymentUrl(body.url) ||
 		verification?.providerUrl ||
@@ -3352,7 +3380,7 @@ export async function executeVercelRollback(input: {
 		message?: string;
 	};
 	if (!response.ok) {
-		throwVercelExecutionFailure(
+		throwFirstVercelMutationFailure(
 			response.status,
 			resolveVercelErrorMessage(body),
 		);
@@ -3442,7 +3470,7 @@ export async function executeVercelPromote(input: {
 		message?: string;
 	};
 	if (!response.ok) {
-		throwVercelExecutionFailure(
+		throwFirstVercelMutationFailure(
 			response.status,
 			resolveVercelErrorMessage(body),
 		);
