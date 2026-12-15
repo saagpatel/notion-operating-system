@@ -38,6 +38,7 @@ export interface DirectNotionPageState {
 	title?: string;
 	parent?: { page_id?: string; data_source_id?: string };
 	parentDataSourceId?: string;
+	archived: boolean;
 	lastEditedTime?: string;
 	properties: Record<string, unknown>;
 }
@@ -179,6 +180,8 @@ export class DirectNotionClient implements NotionApi {
 			id: string;
 			url: string;
 			last_edited_time?: string;
+			archived?: boolean;
+			in_trash?: boolean;
 			parent?: { page_id?: string; data_source_id?: string };
 			properties?: Record<
 				string,
@@ -195,6 +198,7 @@ export class DirectNotionClient implements NotionApi {
 				? normalizeNotionId(response.parent.data_source_id)
 				: undefined,
 			lastEditedTime: response.last_edited_time,
+			archived: response.archived === true || response.in_trash === true,
 			properties: response.properties ?? {},
 		};
 	}

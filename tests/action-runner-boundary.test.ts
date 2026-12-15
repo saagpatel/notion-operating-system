@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { computeActuationExecutionKey } from "../src/notion/local-portfolio-actuation.js";
 import { computeDryRunApprovalKey } from "../src/notion/actuation-approval.js";
 import { runActionRunnerCommand } from "../src/notion/action-runner.js";
 
@@ -18,6 +19,8 @@ const state = vi.hoisted(() => ({
 	auditUpdate: vi.fn(),
 	summary: vi.fn(),
 	claims: new Set<string>(),
+	otherExecution: {} as Record<string, unknown>,
+	scenario: "",
 	preflight: vi.fn(),
 }));
 
@@ -55,6 +58,11 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				throw new Error("synthetic read failure");
 			if (id === "request-1")
 				return {
+					parentDataSourceId:
+						state.scenario === "wrong parent" && state.audited
+							? "wrong"
+							: "requests",
+					archived: state.scenario === "archived" && state.audited,
 					...state.request,
 					...(state.audited &&
 					(state.revoked ||
@@ -65,9 +73,12 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						? { latestExecutionStatus: "Problem" }
 						: {}),
 				};
-			if (id === "policy-1") return state.policy;
-			if (id === "source-1") return state.source;
-			if (id === "dry-1") return state.dryRun;
+			if (id === "policy-1")
+				return { ...state.policy, parentDataSourceId: "policies" };
+			if (id === "source-1")
+				return { ...state.source, parentDataSourceId: "sources" };
+			if (id === "dry-1")
+				return { ...state.dryRun, parentDataSourceId: "executions" };
 			throw new Error("unexpected synthetic page");
 		}
 		async readPageMarkdown() {
@@ -116,7 +127,10 @@ vi.mock(
 				];
 			if (id === "policies") return [state.policy];
 			if (id === "sources") return [state.source];
-			if (id === "executions") return [state.dryRun];
+			if (id === "executions")
+				return state.audited && state.scenario === "other success"
+					? [state.dryRun, state.otherExecution]
+					: [state.dryRun];
 			throw new Error("unexpected synthetic datasource");
 		},
 		hydrateCompleteRelationProperties: async (
@@ -224,6 +238,9 @@ describe("outer action runner authorization revalidation", () => {
 		["problem after audit", false, false, false, true, false, false, 0],
 		["target config changed", false, false, false, false, true, false, 0],
 		["read failed", false, false, false, false, false, true, 0],
+		["other success", false, false, false, false, false, false, 0],
+		["wrong parent", false, false, false, false, false, false, 0],
+		["archived", false, false, false, false, false, false, 0],
 	] as const)(
 		"%s",
 		async (
@@ -236,6 +253,7 @@ describe("outer action runner authorization revalidation", () => {
 			readError,
 			expected,
 		) => {
+			state.scenario = _label;
 			Object.assign(state, {
 				revoked,
 				changedPreflight,
@@ -282,6 +300,19 @@ describe("outer action runner authorization revalidation", () => {
 				bodyWillChange: false,
 				labelsToAdd: [],
 				assigneesToAdd: [],
+			};
+			state.otherExecution = {
+				id: "other",
+				mode: "Live",
+				status: "Succeeded",
+				reconcileStatus: "Not Needed",
+				idempotencyKey: computeActuationExecutionKey({
+					requestId: request.id,
+					actionKey: "github.create_issue",
+					targetSourceId: "source-1",
+					mode: "Live",
+					payload: payload as never,
+				}),
 			};
 			state.request = request;
 			state.policy = policy;
