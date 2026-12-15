@@ -2734,10 +2734,31 @@ export async function fetchGitHubActionPreflight(input: {
 
 // Only raised before the provider mutation is attempted.
 export class ProviderSetupError extends AppError {
-	constructor(message = "GitHub authentication failed before the mutation.") {
+	constructor(
+		message = "Auth Failure: GitHub authentication failed before the mutation.",
+	) {
 		super(message);
 		this.name = "ProviderSetupError";
 	}
+}
+
+export class ProviderRejectionError extends AppError {
+	public readonly classification: GitHubResponseClassification;
+	constructor(status: number) {
+		const classification = classifyGitHubResponse(status);
+		super(`${classification}: GitHub rejected the first mutation.`);
+		this.classification = classification;
+		this.name = "ProviderRejectionError";
+	}
+}
+
+function throwFirstGitHubMutationFailure(
+	status: number,
+	message?: string,
+): never {
+	if ([401, 403, 422].includes(status))
+		throw new ProviderRejectionError(status);
+	return throwGitHubExecutionFailure(status, message);
 }
 
 export async function executeGitHubAction(input: {
@@ -2774,7 +2795,7 @@ export async function executeGitHubAction(input: {
 			message?: string;
 		};
 		if (!response.ok) {
-			throwGitHubExecutionFailure(response.status, body.message);
+			throwFirstGitHubMutationFailure(response.status, body.message);
 		}
 		return {
 			executionStatus: "Succeeded",
@@ -2810,6 +2831,31 @@ export async function executeGitHubAction(input: {
 				responseSummary: `Skipped GitHub issue #${input.payload.issueNumber ?? "unknown"} because no material title/body change was needed.`,
 			};
 		}
+		// Recheck the fields this PATCH would overwrite immediately before dispatch.
+		let fresh: GitHubActionPreflight | undefined;
+		try {
+			fresh = await fetchGitHubActionPreflight({ payload: input.payload });
+		} catch {
+			throw new ProviderSetupError(
+				"Validation Failure: GitHub preflight could not be refreshed.",
+			);
+		}
+		if (
+			!fresh ||
+			!input.preflight ||
+			fresh.titleWillChange !== input.preflight.titleWillChange ||
+			fresh.bodyWillChange !== input.preflight.bodyWillChange ||
+			(fresh.titleWillChange &&
+				fresh.issueSnapshot?.title !== input.preflight.issueSnapshot?.title) ||
+			(fresh.bodyWillChange &&
+				fresh.issueSnapshot?.body !== input.preflight.issueSnapshot?.body) ||
+			(fresh.titleWillChange && !fresh.issueSnapshot) ||
+			(fresh.bodyWillChange && !fresh.issueSnapshot)
+		) {
+			throw new ProviderSetupError(
+				"Validation Failure: GitHub issue changed before the mutation.",
+			);
+		}
 		const response = await fetch(
 			`https://api.github.com/repos/${input.payload.owner}/${input.payload.repo}/issues/${input.payload.issueNumber}`,
 			{
@@ -2837,7 +2883,7 @@ export async function executeGitHubAction(input: {
 			message?: string;
 		};
 		if (!response.ok) {
-			throwGitHubExecutionFailure(response.status, body.message);
+			throwFirstGitHubMutationFailure(response.status, body.message);
 		}
 		return {
 			executionStatus: "Succeeded",
@@ -2890,7 +2936,7 @@ export async function executeGitHubAction(input: {
 		const body = (await response.json()) as
 			Array<{ name?: string }> | { message?: string };
 		if (!response.ok) {
-			throwGitHubExecutionFailure(
+			throwFirstGitHubMutationFailure(
 				response.status,
 				(body as { message?: string }).message,
 			);
@@ -2957,7 +3003,7 @@ export async function executeGitHubAction(input: {
 			message?: string;
 		};
 		if (!response.ok) {
-			throwGitHubExecutionFailure(response.status, body.message);
+			throwFirstGitHubMutationFailure(response.status, body.message);
 		}
 		const assignees = Array.isArray(body.assignees)
 			? body.assignees.map((entry) => entry.login?.trim() ?? "").filter(Boolean)
@@ -2992,7 +3038,7 @@ export async function executeGitHubAction(input: {
 		message?: string;
 	};
 	if (!response.ok) {
-		throwGitHubExecutionFailure(response.status, body.message);
+		throwFirstGitHubMutationFailure(response.status, body.message);
 	}
 	return {
 		executionStatus: "Succeeded",

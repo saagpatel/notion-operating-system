@@ -6,6 +6,10 @@ user's private `~/.local/state/notion-operating-system/live-claims` directory.
 Participating processes on the same host and user account share this directory.
 The claim provides no coordination across hosts or accounts and cannot make
 Notion and provider writes atomic.
+Authorization and provider state can change after their final readbacks. The
+GitHub issue update checks the fields it will overwrite immediately before the
+PATCH, but a change can still race the write where the provider offers no
+supported conditional write. Separate services cannot commit as one transaction.
 
 A confirmed successful outcome releases the claim after the audit and request
 updates complete. A provider call with an uncertain outcome, or an interruption

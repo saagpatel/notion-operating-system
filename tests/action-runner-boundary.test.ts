@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
 	dispatch: vi.fn(),
 	auditUpdate: vi.fn(),
 	summary: vi.fn(),
+	outcomeFailed: false,
 	claims: new Set<string>(),
 	otherExecution: {} as Record<string, unknown>,
 	request2: {} as Record<string, unknown>,
@@ -101,6 +102,19 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		async patchPageMarkdown() {}
 		async updatePageProperties(input: unknown) {
 			state.auditUpdate(input);
+			const update = input as {
+				pageId?: string;
+				properties?: { Status?: { select?: { name?: string } } };
+			};
+			if (
+				state.scenario === "outcome failed" &&
+				!state.outcomeFailed &&
+				update.pageId === "audit" &&
+				update.properties?.Status?.select?.name === "Succeeded"
+			) {
+				state.outcomeFailed = true;
+				throw new Error("synthetic audit failure");
+			}
 		}
 	},
 }));
@@ -284,6 +298,7 @@ describe("outer action runner authorization revalidation", () => {
 		["no operation", false, false, false, false, false, false, 1],
 		["token failed", false, false, false, false, false, false, 0],
 		["lost response", false, false, false, false, false, false, 1],
+		["outcome failed", false, false, false, false, false, false, 1],
 		["batch packet failure", false, false, false, false, false, false, 2],
 		["batch limit change", false, false, false, false, false, false, 1],
 	] as const)(
@@ -299,6 +314,7 @@ describe("outer action runner authorization revalidation", () => {
 			expected,
 		) => {
 			state.scenario = _label;
+			state.outcomeFailed = false;
 			Object.assign(state, {
 				revoked,
 				changedPreflight,
@@ -429,7 +445,7 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			if (_label === "lost response") {
 				expect(state.claims.size).toBe(1);
-				expect(state.auditUpdate).toHaveBeenLastCalledWith(
+				expect(state.auditUpdate).toHaveBeenCalledWith(
 					expect.objectContaining({
 						pageId: "audit",
 						properties: expect.objectContaining({
@@ -437,6 +453,21 @@ describe("outer action runner authorization revalidation", () => {
 							"Response Classification": {
 								select: { name: "Transient Failure" },
 							},
+						}),
+					}),
+				);
+			}
+			if (_label === "outcome failed") {
+				expect(state.claims.size).toBe(1);
+				expect(state.auditUpdate).toHaveBeenLastCalledWith(
+					expect.objectContaining({
+						pageId: "audit",
+						properties: expect.objectContaining({
+							Status: { select: { name: "Succeeded" } },
+							"Issue Number": { number: 1 },
+							"Response Summary": expect.objectContaining({
+								rich_text: expect.any(Array),
+							}),
 						}),
 					}),
 				);
