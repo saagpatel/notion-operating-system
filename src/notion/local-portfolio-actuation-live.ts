@@ -8,6 +8,7 @@ import {
 import type { LocalPortfolioControlTowerConfig } from "./local-portfolio-control-tower.js";
 import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js";
 import {
+	dateValue,
 	relationIds,
 	selectValue,
 	textValue,
@@ -192,8 +193,7 @@ export function toExternalActionExecutionRecord(
 			page.properties.Status,
 		) as ExternalActionExecutionRecord["status"],
 		idempotencyKey: textValue(page.properties["Idempotency Key"]),
-		executedAt: page.properties["Executed At"]?.date?.start ?? "",
-		createdAt: page.createdTime ?? "",
+		executedAt: dateValue(page.properties["Executed At"]),
 		providerResultKey: textValue(page.properties["Provider Result Key"]),
 		providerUrl: page.properties["Provider URL"]?.url?.trim() ?? "",
 		issueNumber: Number(page.properties["Issue Number"]?.number ?? 0),
