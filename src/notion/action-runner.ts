@@ -7,7 +7,10 @@ import {
 } from "./action-request-snapshot.js";
 
 import { claimLiveAction } from "./live-action-claim.js";
-import { computeDryRunApprovalKey } from "./actuation-approval.js";
+import {
+	bindDryRunReceipt,
+	computeDryRunApprovalKey,
+} from "./actuation-approval.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
 
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
@@ -374,7 +377,9 @@ export function matchesApprovedDryRun(input: {
 		run.provider === input.payload.provider &&
 		run.responseClassification === "Success" &&
 		run.reconcileStatus === "Not Needed" &&
-		run.idempotencyKey === computeDryRunApprovalKey(input),
+		Boolean(run.id?.trim()) &&
+		run.idempotencyKey ===
+			bindDryRunReceipt(computeDryRunApprovalKey(input), run.id),
 	);
 }
 
@@ -601,7 +606,10 @@ export async function runActionRunnerCommand(
 						? request.executionIntent === "Ready for Live"
 						: (request.executionIntent || "Dry Run") === "Dry Run"),
 		);
-	const liveAttemptLimit = options.limit ?? phase7.runnerLimits.maxLivePerRun;
+	const liveAttemptLimit = Math.min(
+		options.limit ?? phase7.runnerLimits.maxLivePerRun,
+		phase7.runnerLimits.maxLivePerRun,
+	);
 	const requests =
 		mode === "live"
 			? eligibleRequests
@@ -1556,6 +1564,10 @@ export async function runActionRunnerCommand(
 									"Dry-run packet is provisional. Confirm the linked audit's current Status property before relying on readiness.",
 								],
 				});
+				const terminalKey =
+					mode === "dry-run" && finalStatus === "Succeeded"
+						? bindDryRunReceipt(idempotencyKey, draftExecution.id)
+						: idempotencyKey;
 				if (mode === "dry-run") {
 					await verifyCurrentStartedAudit({
 						api,
@@ -1565,18 +1577,21 @@ export async function runActionRunnerCommand(
 					await api.updatePageProperties({
 						pageId: draftExecution.id,
 						maxAttempts: 1,
-						properties: outcomeProperties(
-							providerResult,
-							finalStatus,
-							validationNotes.join(" "),
-						),
+						properties: {
+							"Idempotency Key": richTextValue(terminalKey),
+							...outcomeProperties(
+								providerResult,
+								finalStatus,
+								validationNotes.join(" "),
+							),
+						},
 					});
 					auditOutcomeRecorded = true;
 				}
 				await verifyCurrentTerminalAudit({
 					api,
 					dataSourceId: phase7.executions.dataSourceId,
-					expected: startedAuditIdentity,
+					expected: { ...startedAuditIdentity, idempotencyKey: terminalKey },
 					status: finalStatus,
 					responseClassification: providerResult.responseClassification,
 					reconcileStatus: providerResult.reconcileStatus,
@@ -1804,15 +1819,28 @@ export async function runActionRunnerCommand(
 							failedRequest,
 							config.phase6Governance!.actionRequests.dataSourceId,
 						);
-					} catch (recordError) {
-						if (!(recordError instanceof RequestChangedAfterExecutionError))
-							throw recordError;
+						await verifyCurrentTerminalAudit({
+							api,
+							dataSourceId: phase7.executions.dataSourceId,
+							expected: startedAuditIdentity,
+							status: "Failed",
+							responseClassification:
+								error instanceof ProviderRejectionError
+									? error.classification
+									: classifyActionRunnerFailure(error).failureClassification,
+							reconcileStatus: "Not Needed",
+							providerResultKey: "",
+							issueNumber: startedAuditIdentity.issueNumber,
+							commentId: "",
+							providerUrl: "",
+						});
+					} catch {
 						results.push({
 							requestId: request.id,
 							executionId: draftExecution.id,
 							status: "Failed",
 							notes:
-								"Request changed; failed execution requires reconciliation.",
+								"Failed execution or request could not be verified. Reconcile the recorded audit before retrying.",
 						});
 						return;
 					}

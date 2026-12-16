@@ -40,7 +40,7 @@ test("classifies an explicit first-write rejection", async () => {
 	expect(transport).toHaveBeenCalledTimes(1);
 });
 
-test.each([401, 403, 422, 429])(
+test.each([400, 401, 403, 404, 410, 422, 429])(
 	"classifies non-JSON first-write rejection %s",
 	async (status) => {
 		vi.stubEnv("VERCEL_TOKEN", "synthetic");

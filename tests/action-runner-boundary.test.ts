@@ -4,7 +4,10 @@ import {
 	ProviderRejectionError,
 	ProviderSetupError,
 } from "../src/notion/local-portfolio-actuation.js";
-import { computeDryRunApprovalKey } from "../src/notion/actuation-approval.js";
+import {
+	bindDryRunReceipt,
+	computeDryRunApprovalKey,
+} from "../src/notion/actuation-approval.js";
 import { runActionDryRunCommand } from "../src/notion/action-dry-run.js";
 import {
 	matchesApprovedDryRun,
@@ -355,6 +358,11 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					};
 					state.draftRecords.audit = state.draftRecord;
 				}
+				if (state.scenario === "rejection race")
+					state.draftRecords.audit = {
+						...state.draftRecord,
+						reconcileStatus: "Mismatch",
+					};
 				if (state.scenario === "webhook confirms during packet") {
 					state.draftRecord = {
 						...state.draftRecord,
@@ -549,6 +557,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						id: updateInput.pageId,
 						mode: "Dry Run",
 						status: draftRecord.status,
+						idempotencyKey: draftRecord.idempotencyKey,
 						url: "synthetic",
 						executedAt: new Date().toISOString(),
 						responseClassification: "Success",
@@ -790,7 +799,11 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 		executions: { dataSourceId: "executions" },
 		runnerLimits: state.scenario.startsWith("batch")
 			? {
-					maxLivePerRun: state.scenario === "batch stale first" ? 1 : 2,
+					maxLivePerRun: ["batch stale first", "batch bounded"].includes(
+						state.scenario,
+					)
+						? 1
+						: 2,
 					minSecondsBetweenWrites: 0.03,
 				}
 			: {
@@ -900,6 +913,8 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 		}
 		if (state.scenario.startsWith("missing "))
 			throw new ProviderRejectionError(Number(state.scenario.slice(-3)));
+		if (state.scenario === "rejection race")
+			throw new ProviderRejectionError(404);
 		if (state.scenario === "rate limited twice")
 			throw new ProviderRejectionError(429);
 		if (state.scenario === "rejection twice")
@@ -1170,6 +1185,9 @@ describe("outer action runner authorization revalidation", () => {
 		],
 		["refresh audit conflict", false, false, false, false, false, false, 0],
 		["rate limited twice", false, false, false, false, false, false, 1],
+		["batch bounded", false, false, false, false, false, false, 1],
+		["rejection race", false, false, false, false, false, false, 1],
+		["copied receipt", false, false, false, false, false, false, 0],
 		["fractional config", false, false, false, false, false, false, 0],
 		["dry URL", false, false, false, false, false, false, 0],
 		["dry comment", false, false, false, false, false, false, 0],
@@ -1353,14 +1371,17 @@ describe("outer action runner authorization revalidation", () => {
 				providerResultKey: "",
 				provider: "GitHub",
 				actionKey: "github.create_issue",
-				idempotencyKey: computeDryRunApprovalKey({
-					requestId: request.id,
-					actionKey: "github.create_issue",
-					targetSourceId: request.targetSourceIds[0]!,
-					policy: policy as never,
-					payload: payload as never,
-					preflight: preflight as never,
-				}),
+				idempotencyKey: bindDryRunReceipt(
+					computeDryRunApprovalKey({
+						requestId: request.id,
+						actionKey: "github.create_issue",
+						targetSourceId: request.targetSourceIds[0]!,
+						policy: policy as never,
+						payload: payload as never,
+						preflight: preflight as never,
+					}),
+					"dry-1",
+				),
 			};
 			if (_label === "vercel mismatch packet failure") {
 				const vercelPayload = {
@@ -1376,14 +1397,17 @@ describe("outer action runner authorization revalidation", () => {
 					...state.dryRun,
 					provider: "Vercel",
 					actionKey: "vercel.rollback",
-					idempotencyKey: computeDryRunApprovalKey({
-						requestId: request.id,
-						actionKey: "vercel.rollback",
-						targetSourceId: "source-1",
-						policy: policy as never,
-						payload: vercelPayload as never,
-						preflight: vercelPreflight as never,
-					}),
+					idempotencyKey: bindDryRunReceipt(
+						computeDryRunApprovalKey({
+							requestId: request.id,
+							actionKey: "vercel.rollback",
+							targetSourceId: "source-1",
+							policy: policy as never,
+							payload: vercelPayload as never,
+							preflight: vercelPreflight as never,
+						}),
+						"dry-1",
+					),
 				};
 			}
 			if (_label === "live multi-page receipt") {
@@ -1397,14 +1421,17 @@ describe("outer action runner authorization revalidation", () => {
 				state.dryRun.policyIds = request.policyIds;
 				state.dryRun.targetSourceIds = request.targetSourceIds;
 				state.dryRun.localProjectIds = request.localProjectIds;
-				state.dryRun.idempotencyKey = computeDryRunApprovalKey({
-					requestId: request.id,
-					actionKey: "github.create_issue",
-					targetSourceId: state.source.id as string,
-					policy: policy as never,
-					payload: payload as never,
-					preflight: preflight as never,
-				});
+				state.dryRun.idempotencyKey = bindDryRunReceipt(
+					computeDryRunApprovalKey({
+						requestId: request.id,
+						actionKey: "github.create_issue",
+						targetSourceId: state.source.id as string,
+						policy: policy as never,
+						payload: payload as never,
+						preflight: preflight as never,
+					}),
+					"dry-1",
+				);
 				state.dryRun.properties = {
 					"Action Request": {
 						type: "relation",
@@ -1484,15 +1511,49 @@ describe("outer action runner authorization revalidation", () => {
 				...state.dryRun,
 				id: "dry-2",
 				actionRequestIds: ["request-2"],
-				idempotencyKey: computeDryRunApprovalKey({
-					requestId: "request-2",
-					actionKey: "github.create_issue",
-					targetSourceId: "source-1",
-					policy: policy as never,
-					payload: payload as never,
-					preflight: preflight as never,
-				}),
+				idempotencyKey: bindDryRunReceipt(
+					computeDryRunApprovalKey({
+						requestId: "request-2",
+						actionKey: "github.create_issue",
+						targetSourceId: "source-1",
+						policy: policy as never,
+						payload: payload as never,
+						preflight: preflight as never,
+					}),
+					"dry-2",
+				),
 			};
+			if (_label === "batch bounded") {
+				await runActionRunnerCommand({ mode: "live", limit: 2 });
+				expect(state.dispatch).toHaveBeenCalledTimes(1);
+				return;
+			}
+			if (_label === "rejection race") {
+				await runActionRunnerCommand({ mode: "live" });
+				expect(state.claims.size).toBe(1);
+				expect(state.dispatch).toHaveBeenCalledTimes(1);
+				expect(state.draftRecords.audit?.reconcileStatus).toBe("Mismatch");
+				return;
+			}
+			if (_label === "copied receipt") {
+				state.dryRun.idempotencyKey = bindDryRunReceipt(
+					computeDryRunApprovalKey({
+						requestId: request.id,
+						actionKey: "github.create_issue",
+						targetSourceId: "source-1",
+						policy: policy as never,
+						payload: payload as never,
+						preflight: preflight as never,
+					}),
+					"expired-original",
+				);
+				state.dryRun.createdAt = state.dryRun.executedAt =
+					new Date().toISOString();
+				await runActionRunnerCommand({ mode: "live" });
+				expect(state.dispatch).not.toHaveBeenCalled();
+				expect(state.createAudit).not.toHaveBeenCalled();
+				return;
+			}
 			if (_label === "fractional config") {
 				await expect(runActionRunnerCommand({ mode: "live" })).rejects.toThrow(
 					"positive safe integer",

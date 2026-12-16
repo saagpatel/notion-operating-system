@@ -3377,7 +3377,7 @@ function throwFirstVercelMutationFailure(
 	status: number,
 	message?: string,
 ): never {
-	if ([401, 403, 422, 429].includes(status))
+	if ([400, 401, 403, 404, 410, 422, 429].includes(status))
 		throw new ProviderRejectionError(status, "Vercel");
 	return throwVercelExecutionFailure(status, message);
 }
@@ -3410,7 +3410,10 @@ export async function executeVercelRedeploy(input: {
 			}),
 		},
 	);
-	if (!response.ok && [401, 403, 422, 429].includes(response.status)) {
+	if (
+		!response.ok &&
+		[400, 401, 403, 404, 410, 422, 429].includes(response.status)
+	) {
 		throwFirstVercelMutationFailure(response.status);
 	}
 	const body = (await readVercelJsonResponse(response)) as Record<
@@ -3516,7 +3519,7 @@ export async function executeVercelRollback(input: {
 		},
 	);
 	if (!response.ok) {
-		if ([401, 403, 422, 429].includes(response.status)) {
+		if ([400, 401, 403, 404, 410, 422, 429].includes(response.status)) {
 			throwFirstVercelMutationFailure(response.status);
 		}
 		const body = (await readVercelJsonResponse(response)) as Record<
@@ -3618,7 +3621,7 @@ export async function executeVercelPromote(input: {
 		},
 	);
 	if (!response.ok) {
-		if ([401, 403, 422, 429].includes(response.status)) {
+		if ([400, 401, 403, 404, 410, 422, 429].includes(response.status)) {
 			throwFirstVercelMutationFailure(response.status);
 		}
 		const body = (await readVercelJsonResponse(response)) as Record<
@@ -3776,7 +3779,7 @@ export function classifyGitHubFailureMessage(
 export function classifyGitHubResponse(
 	status: number,
 ): GitHubResponseClassification {
-	if (status === 422) {
+	if (status === 400 || status === 422) {
 		return "Validation Failure";
 	}
 	if (status === 401) {

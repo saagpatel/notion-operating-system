@@ -64,3 +64,19 @@ export function computeDryRunApprovalKey(input: {
 		)
 		.digest("hex");
 }
+
+// A draft key describes the proposed action. Only the finalized key also
+// identifies the actual receipt. Copying a page cannot renew freshness.
+export function bindDryRunReceipt(draftKey: string, pageId: string): string {
+	if (!draftKey || !pageId.trim())
+		throw new Error("Missing dry-run receipt identity.");
+	return createHash("sha256")
+		.update(
+			JSON.stringify([
+				"dry-run-receipt-v2",
+				draftKey,
+				pageId.replace(/-/g, "").toLowerCase(),
+			]),
+		)
+		.digest("hex");
+}
