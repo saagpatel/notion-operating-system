@@ -190,6 +190,22 @@ export interface ExternalActionExecutionRecord {
 	compensationPlan: string;
 }
 
+export function matchesActionExecutionPostconditions(input: {
+	record: ExternalActionExecutionRecord;
+	status: ActuationStatus;
+	responseClassification: GitHubResponseClassification;
+	reconcileStatus: GitHubReconcileStatus;
+	providerResultKey?: string;
+}): boolean {
+	return (
+		input.record.status === input.status &&
+		input.record.responseClassification === input.responseClassification &&
+		input.record.reconcileStatus === input.reconcileStatus &&
+		(input.providerResultKey === undefined ||
+			input.record.providerResultKey === input.providerResultKey)
+	);
+}
+
 export interface ActuationAuditSummary {
 	missingGitHubAuthRefs: string[];
 	missingGitHubWebhookRefs: string[];

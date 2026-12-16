@@ -6,7 +6,10 @@ import {
 } from "../src/notion/local-portfolio-actuation.js";
 import { computeDryRunApprovalKey } from "../src/notion/actuation-approval.js";
 import { runActionDryRunCommand } from "../src/notion/action-dry-run.js";
-import { runActionRunnerCommand } from "../src/notion/action-runner.js";
+import {
+	matchesApprovedDryRun,
+	runActionRunnerCommand,
+} from "../src/notion/action-runner.js";
 
 const state = vi.hoisted(() => ({
 	revoked: false,
@@ -88,7 +91,8 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			state.auditCount += 1;
 			state.currentAuditId =
 				(state.scenario === "audit changed during dispatch" ||
-					state.scenario === "audit changed during packet") &&
+					state.scenario === "audit changed during packet" ||
+					state.scenario === "audit reconcile changed during packet") &&
 				state.auditCount > 1
 					? "recovery"
 					: state.scenario.startsWith("batch")
@@ -151,6 +155,8 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						"Action Key": richText(record.actionKey),
 						"Idempotency Key": richText(record.idempotencyKey),
 						"Provider Result Key": richText(record.providerResultKey),
+						"Response Classification": select(record.responseClassification),
+						"Reconcile Status": select(record.reconcileStatus),
 					},
 					archived: state.scenario === "archived draft" && state.audited,
 					...record,
@@ -182,9 +188,13 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						: {}),
 				};
 			}
-			if (id === "request-1" && state.audited && state.readError)
+			if (
+				(id === state.request.id || id === "request-1") &&
+				state.audited &&
+				state.readError
+			)
 				throw new Error("synthetic read failure");
-			if (id === "request-1")
+			if (id === state.request.id || id === "request-1")
 				return {
 					parentDataSourceId:
 						state.scenario === "wrong parent" && state.audited
@@ -225,9 +235,9 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						? { latestExecutionStatus: "Problem" }
 						: {}),
 				};
-			if (id === "policy-1")
+			if (id === state.policy.id || id === "policy-1")
 				return { ...state.policy, parentDataSourceId: "policies" };
-			if (id === "source-1")
+			if (id === state.source.id || id === "source-1")
 				return { ...state.source, parentDataSourceId: "sources" };
 			if (id === "dry-1")
 				return { ...state.dryRun, parentDataSourceId: "executions" };
@@ -244,7 +254,11 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				state.scenario === "packet request changed"
 			)
 				return { markdown: state.markdown };
-			if (state.scenario === "batch packet failure" && id === "request-1")
+			if (
+				(state.scenario === "batch packet failure" ||
+					state.scenario === "batch dry packet failure") &&
+				id === "request-1"
+			)
 				throw new Error("synthetic packet failure");
 			if (state.scenario === "packet failed")
 				throw new Error("synthetic packet failure");
@@ -257,8 +271,25 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			contentUpdates?: Array<{ oldStr: string; newStr: string }>;
 		}) {
 			state.patch(input);
-			if (input.pageId === "request-1" && input.command === "update_content") {
+			if (
+				input.pageId === "request-1" &&
+				(input.command === "update_content" ||
+					input.command === "insert_content")
+			) {
 				state.packetWritten = true;
+				if (state.scenario === "batch dry audit changed during packet") {
+					state.draftRecords["audit-1"] = {
+						...state.draftRecords["audit-1"],
+						status: "Failed",
+					};
+				}
+				if (state.scenario === "audit reconcile changed during packet") {
+					state.draftRecord = {
+						...state.draftRecord,
+						reconcileStatus: "Mismatch",
+					};
+					state.draftRecords.audit = state.draftRecord;
+				}
 				if (state.scenario === "audit changed during packet") {
 					state.draftRecord = {
 						...state.draftRecord,
@@ -369,6 +400,16 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						)?.rich_text?.[0]?.text?.content ??
 						(previous.providerResultKey as string) ??
 						"",
+					responseClassification:
+						(
+							updateInput.properties["Response Classification"] as
+								{ select?: { name?: string } } | undefined
+						)?.select?.name ?? previous.responseClassification,
+					reconcileStatus:
+						(
+							updateInput.properties["Reconcile Status"] as
+								{ select?: { name?: string } } | undefined
+						)?.select?.name ?? previous.reconcileStatus,
 				};
 				state.draftRecord = draftRecord;
 				state.draftRecords[updateInput.pageId] = draftRecord;
@@ -399,7 +440,11 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					};
 				}
 			}
-			if (updateInput.pageId === "request-1" && updateInput.properties) {
+			if (
+				(updateInput.pageId === state.request.id ||
+					updateInput.pageId === "request-1") &&
+				updateInput.properties
+			) {
 				const properties = updateInput.properties;
 				state.request = {
 					...state.request,
@@ -539,7 +584,8 @@ vi.mock(
 			_api: unknown,
 			pages: unknown[],
 		) =>
-			state.scenario.includes("paginated")
+			state.scenario.includes("paginated") ||
+			state.scenario.includes("multi-page")
 				? (
 						await original<
 							typeof import("../src/notion/local-portfolio-control-tower-live.js")
@@ -572,15 +618,20 @@ vi.mock(
 		toExternalSignalSourceRecord: (page: unknown) => page,
 	}),
 );
-vi.mock(
-	"../src/notion/local-portfolio-actuation-live.js",
-	async (original) => ({
-		...(await original<
+vi.mock("../src/notion/local-portfolio-actuation-live.js", async (original) => {
+	const module =
+		await original<
 			typeof import("../src/notion/local-portfolio-actuation-live.js")
-		>()),
-		toExternalActionExecutionRecord: (page: unknown) => page,
-	}),
-);
+		>();
+	return {
+		...module,
+		toExternalActionExecutionRecord: (page: unknown) =>
+			(page as { properties?: unknown; id?: string }).properties &&
+			!String((page as { id?: string }).id).startsWith("audit")
+				? module.toExternalActionExecutionRecord(page as never)
+				: page,
+	};
+});
 vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 	...(await original<
 		typeof import("../src/notion/local-portfolio-actuation.js")
@@ -594,7 +645,7 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 	loadLocalPortfolioActuationTargetConfig: async () => ({
 		removed: state.audited && state.configChanged,
 	}),
-	resolveActuationTarget: () => ({ source: { id: "source-1" } }),
+	resolveActuationTarget: () => ({ source: state.source }),
 	buildGitHubExecutionPayload: () => ({
 		provider: "GitHub",
 		actionKey: "github.create_issue",
@@ -680,6 +731,7 @@ afterEach(() => {
 describe("outer action runner authorization revalidation", () => {
 	test.each([
 		["approved", false, false, false, false, false, false, 1],
+		["live multi-page receipt", false, false, false, false, false, false, 1],
 		["archived draft", false, false, false, false, false, false, 0],
 		["changed draft", false, false, false, false, false, false, 0],
 		["completed draft", false, false, false, false, false, false, 0],
@@ -714,9 +766,30 @@ describe("outer action runner authorization revalidation", () => {
 			false,
 			1,
 		],
+		[
+			"audit reconcile changed during packet",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
 		["whitespace title", false, false, false, false, false, false, 1],
 		["approval reason changed", false, false, false, false, false, false, 0],
 		["batch dry incomplete", false, false, false, false, false, false, 0],
+		["batch dry packet failure", false, false, false, false, false, false, 0],
+		[
+			"batch dry audit changed during packet",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			0,
+		],
 		["batch dry audit changed", false, false, false, false, false, false, 0],
 		[
 			"batch dry terminal audit changed",
@@ -839,13 +912,29 @@ describe("outer action runner authorization revalidation", () => {
 					? "Dry Run"
 					: "Ready for Live",
 				latestExecutionStatus: "Dry Run Passed",
-				policyIds: ["policy-1"],
-				localProjectIds: ["project-1"],
-				targetSourceIds: ["source-1"],
+				policyIds: [
+					_label === "live multi-page receipt"
+						? "44444444444444448444444444444444"
+						: "policy-1",
+				],
+				localProjectIds:
+					_label === "live multi-page receipt"
+						? [
+								"11111111111141118111111111111111",
+								"22222222222242228222222222222222",
+							]
+						: ["project-1"],
+				targetSourceIds:
+					_label === "live multi-page receipt"
+						? ["55555555555545558555555555555555"]
+						: ["source-1"],
 				latestExecutionIds: ["dry-1"],
 			};
 			const policy = {
-				id: "policy-1",
+				id:
+					_label === "live multi-page receipt"
+						? "44444444444444448444444444444444"
+						: "policy-1",
 				title: "github.create_issue",
 				allowedSources: [],
 			};
@@ -873,23 +962,23 @@ describe("outer action runner authorization revalidation", () => {
 				idempotencyKey: computeActuationExecutionKey({
 					requestId: request.id,
 					actionKey: "github.create_issue",
-					targetSourceId: "source-1",
+					targetSourceId: request.targetSourceIds[0]!,
 					mode: "Live",
 					payload: payload as never,
 				}),
 			};
 			state.request = request;
 			state.policy = policy;
-			state.source = { id: "source-1" };
+			state.source = { id: request.targetSourceIds[0] };
 			state.dryRun = {
 				id: "dry-1",
 				mode: "Dry Run",
 				status: "Succeeded",
 				executedAt: "2026-01-01T00:00:00Z",
-				actionRequestIds: ["request-1"],
-				policyIds: ["policy-1"],
+				actionRequestIds: [request.id],
+				policyIds: [policy.id],
 				localProjectIds: ["project-1"],
-				targetSourceIds: ["source-1"],
+				targetSourceIds: request.targetSourceIds,
 				responseClassification: "Success",
 				reconcileStatus: "Not Needed",
 				provider: "GitHub",
@@ -897,12 +986,98 @@ describe("outer action runner authorization revalidation", () => {
 				idempotencyKey: computeDryRunApprovalKey({
 					requestId: request.id,
 					actionKey: "github.create_issue",
-					targetSourceId: "source-1",
+					targetSourceId: request.targetSourceIds[0]!,
 					policy: policy as never,
 					payload: payload as never,
 					preflight: preflight as never,
 				}),
 			};
+			if (_label === "live multi-page receipt") {
+				request.id = "33333333333343338333333333333333";
+				state.policy = policy;
+				request.localProjectIds = [
+					"11111111111141118111111111111111",
+					"22222222222242228222222222222222",
+				];
+				state.dryRun.actionRequestIds = [request.id];
+				state.dryRun.policyIds = request.policyIds;
+				state.dryRun.targetSourceIds = request.targetSourceIds;
+				state.dryRun.localProjectIds = request.localProjectIds;
+				state.dryRun.idempotencyKey = computeDryRunApprovalKey({
+					requestId: request.id,
+					actionKey: "github.create_issue",
+					targetSourceId: state.source.id as string,
+					policy: policy as never,
+					payload: payload as never,
+					preflight: preflight as never,
+				});
+				state.dryRun.properties = {
+					"Action Request": {
+						type: "relation",
+						relation: [{ id: request.id }],
+					},
+					"Local Project": {
+						type: "relation",
+						id: "local-project-relation",
+						has_more: true,
+						relation: [],
+					},
+					Policy: { type: "relation", relation: [{ id: policy.id }] },
+					"Target Source": {
+						type: "relation",
+						relation: [{ id: state.source.id as string }],
+					},
+					Provider: { type: "select", select: { name: "GitHub" } },
+					Mode: { type: "select", select: { name: "Dry Run" } },
+					Status: { type: "select", select: { name: "Succeeded" } },
+					"Action Key": {
+						type: "rich_text",
+						rich_text: [
+							{
+								type: "text",
+								plain_text: "github.create_issue",
+								text: { content: "github.create_issue" },
+							},
+						],
+					},
+					"Idempotency Key": {
+						type: "rich_text",
+						rich_text: [
+							{
+								type: "text",
+								plain_text: state.dryRun.idempotencyKey as string,
+								text: { content: state.dryRun.idempotencyKey as string },
+							},
+						],
+					},
+					"Executed At": {
+						type: "date",
+						date: { start: "2026-01-01T00:00:00Z" },
+					},
+					"Provider Result Key": { type: "rich_text", rich_text: [] },
+					"Response Classification": {
+						type: "select",
+						select: { name: "Success" },
+					},
+					"Reconcile Status": {
+						type: "select",
+						select: { name: "Not Needed" },
+					},
+				};
+				expect(
+					matchesApprovedDryRun({
+						requestId: request.id,
+						requestPolicyIds: request.policyIds as string[],
+						requestLocalProjectIds: request.localProjectIds as string[],
+						policy: policy as never,
+						targetSourceId: state.source.id as string,
+						actionKey: "github.create_issue",
+						payload: payload as never,
+						preflight: preflight as never,
+						dryRun: state.dryRun as never,
+					}),
+				).toBe(true);
+			}
 			state.claims.clear();
 			state.times = [];
 			state.request2 = {
@@ -954,6 +1129,11 @@ describe("outer action runner authorization revalidation", () => {
 					await runActionRunnerCommand({ mode: "live", request: request.id });
 			} else if (_label.startsWith("batch dry")) {
 				await runActionRunnerCommand({ mode: "dry-run" });
+				if (_label === "batch dry packet failure") {
+					state.request.executionIntent = "Ready for Live";
+					state.request.latestExecutionStatus = "Dry Run Passed";
+					await runActionRunnerCommand({ mode: "live", request: request.id });
+				}
 			} else if (_label === "rejection twice") {
 				await runActionRunnerCommand({ mode: "live" });
 				await runActionRunnerCommand({ mode: "live" });
@@ -1013,7 +1193,10 @@ describe("outer action runner authorization revalidation", () => {
 					}),
 				);
 			}
-			if (_label === "audit changed during packet") {
+			if (
+				_label === "audit changed during packet" ||
+				_label === "audit reconcile changed during packet"
+			) {
 				expect(state.claims.size).toBe(1);
 				expect(state.auditUpdate).toHaveBeenCalledWith(
 					expect.objectContaining({
@@ -1028,6 +1211,7 @@ describe("outer action runner authorization revalidation", () => {
 									}),
 								],
 							},
+							"Reconcile Status": { select: { name: "Pending" } },
 						}),
 					}),
 				);
@@ -1090,6 +1274,10 @@ describe("outer action runner authorization revalidation", () => {
 				return;
 			}
 			if (_label === "standalone approved") {
+				expect(state.auditMarkdown).toContain("provisional");
+				expect(state.auditMarkdown).not.toContain(
+					"ready for governed live execution",
+				);
 				const rendered = state.packet.mock.calls.at(-1)?.[0] as {
 					request: { executionIntent: string; latestExecutionStatus: string };
 					latestExecution: { status: string; responseSummary: string };
@@ -1102,6 +1290,33 @@ describe("outer action runner authorization revalidation", () => {
 				);
 			}
 			if (_label.startsWith("batch dry")) {
+				if (_label === "batch dry audit changed during packet") {
+					expect(state.request.executionIntent).toBe("Dry Run");
+					expect(state.request.latestExecutionStatus).toBe("Problem");
+					expect(
+						state.auditUpdate.mock.calls
+							.filter(([input]) => input.pageId === "audit-1")
+							.map(
+								([input]) =>
+									(
+										input as {
+											properties: { Status?: { select?: { name?: string } } };
+										}
+									).properties.Status?.select?.name,
+							),
+					).toEqual(["Started"]);
+					return;
+				}
+				if (_label === "batch dry packet failure") {
+					expect(state.request.executionIntent).toBe("Ready for Live");
+					expect(state.request.latestExecutionStatus).toBe("Dry Run Passed");
+					expect(state.summary.mock.calls.at(-1)?.[0]).toEqual(
+						expect.objectContaining({
+							results: [expect.objectContaining({ status: "Skipped" })],
+						}),
+					);
+					return;
+				}
 				const secondStatus =
 					_label === "batch dry audit changed" ? "Failed" : "Succeeded";
 				expect(state.summary).toHaveBeenCalledWith(

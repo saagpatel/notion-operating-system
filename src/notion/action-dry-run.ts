@@ -41,6 +41,7 @@ import {
 	describeVercelRollbackPreflight,
 	computePostDryRunReadiness,
 	computeActuationExecutionKey,
+	matchesActionExecutionPostconditions,
 	evaluateActionRequestReadiness,
 	fetchVercelRedeployPreflight,
 	fetchVercelPromotePreflight,
@@ -113,12 +114,31 @@ async function verifyCurrentDryRunAudit(input: {
 	if (!hydrated)
 		throw new DryRunAuditOwnershipLostError("Dry-run audit is unavailable.");
 	const current = toExternalActionExecutionRecord(hydrated);
+	const expectedOutcome =
+		input.expectedStatus === "Started"
+			? {
+					responseClassification: "Transient Failure" as const,
+					reconcileStatus: "Pending" as const,
+				}
+			: input.expectedStatus === "Succeeded"
+				? {
+						responseClassification: "Success" as const,
+						reconcileStatus: "Not Needed" as const,
+					}
+				: {
+						responseClassification: "Validation Failure" as const,
+						reconcileStatus: "Not Needed" as const,
+					};
 	const sameIds = (actual: string[], expected: string[]) =>
 		JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort());
 	if (
 		current.id !== input.executionId ||
 		current.mode !== "Dry Run" ||
-		current.status !== input.expectedStatus ||
+		!matchesActionExecutionPostconditions({
+			record: current,
+			status: input.expectedStatus,
+			...expectedOutcome,
+		}) ||
 		current.idempotencyKey !== input.idempotencyKey ||
 		current.actionKey !== input.actionKey ||
 		current.provider !== input.provider ||
@@ -319,8 +339,13 @@ export function buildActionDryRunOperatorSummary(input: {
 	preparation: ActionDryRunPreparation;
 	validationNotes: string[];
 	readyForLive: boolean;
+	finalizationPending?: boolean;
 }): {
-	status: "ready_for_live" | "needs_operator_action" | "blocked";
+	status:
+		| "ready_for_live"
+		| "needs_operator_action"
+		| "blocked"
+		| "pending_finalization";
 	target: string;
 	nextStep: string;
 	safetyNotes: string[];
@@ -328,6 +353,17 @@ export function buildActionDryRunOperatorSummary(input: {
 	const target = input.preparation.target
 		? `${input.preparation.target.source.provider}: ${input.preparation.target.source.id}`
 		: "unresolved target";
+	if (input.finalizationPending) {
+		return {
+			status: "pending_finalization",
+			target,
+			nextStep:
+				"This packet is provisional. Confirm the linked audit's current Status property before relying on readiness.",
+			safetyNotes: [
+				"Do not treat this packet as live authorization until guarded finalization completes.",
+			],
+		};
+	}
 	if (input.validationNotes.length > 0) {
 		return {
 			status: input.preparation.preparationError
@@ -622,6 +658,7 @@ export async function runActionDryRunCommand(
 		preparation,
 		validationNotes,
 		readyForLive: readiness.readyForLive,
+		finalizationPending: true,
 	});
 	const executionTitle = `Dry run - ${request.id} - ${now.slice(0, 19)}`;
 	const markdown = buildActionDryRunExecutionMarkdown({
@@ -734,7 +771,9 @@ export async function runActionDryRunCommand(
 					},
 				},
 				"Provider Request Key": richTextValue(postDryRun.providerRequestKey),
-				"Execution Notes": richTextValue(postDryRun.notes.join(" ")),
+				"Execution Notes": richTextValue(
+					"Dry-run finalization is pending. Confirm the linked audit Status before relying on readiness.",
+				),
 			},
 		});
 
@@ -747,7 +786,8 @@ export async function runActionDryRunCommand(
 					? "Dry Run"
 					: postDryRun.executionIntent,
 			providerRequestKey: postDryRun.providerRequestKey,
-			executionNotes: postDryRun.notes.join(" "),
+			executionNotes:
+				"Dry-run finalization is pending. Confirm the linked audit Status before relying on readiness.",
 		};
 		const packet = renderActuationPacketSection({
 			request: {
@@ -799,7 +839,9 @@ export async function runActionDryRunCommand(
 						? buildVercelCompensationPlan(payload.actionKey)
 						: buildGitHubCompensationPlan(actionKey),
 			},
-			validationNotes: postDryRun.notes,
+			validationNotes: [
+				"Dry-run packet is provisional. Confirm the linked audit's current Status property before relying on readiness.",
+			],
 			idempotencyKey,
 		});
 		await writeManagedActuationPacket({
