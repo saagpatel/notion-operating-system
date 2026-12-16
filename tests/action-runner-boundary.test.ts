@@ -91,6 +91,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			state.auditCount += 1;
 			state.currentAuditId =
 				(state.scenario === "audit changed during dispatch" ||
+					state.scenario === "started audit mismatch during dispatch" ||
 					state.scenario === "audit changed during packet" ||
 					state.scenario === "audit reconcile changed during packet") &&
 				state.auditCount > 1
@@ -181,6 +182,14 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					...(state.scenario === "target changed draft" && state.audited
 						? { targetSourceIds: ["other-source"] }
 						: {}),
+					...(state.scenario === "started audit mismatch before dispatch" &&
+					state.audited
+						? { reconcileStatus: "Mismatch" }
+						: {}),
+					...(state.scenario ===
+						"standalone audit project changed during packet" && state.audited
+						? { localProjectIds: ["other-project"] }
+						: {}),
 					...((state.scenario === "audit changed during dispatch" ||
 						state.scenario === "audit changed during packet") &&
 					state.dispatch.mock.calls.length > 0
@@ -234,9 +243,19 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					...(state.audited && state.problem
 						? { latestExecutionStatus: "Problem" }
 						: {}),
+					...(state.audited &&
+					state.scenario === "target appended after dry run"
+						? { targetSourceIds: ["source-1", "other-source"] }
+						: {}),
 				};
 			if (id === state.policy.id || id === "policy-1")
 				return { ...state.policy, parentDataSourceId: "policies" };
+			if (id === "policy-2")
+				return {
+					...state.policy,
+					id: "policy-2",
+					parentDataSourceId: "policies",
+				};
 			if (id === state.source.id || id === "source-1")
 				return { ...state.source, parentDataSourceId: "sources" };
 			if (id === "dry-1")
@@ -287,6 +306,15 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					state.draftRecord = {
 						...state.draftRecord,
 						reconcileStatus: "Mismatch",
+					};
+					state.draftRecords.audit = state.draftRecord;
+				}
+				if (
+					state.scenario === "standalone audit project changed during packet"
+				) {
+					state.draftRecord = {
+						...state.draftRecord,
+						localProjectIds: ["other-project"],
 					};
 					state.draftRecords.audit = state.draftRecord;
 				}
@@ -446,6 +474,13 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				updateInput.properties
 			) {
 				const properties = updateInput.properties;
+				const richTextContents = (name: string, fallback: string) => {
+					if (!(name in properties)) return fallback;
+					const value = properties[name] as {
+						rich_text?: Array<{ text?: { content?: string } }>;
+					};
+					return value.rich_text?.[0]?.text?.content ?? "";
+				};
 				state.request = {
 					...state.request,
 					latestExecutionIds:
@@ -464,22 +499,14 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 							properties["Execution Intent"] as
 								{ select?: { name?: string } } | undefined
 						)?.select?.name ?? state.request.executionIntent,
-					providerRequestKey:
-						(
-							properties["Provider Request Key"] as
-								| { rich_text?: Array<{ text?: { content?: string } }> }
-								| undefined
-						)?.rich_text?.[0]?.text?.content ??
-						state.request.providerRequestKey ??
-						"",
-					executionNotes:
-						(
-							properties["Execution Notes"] as
-								| { rich_text?: Array<{ text?: { content?: string } }> }
-								| undefined
-						)?.rich_text?.[0]?.text?.content ??
-						state.request.executionNotes ??
-						"",
+					providerRequestKey: richTextContents(
+						"Provider Request Key",
+						(state.request.providerRequestKey as string | undefined) ?? "",
+					),
+					executionNotes: richTextContents(
+						"Execution Notes",
+						(state.request.executionNotes as string | undefined) ?? "",
+					),
 				};
 			}
 			if (
@@ -554,7 +581,11 @@ vi.mock(
 			}
 			if (id === "requests" && state.audited && state.readError)
 				throw new Error("synthetic read failure");
-			if (id === "requests" && state.scenario.startsWith("batch"))
+			if (
+				id === "requests" &&
+				state.scenario.startsWith("batch") &&
+				state.scenario !== "batch dry multiple targets"
+			)
 				return [state.request, state.request2];
 			if (id === "requests")
 				return [
@@ -568,9 +599,16 @@ vi.mock(
 						...(state.audited && state.problem
 							? { latestExecutionStatus: "Problem" }
 							: {}),
+						...(state.audited &&
+						state.scenario === "target appended after dry run"
+							? { targetSourceIds: ["source-1", "other-source"] }
+							: {}),
 					},
 				];
-			if (id === "policies") return [state.policy];
+			if (id === "policies")
+				return state.scenario === "standalone two policies"
+					? [state.policy, { ...state.policy, id: "policy-2" }]
+					: [state.policy];
 			if (id === "sources") return [state.source];
 			if (id === "executions" && state.scenario.startsWith("batch"))
 				return [state.dryRun, state.dryRun2];
@@ -669,12 +707,20 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 	},
 	describeGitHubActionPreflight: () => ["synthetic preflight evidence"],
 	evaluateActionRequestReadiness: () => [],
-	computePostDryRunReadiness: () => ({
-		executionIntent: "Ready for Live",
-		latestExecutionStatus: "Dry Run Passed",
-		providerRequestKey: "",
-		notes: [],
-	}),
+	computePostDryRunReadiness: (input: { preflightNotes: string[] }) =>
+		input.preflightNotes.length > 0
+			? {
+					executionIntent: "Dry Run",
+					latestExecutionStatus: "Problem",
+					providerRequestKey: "",
+					notes: input.preflightNotes,
+				}
+			: {
+					executionIntent: "Ready for Live",
+					latestExecutionStatus: "Dry Run Passed",
+					providerRequestKey: "",
+					notes: [],
+				},
 	executeGitHubAction: async (...args: unknown[]) => {
 		if (state.scenario === "token failed") throw new ProviderSetupError();
 		state.times.push(Date.now());
@@ -683,6 +729,13 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 			state.draftRecord = {
 				...state.draftRecord,
 				status: "Compensation Needed",
+			};
+			state.draftRecords.audit = state.draftRecord;
+		}
+		if (state.scenario === "started audit mismatch during dispatch") {
+			state.draftRecord = {
+				...state.draftRecord,
+				reconcileStatus: "Mismatch",
 			};
 			state.draftRecords.audit = state.draftRecord;
 		}
@@ -747,6 +800,36 @@ describe("outer action runner authorization revalidation", () => {
 		],
 		["target changed draft", false, false, false, false, false, false, 0],
 		[
+			"target appended after dry run",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			0,
+		],
+		[
+			"started audit mismatch before dispatch",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			0,
+		],
+		[
+			"started audit mismatch during dispatch",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
+		[
 			"audit changed during dispatch",
 			false,
 			false,
@@ -779,6 +862,7 @@ describe("outer action runner authorization revalidation", () => {
 		["whitespace title", false, false, false, false, false, false, 1],
 		["approval reason changed", false, false, false, false, false, false, 0],
 		["batch dry incomplete", false, false, false, false, false, false, 0],
+		["batch dry multiple targets", false, false, false, false, false, false, 0],
 		["batch dry packet failure", false, false, false, false, false, false, 0],
 		[
 			"batch dry audit changed during packet",
@@ -803,7 +887,18 @@ describe("outer action runner authorization revalidation", () => {
 		],
 		["standalone withdrawn", false, false, false, false, false, false, 0],
 		["standalone audit changed", false, false, false, false, false, false, 0],
+		[
+			"standalone audit project changed during packet",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			0,
+		],
 		["standalone approved", false, false, false, false, false, false, 0],
+		["standalone two policies", false, false, false, false, false, false, 0],
 		["ambiguous packet", false, false, false, false, false, false, 0],
 		["ambiguous runner packet", false, false, false, false, false, false, 0],
 		["standalone paginated", false, false, false, false, false, false, 0],
@@ -912,11 +1007,14 @@ describe("outer action runner authorization revalidation", () => {
 					? "Dry Run"
 					: "Ready for Live",
 				latestExecutionStatus: "Dry Run Passed",
-				policyIds: [
-					_label === "live multi-page receipt"
-						? "44444444444444448444444444444444"
-						: "policy-1",
-				],
+				policyIds:
+					_label === "standalone two policies"
+						? ["policy-1", "policy-2"]
+						: [
+								_label === "live multi-page receipt"
+									? "44444444444444448444444444444444"
+									: "policy-1",
+							],
 				localProjectIds:
 					_label === "live multi-page receipt"
 						? [
@@ -927,7 +1025,9 @@ describe("outer action runner authorization revalidation", () => {
 				targetSourceIds:
 					_label === "live multi-page receipt"
 						? ["55555555555545558555555555555555"]
-						: ["source-1"],
+						: _label === "batch dry multiple targets"
+							? ["source-1", "source-2"]
+							: ["source-1"],
 				latestExecutionIds: ["dry-1"],
 			};
 			const policy = {
@@ -981,6 +1081,7 @@ describe("outer action runner authorization revalidation", () => {
 				targetSourceIds: request.targetSourceIds,
 				responseClassification: "Success",
 				reconcileStatus: "Not Needed",
+				providerResultKey: "",
 				provider: "GitHub",
 				actionKey: "github.create_issue",
 				idempotencyKey: computeDryRunApprovalKey({
@@ -1069,6 +1170,7 @@ describe("outer action runner authorization revalidation", () => {
 						requestId: request.id,
 						requestPolicyIds: request.policyIds as string[],
 						requestLocalProjectIds: request.localProjectIds as string[],
+						requestTargetSourceIds: request.targetSourceIds as string[],
 						policy: policy as never,
 						targetSourceId: state.source.id as string,
 						actionKey: "github.create_issue",
@@ -1122,7 +1224,9 @@ describe("outer action runner authorization revalidation", () => {
 				await runActionRunnerCommand({ mode: "live", request: request.id });
 			} else if (
 				_label === "standalone withdrawn" ||
-				_label === "standalone audit changed"
+				_label === "standalone audit changed" ||
+				_label === "standalone audit project changed during packet" ||
+				_label === "standalone two policies"
 			) {
 				await runActionDryRunCommand({ request: request.id });
 				if (_label === "standalone withdrawn")
@@ -1147,7 +1251,22 @@ describe("outer action runner authorization revalidation", () => {
 			} else {
 				await runActionRunnerCommand({ mode: "live", request: request.id });
 			}
-			expect(state.audited).toBe(true);
+			if (_label === "batch dry multiple targets") {
+				expect(state.audited).toBe(false);
+				expect(state.summary).toHaveBeenCalledWith(
+					expect.objectContaining({
+						results: [
+							expect.objectContaining({
+								status: "Skipped",
+								notes: expect.stringContaining("Exactly one target source"),
+							}),
+						],
+					}),
+					expect.anything(),
+				);
+			} else {
+				expect(state.audited).toBe(true);
+			}
 			expect(state.dispatch).toHaveBeenCalledTimes(expected);
 			if (
 				[
@@ -1192,6 +1311,31 @@ describe("outer action runner authorization revalidation", () => {
 						}),
 					}),
 				);
+			}
+			if (_label === "started audit mismatch during dispatch") {
+				expect(state.claims.size).toBe(1);
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({ pageId: "recovery" }),
+				);
+				expect(
+					state.auditUpdate.mock.calls.some(
+						([input]) =>
+							input.pageId === "audit" &&
+							(input.properties as { Status?: { select?: { name?: string } } })
+								?.Status?.select?.name !== "Started",
+					),
+				).toBe(false);
+			}
+			if (_label === "started audit mismatch before dispatch") {
+				expect(state.claims.size).toBe(1);
+				expect(
+					state.auditUpdate.mock.calls.some(
+						([input]) =>
+							input.pageId === "audit" &&
+							(input.properties as { Status?: { select?: { name?: string } } })
+								?.Status?.select?.name !== "Started",
+					),
+				).toBe(false);
 			}
 			if (
 				_label === "audit changed during packet" ||
@@ -1290,6 +1434,10 @@ describe("outer action runner authorization revalidation", () => {
 				);
 			}
 			if (_label.startsWith("batch dry")) {
+				if (_label === "batch dry multiple targets") {
+					expect(state.audited).toBe(false);
+					return;
+				}
 				if (_label === "batch dry audit changed during packet") {
 					expect(state.request.executionIntent).toBe("Dry Run");
 					expect(state.request.latestExecutionStatus).toBe("Problem");
@@ -1410,7 +1558,54 @@ describe("outer action runner authorization revalidation", () => {
 				);
 				return;
 			}
+			if (_label === "standalone audit project changed during packet") {
+				expect(state.request.executionIntent).toBe("Dry Run");
+				expect(state.request.latestExecutionStatus).toBe("Problem");
+				expect(
+					state.auditUpdate.mock.calls.filter(
+						([input]) => input.pageId === "audit",
+					),
+				).toHaveLength(1);
+				return;
+			}
+			if (_label === "standalone two policies") {
+				expect(
+					state.request.executionIntent,
+					JSON.stringify(state.summary.mock.calls),
+				).toBe("Dry Run");
+				expect(state.request.latestExecutionStatus).toBe("Problem");
+				expect(state.summary).toHaveBeenCalledWith(
+					expect.objectContaining({
+						readyForLive: false,
+						validationNotes: expect.arrayContaining([
+							expect.stringContaining("Exactly one governing action policy"),
+						]),
+						operatorSummary: expect.objectContaining({
+							status: "needs_operator_action",
+						}),
+					}),
+					expect.anything(),
+				);
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "audit",
+						properties: expect.objectContaining({
+							Status: { select: { name: "Failed" } },
+						}),
+					}),
+				);
+				return;
+			}
 			if (_label === "standalone approved") {
+				expect(state.summary).toHaveBeenCalledWith(
+					expect.objectContaining({
+						readyForLive: true,
+						operatorSummary: expect.objectContaining({
+							status: "ready_for_live",
+						}),
+					}),
+					expect.anything(),
+				);
 				expect(state.auditUpdate).toHaveBeenCalledWith(
 					expect.objectContaining({
 						pageId: "request-1",
@@ -1617,6 +1812,8 @@ describe("outer action runner authorization revalidation", () => {
 					"completed draft",
 					"audit changed and read failed",
 					"target changed draft",
+					"started audit mismatch before dispatch",
+					"target appended after dry run",
 				].includes(_label)
 			) {
 				expect(state.summary).toHaveBeenCalledWith(
@@ -1639,6 +1836,8 @@ describe("outer action runner authorization revalidation", () => {
 					"completed draft",
 					"audit changed and read failed",
 					"target changed draft",
+					"started audit mismatch before dispatch",
+					"target appended after dry run",
 				].includes(_label)
 			) {
 				expect(state.auditUpdate).toHaveBeenCalledWith(

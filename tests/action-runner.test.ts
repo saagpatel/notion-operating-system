@@ -120,6 +120,7 @@ describe("approved dry run binding", () => {
 		requestId: "request-1",
 		requestPolicyIds: ["policy-1"],
 		requestLocalProjectIds: ["project-1"],
+		requestTargetSourceIds: ["source-1"],
 		policy: basePolicy(),
 		targetSourceId: "source-1",
 		actionKey: "github.create_issue",
@@ -205,6 +206,7 @@ describe("approved dry run binding", () => {
 		["extra project relation", { localProjectIds: ["project-1", "other"] }],
 		["pending reconciliation", { reconcileStatus: "Pending" }],
 		["mismatched reconciliation", { reconcileStatus: "Mismatch" }],
+		["provider result key", { providerResultKey: "issue:42" }],
 		[
 			"verification failure",
 			{ responseClassification: "Verification Failure" },
@@ -219,6 +221,13 @@ describe("approved dry run binding", () => {
 	});
 
 	test("rejects changed payloads, destinations and missing evidence", () => {
+		expect(
+			matchesApprovedDryRun({
+				...input,
+				requestTargetSourceIds: ["source-1", "other"],
+				dryRun,
+			}),
+		).toBe(false);
 		expect(matchesApprovedDryRun({ ...input })).toBe(false);
 		expect(
 			matchesApprovedDryRun({

@@ -151,13 +151,29 @@ async function readCurrentOwnedAudit(input: {
 	return current;
 }
 
+function matchesUnchangedStartedAudit(
+	record: ExternalActionExecutionRecord,
+	expected: StartedAuditIdentity,
+): boolean {
+	return (
+		record.mode === expected.mode &&
+		matchesActionExecutionPostconditions({
+			record,
+			status: "Started",
+			responseClassification: "Success",
+			reconcileStatus: expected.mode === "Live" ? "Pending" : "Not Needed",
+			providerResultKey: "",
+		})
+	);
+}
+
 async function verifyCurrentStartedAudit(input: {
 	api: DirectNotionClient;
 	dataSourceId: string;
 	expected: StartedAuditIdentity;
 }) {
 	const current = await readCurrentOwnedAudit(input);
-	if (current.mode !== input.expected.mode || current.status !== "Started") {
+	if (!matchesUnchangedStartedAudit(current, input.expected)) {
 		throw new LiveAuditOwnershipLostError(
 			"The live audit changed before dispatch. Reconcile before retrying.",
 		);
@@ -259,6 +275,7 @@ export function matchesApprovedDryRun(input: {
 	requestId: string;
 	requestPolicyIds: string[];
 	requestLocalProjectIds: string[];
+	requestTargetSourceIds: string[];
 	policy: ActionPolicyRecord;
 	targetSourceId: string;
 	actionKey: string;
@@ -281,13 +298,16 @@ export function matchesApprovedDryRun(input: {
 		run &&
 		run.mode === "Dry Run" &&
 		run.status === "Succeeded" &&
+		run.providerResultKey === "" &&
 		exactRelationSet(run.actionRequestIds, [input.requestId]) &&
 		input.requestPolicyIds.length === 1 &&
+		input.requestTargetSourceIds.length === 1 &&
 		run.policyIds.length === 1 &&
 		exactRelationSet(run.policyIds, input.requestPolicyIds) &&
 		exactRelationSet(input.requestPolicyIds, [input.policy.id]) &&
 		exactRelationSet(run.localProjectIds, input.requestLocalProjectIds) &&
-		exactRelationSet(run.targetSourceIds, [input.targetSourceId]) &&
+		exactRelationSet(input.requestTargetSourceIds, [input.targetSourceId]) &&
+		exactRelationSet(run.targetSourceIds, input.requestTargetSourceIds) &&
 		run.actionKey === input.actionKey &&
 		run.provider === input.payload.provider &&
 		run.responseClassification === "Success" &&
@@ -667,12 +687,26 @@ export async function runActionRunnerCommand(
 			today: new Date().toISOString().slice(0, 10),
 			now: new Date().toISOString(),
 		});
+		if (request.targetSourceIds.length !== 1) {
+			validationNotes.push(
+				"Exactly one target source must be linked for an action run.",
+			);
+			if (mode === "dry-run") {
+				results.push({
+					requestId: request.id,
+					status: "Skipped",
+					notes: validationNotes.at(-1),
+				});
+				return;
+			}
+		}
 		if (
 			mode === "live" &&
 			!matchesApprovedDryRun({
 				requestId: request.id,
 				requestPolicyIds: request.policyIds,
 				requestLocalProjectIds: request.localProjectIds,
+				requestTargetSourceIds: request.targetSourceIds,
 				policy: policy!,
 				targetSourceId: target.source.id,
 				actionKey,
@@ -1042,6 +1076,7 @@ export async function runActionRunnerCommand(
 									requestId: current.id,
 									requestPolicyIds: current.policyIds,
 									requestLocalProjectIds: current.localProjectIds,
+									requestTargetSourceIds: current.targetSourceIds,
 									policy: currentPolicy,
 									targetSourceId: currentTarget.source.id,
 									actionKey,
@@ -1680,7 +1715,10 @@ export async function runActionRunnerCommand(
 							expected: startedAuditIdentity,
 						});
 						const stillOwned = observedProviderResult
-							? currentAudit.status === "Started" ||
+							? matchesUnchangedStartedAudit(
+									currentAudit,
+									startedAuditIdentity,
+								) ||
 								matchesActionExecutionPostconditions({
 									record: currentAudit,
 									status: observedProviderResult.executionStatus,
@@ -1689,7 +1727,10 @@ export async function runActionRunnerCommand(
 									reconcileStatus: observedProviderResult.reconcileStatus,
 									providerResultKey: observedProviderResult.providerResultKey,
 								})
-							: currentAudit.status === "Started";
+							: matchesUnchangedStartedAudit(
+									currentAudit,
+									startedAuditIdentity,
+								);
 						if (!stillOwned) throw new LiveAuditOwnershipLostError();
 					} catch {
 						if (observedProviderResult) {

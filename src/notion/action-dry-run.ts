@@ -93,6 +93,7 @@ async function verifyCurrentDryRunAudit(input: {
 	executionId: string;
 	requestId: string;
 	policyIds: string[];
+	localProjectIds: string[];
 	targetSourceIds: string[];
 	provider: "GitHub" | "Vercel";
 	actionKey: string;
@@ -119,18 +120,28 @@ async function verifyCurrentDryRunAudit(input: {
 			? {
 					responseClassification: "Transient Failure" as const,
 					reconcileStatus: "Pending" as const,
+					providerResultKey: "",
 				}
 			: input.expectedStatus === "Succeeded"
 				? {
 						responseClassification: "Success" as const,
 						reconcileStatus: "Not Needed" as const,
+						providerResultKey: "",
 					}
 				: {
 						responseClassification: "Validation Failure" as const,
 						reconcileStatus: "Not Needed" as const,
+						providerResultKey: "",
 					};
-	const sameIds = (actual: string[], expected: string[]) =>
-		JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort());
+	const sameIds = (actual: string[], expected: string[]) => {
+		const normalize = (ids: string[]) =>
+			JSON.stringify(
+				[
+					...new Set(ids.map((id) => id.replace(/-/g, "").toLowerCase())),
+				].sort(),
+			);
+		return normalize(actual) === normalize(expected);
+	};
 	if (
 		current.id !== input.executionId ||
 		current.mode !== "Dry Run" ||
@@ -144,6 +155,7 @@ async function verifyCurrentDryRunAudit(input: {
 		current.provider !== input.provider ||
 		!sameIds(current.actionRequestIds, [input.requestId]) ||
 		!sameIds(current.policyIds, input.policyIds) ||
+		!sameIds(current.localProjectIds, input.localProjectIds) ||
 		!sameIds(current.targetSourceIds, input.targetSourceIds)
 	) {
 		throw new DryRunAuditOwnershipLostError("Dry-run audit ownership changed.");
@@ -313,6 +325,16 @@ export function evaluateActionDryRunReadiness(input: {
 				`GitHub live preflight credentials are missing: ${missingCredentials.join(", ")}.`,
 			);
 		}
+	}
+	if (input.request.policyIds.length !== 1) {
+		validationNotes.push(
+			"Exactly one governing action policy must be linked for a dry run.",
+		);
+	}
+	if (input.request.targetSourceIds.length !== 1) {
+		validationNotes.push(
+			"Exactly one target source must be linked for a dry run.",
+		);
 	}
 
 	const postDryRun = computePostDryRunReadiness({
@@ -744,6 +766,7 @@ export async function runActionDryRunCommand(
 		executionId: created.id,
 		requestId: request.id,
 		policyIds: request.policyIds,
+		localProjectIds: request.localProjectIds,
 		targetSourceIds: target ? [target.source.id] : [],
 		provider: (payload?.provider ?? "GitHub") as "GitHub" | "Vercel",
 		actionKey,
@@ -996,7 +1019,13 @@ export async function runActionDryRunCommand(
 		executionId: created.id,
 		executionUrl: created.url,
 		readyForLive: readiness.readyForLive,
-		operatorSummary,
+		operatorSummary: buildActionDryRunOperatorSummary({
+			request,
+			actionKey,
+			preparation,
+			validationNotes,
+			readyForLive: readiness.readyForLive,
+		}),
 		validationNotes,
 	};
 	recordCommandOutputSummary(output, {

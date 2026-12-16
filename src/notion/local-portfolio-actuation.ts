@@ -2488,7 +2488,12 @@ export function computePostDryRunReadiness(input: {
 	providerRequestKey: string;
 } {
 	const validationNotes = [...input.preflightNotes];
-	if (input.request.policyIds.length !== 1) {
+	if (
+		input.request.policyIds.length !== 1 &&
+		!validationNotes.includes(
+			"Exactly one governing action policy must be linked for a dry run.",
+		)
+	) {
 		validationNotes.push(
 			"Exactly one governing action policy must be linked for a dry run.",
 		);
