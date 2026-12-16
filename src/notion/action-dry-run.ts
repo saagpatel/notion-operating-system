@@ -88,6 +88,56 @@ export interface ActionDryRunPreparation {
 	preparationError?: string;
 }
 
+async function verifyCurrentDryRunAudit(input: {
+	api: DirectNotionClient;
+	dataSourceId: string;
+	executionId: string;
+	requestId: string;
+	policyIds: string[];
+	targetSourceIds: string[];
+	provider: "GitHub" | "Vercel";
+	actionKey: string;
+	idempotencyKey: string;
+	expectedStatus: "Started" | "Succeeded" | "Failed";
+}) {
+	const page = await input.api.retrievePageState(input.executionId);
+	const normalize = (id: string) => id.replace(/-/g, "").toLowerCase();
+	if (
+		page.archived ||
+		!page.parentDataSourceId ||
+		normalize(page.parentDataSourceId) !== normalize(input.dataSourceId)
+	) {
+		throw new RequestChangedAfterExecutionError(
+			"Dry-run audit ownership changed.",
+		);
+	}
+	const [hydrated] = await hydrateCompleteRelationProperties(input.api, [
+		page as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef,
+	]);
+	if (!hydrated)
+		throw new RequestChangedAfterExecutionError(
+			"Dry-run audit is unavailable.",
+		);
+	const current = toExternalActionExecutionRecord(hydrated);
+	const sameIds = (actual: string[], expected: string[]) =>
+		JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort());
+	if (
+		current.id !== input.executionId ||
+		current.mode !== "Dry Run" ||
+		current.status !== input.expectedStatus ||
+		current.idempotencyKey !== input.idempotencyKey ||
+		current.actionKey !== input.actionKey ||
+		current.provider !== input.provider ||
+		!sameIds(current.actionRequestIds, [input.requestId]) ||
+		!sameIds(current.policyIds, input.policyIds) ||
+		!sameIds(current.targetSourceIds, input.targetSourceIds)
+	) {
+		throw new RequestChangedAfterExecutionError(
+			"Dry-run audit ownership changed.",
+		);
+	}
+}
+
 export async function prepareActionDryRun(
 	input: {
 		request: ActionRequestRecord;
@@ -368,7 +418,7 @@ export function buildActionDryRunExecutionMarkdown(input: {
 		`- Action request: [request page](${input.request.url})`,
 		`- Policy: ${input.policy.title}`,
 		`- Mode: Dry Run`,
-		`- Status: ${input.validationNotes.length > 0 ? "Failed" : "Succeeded"}`,
+		`- Status: Pending guarded commit`,
 		`- Executed at: ${input.executedAt}`,
 		"",
 		"## Operator Summary",
@@ -382,7 +432,9 @@ export function buildActionDryRunExecutionMarkdown(input: {
 		"## Validation Notes",
 		...(input.validationNotes.length > 0
 			? input.validationNotes.map((note) => `- ${note}`)
-			: ["- Dry run succeeded."]),
+			: [
+					"- Dry-run checks passed. Final evidence and request authorization are pending guarded commit.",
+				]),
 		...(input.preflightNotes.length > 0
 			? [
 					"",
@@ -610,9 +662,7 @@ export async function runActionDryRunCommand(
 			Provider: { select: { name: payload?.provider ?? "GitHub" } },
 			"Action Key": richTextValue(actionKey),
 			Mode: { select: { name: "Dry Run" } },
-			Status: {
-				select: { name: validationNotes.length > 0 ? "Failed" : "Succeeded" },
-			},
+			Status: { select: { name: "Started" } },
 			"Idempotency Key": richTextValue(idempotencyKey),
 			"Executed At": { date: { start: now } },
 			"Issue Number": {
@@ -640,16 +690,16 @@ export async function runActionDryRunCommand(
 			),
 			"Response Classification": {
 				select: {
-					name: validationNotes.length > 0 ? "Validation Failure" : "Success",
+					name: "Transient Failure",
 				},
 			},
-			"Reconcile Status": { select: { name: "Not Needed" } },
+			"Reconcile Status": { select: { name: "Pending" } },
 			"Response Summary": richTextValue(
 				validationNotes.length > 0
 					? "Dry run found validation blockers."
 					: preflightNotes.length > 0
-						? `Dry run succeeded. ${preflightNotes.join(" ")}`
-						: "Dry run succeeded.",
+						? `Dry-run checks passed, pending guarded finalization. ${preflightNotes.join(" ")}`
+						: "Dry-run checks passed, pending guarded finalization.",
 			),
 			"Failure Notes": richTextValue(validationNotes.join(" ")),
 			"Compensation Plan": richTextValue(
@@ -659,6 +709,17 @@ export async function runActionDryRunCommand(
 			),
 		},
 	});
+	const auditIdentity = {
+		api,
+		dataSourceId: phase7.executions.dataSourceId,
+		executionId: created.id,
+		requestId: request.id,
+		policyIds: request.policyIds,
+		targetSourceIds: target ? [target.source.id] : [],
+		provider: (payload?.provider ?? "GitHub") as "GitHub" | "Vercel",
+		actionKey,
+		idempotencyKey,
+	};
 
 	let publishedPacket: string | undefined;
 	try {
@@ -672,9 +733,7 @@ export async function runActionDryRunCommand(
 			maxAttempts: 1,
 			properties: {
 				"Latest Execution": relationValue([created.id]),
-				"Latest Execution Status": {
-					select: { name: postDryRun.latestExecutionStatus },
-				},
+				"Latest Execution Status": { select: { name: "Problem" } },
 				"Execution Intent": {
 					select: {
 						name:
@@ -691,7 +750,7 @@ export async function runActionDryRunCommand(
 		const guardedRequest: ActionRequestRecord = {
 			...request,
 			latestExecutionIds: [created.id],
-			latestExecutionStatus: postDryRun.latestExecutionStatus,
+			latestExecutionStatus: "Problem",
 			executionIntent:
 				postDryRun.executionIntent === "Ready for Live"
 					? "Dry Run"
@@ -774,30 +833,89 @@ export async function runActionDryRunCommand(
 			guardedRequest,
 			config.phase6Governance!.actionRequests.dataSourceId,
 		);
-		if (guardedRequest.executionIntent !== postDryRun.executionIntent) {
-			await requireUnchangedRequest(
-				api,
-				guardedRequest,
-				config.phase6Governance!.actionRequests.dataSourceId,
-			);
+		await verifyCurrentDryRunAudit({
+			...auditIdentity,
+			expectedStatus: "Started",
+		});
+		const finalAuditStatus =
+			validationNotes.length > 0 ? "Failed" : "Succeeded";
+		await api.updatePageProperties({
+			pageId: created.id,
+			maxAttempts: 1,
+			properties: {
+				Status: { select: { name: finalAuditStatus } },
+				"Response Classification": {
+					select: {
+						name: validationNotes.length > 0 ? "Validation Failure" : "Success",
+					},
+				},
+				"Reconcile Status": { select: { name: "Not Needed" } },
+				"Response Summary": richTextValue(
+					validationNotes.length > 0
+						? "Dry run found validation blockers."
+						: preflightNotes.length > 0
+							? `Dry run succeeded. ${preflightNotes.join(" ")}`
+							: "Dry run succeeded.",
+				),
+				"Failure Notes": richTextValue(validationNotes.join(" ")),
+			},
+		});
+		await verifyCurrentDryRunAudit({
+			...auditIdentity,
+			expectedStatus: finalAuditStatus,
+		});
+		const finalRequest: ActionRequestRecord = {
+			...guardedRequest,
+			latestExecutionStatus: postDryRun.latestExecutionStatus,
+			executionIntent: postDryRun.executionIntent,
+			providerRequestKey: postDryRun.providerRequestKey,
+			executionNotes: postDryRun.notes.join(" "),
+		};
+		await api.updatePageProperties({
+			pageId: request.id,
+			maxAttempts: 1,
+			properties: {
+				"Latest Execution Status": {
+					select: { name: postDryRun.latestExecutionStatus },
+				},
+				"Execution Intent": { select: { name: postDryRun.executionIntent } },
+				"Provider Request Key": richTextValue(postDryRun.providerRequestKey),
+				"Execution Notes": richTextValue(postDryRun.notes.join(" ")),
+			},
+		});
+		await requireUnchangedRequest(
+			api,
+			finalRequest,
+			config.phase6Governance!.actionRequests.dataSourceId,
+		);
+	} catch (error) {
+		try {
+			await verifyCurrentDryRunAudit({
+				...auditIdentity,
+				expectedStatus: "Started",
+			});
 			await api.updatePageProperties({
-				pageId: request.id,
+				pageId: created.id,
 				maxAttempts: 1,
 				properties: {
-					"Execution Intent": { select: { name: postDryRun.executionIntent } },
+					Status: { select: { name: "Failed" } },
+					"Response Classification": {
+						select: {
+							name:
+								error instanceof RequestChangedAfterExecutionError
+									? "Validation Failure"
+									: "Transient Failure",
+						},
+					},
+					"Reconcile Status": { select: { name: "Not Needed" } },
+					"Failure Notes": richTextValue(
+						"Dry-run packet or finalization failed. Request authorization remains disabled.",
+					),
 				},
 			});
-			const finalRequest = {
-				...guardedRequest,
-				executionIntent: postDryRun.executionIntent,
-			};
-			await requireUnchangedRequest(
-				api,
-				finalRequest,
-				config.phase6Governance!.actionRequests.dataSourceId,
-			);
+		} catch {
+			// Preserve an audit changed by another writer.
 		}
-	} catch (error) {
 		if (!(error instanceof RequestChangedAfterExecutionError)) throw error;
 		if (publishedPacket) {
 			try {

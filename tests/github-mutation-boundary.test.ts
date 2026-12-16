@@ -80,6 +80,34 @@ test("distinguishes a rejected first mutation from a lost response", async () =>
 	expect(emptyRejected).toEqual(["POST"]);
 });
 
+test("classifies token lookup authentication separately from transient failure", async () => {
+	const { privateKey } = generateKeyPairSync("rsa", {
+		modulusLength: 1024,
+		privateKeyEncoding: { type: "pkcs1", format: "pem" },
+	});
+	vi.stubEnv("GITHUB_APP_ID", "synthetic");
+	vi.stubEnv("GITHUB_APP_PRIVATE_KEY_PEM", privateKey);
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => new Response(null, { status: 401 })),
+	);
+	await expect(executeGitHubAction({ payload })).rejects.toMatchObject({
+		name: "ProviderSetupError",
+		message: "Auth Failure: GitHub authentication failed before the mutation.",
+	});
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async () => {
+			throw new Error("synthetic timeout");
+		}),
+	);
+	await expect(executeGitHubAction({ payload })).rejects.toMatchObject({
+		name: "ProviderSetupError",
+		message:
+			"Transient Failure: GitHub installation token lookup failed before the mutation.",
+	});
+});
+
 test("blocks a PATCH when the overwritten body changed after approval", async () => {
 	const writes = setupTransport(() => Response.json({}));
 	const preflight: GitHubActionPreflight = {

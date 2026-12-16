@@ -2572,6 +2572,8 @@ export async function mintGitHubInstallationToken(input: {
 	return access.token;
 }
 
+class GitHubInstallationAuthError extends Error {}
+
 interface GitHubInstallationAccess {
 	token: string;
 	permissions: Record<string, string>;
@@ -2584,7 +2586,7 @@ async function mintGitHubInstallationAccess(input: {
 	const appId = process.env.GITHUB_APP_ID?.trim();
 	const pem = normalizePemForSigning(process.env.GITHUB_APP_PRIVATE_KEY_PEM);
 	if (!appId || !pem) {
-		throw new AppError(
+		throw new GitHubInstallationAuthError(
 			"GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PEM are required for live GitHub execution",
 		);
 	}
@@ -2595,7 +2597,14 @@ async function mintGitHubInstallationAccess(input: {
 		exp: now + 9 * 60,
 		iss: appId,
 	};
-	const appJwt = signJwt(payload, pem);
+	let appJwt: string;
+	try {
+		appJwt = signJwt(payload, pem);
+	} catch {
+		throw new GitHubInstallationAuthError(
+			"GitHub App signing credentials are invalid.",
+		);
+	}
 
 	const installationResponse = await fetch(
 		`https://api.github.com/repos/${input.owner}/${input.repo}/installation`,
@@ -2609,8 +2618,13 @@ async function mintGitHubInstallationAccess(input: {
 		},
 	);
 	if (!installationResponse.ok) {
+		if ([401, 403].includes(installationResponse.status)) {
+			throw new GitHubInstallationAuthError(
+				"GitHub App authentication was rejected.",
+			);
+		}
 		throw new AppError(
-			`Could not resolve GitHub App installation for ${input.owner}/${input.repo}`,
+			`Transient Failure: GitHub App installation lookup failed before mutation (HTTP ${installationResponse.status}).`,
 		);
 	}
 	const installation = (await installationResponse.json()) as { id?: number };
@@ -2633,8 +2647,13 @@ async function mintGitHubInstallationAccess(input: {
 		},
 	);
 	if (!tokenResponse.ok) {
+		if ([401, 403].includes(tokenResponse.status)) {
+			throw new GitHubInstallationAuthError(
+				"GitHub App authentication was rejected.",
+			);
+		}
 		throw new AppError(
-			`Could not mint GitHub installation token for ${input.owner}/${input.repo}`,
+			`Transient Failure: GitHub installation token request failed before mutation (HTTP ${tokenResponse.status}).`,
 		);
 	}
 	const body = (await tokenResponse.json()) as {
@@ -2771,8 +2790,12 @@ export async function executeGitHubAction(input: {
 			owner: input.payload.owner,
 			repo: input.payload.repo,
 		});
-	} catch {
-		throw new ProviderSetupError();
+	} catch (error) {
+		throw new ProviderSetupError(
+			error instanceof GitHubInstallationAuthError
+				? "Auth Failure: GitHub authentication failed before the mutation."
+				: "Transient Failure: GitHub installation token lookup failed before the mutation.",
+		);
 	}
 	const baseHeaders = githubApiHeaders(token);
 
