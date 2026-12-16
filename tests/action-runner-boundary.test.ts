@@ -122,6 +122,13 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					...(state.scenario === "completed draft" && state.audited
 						? { status: "Compensation Needed" }
 						: {}),
+					...(state.scenario === "audit changed and read failed" &&
+					state.audited
+						? { status: "Compensation Needed" }
+						: {}),
+					...(state.scenario === "target changed draft" && state.audited
+						? { targetSourceIds: ["other-source"] }
+						: {}),
 				};
 			}
 			if (id === "request-1" && state.audited && state.readError)
@@ -176,7 +183,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			throw new Error("unexpected synthetic page");
 		}
 		async readPageMarkdown(id: string) {
-			if (state.scenario === "ambiguous packet" && id === "request-1")
+			if (state.scenario.startsWith("ambiguous") && id === "request-1")
 				return {
 					markdown:
 						"<!-- codex:notion-actuation-packet:start -->\none\n<!-- codex:notion-actuation-packet:start -->\ntwo\n<!-- codex:notion-actuation-packet:end -->",
@@ -246,6 +253,29 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						updateInput.properties["Action Request"] as
 							{ relation?: Array<{ id: string }> } | undefined
 					)?.relation?.map((item) => item.id) ?? ["request-1"],
+					localProjectIds:
+						(
+							updateInput.properties["Local Project"] as
+								{ relation?: Array<{ id: string }> } | undefined
+						)?.relation?.map((item) => item.id) ?? [],
+					policyIds:
+						(
+							updateInput.properties.Policy as
+								{ relation?: Array<{ id: string }> } | undefined
+						)?.relation?.map((item) => item.id) ?? [],
+					targetSourceIds:
+						(
+							updateInput.properties["Target Source"] as
+								{ relation?: Array<{ id: string }> } | undefined
+						)?.relation?.map((item) => item.id) ?? [],
+					provider: (
+						updateInput.properties.Provider as
+							{ select?: { name?: string } } | undefined
+					)?.select?.name,
+					actionKey: (
+						updateInput.properties["Action Key"] as
+							{ rich_text?: Array<{ text?: { content?: string } }> } | undefined
+					)?.rich_text?.[0]?.text?.content,
 					idempotencyKey:
 						(
 							updateInput.properties["Idempotency Key"] as
@@ -530,12 +560,24 @@ describe("outer action runner authorization revalidation", () => {
 		["archived draft", false, false, false, false, false, false, 0],
 		["changed draft", false, false, false, false, false, false, 0],
 		["completed draft", false, false, false, false, false, false, 0],
+		[
+			"audit changed and read failed",
+			false,
+			false,
+			false,
+			false,
+			false,
+			true,
+			0,
+		],
+		["target changed draft", false, false, false, false, false, false, 0],
 		["whitespace title", false, false, false, false, false, false, 1],
 		["approval reason changed", false, false, false, false, false, false, 0],
 		["batch dry incomplete", false, false, false, false, false, false, 0],
 		["standalone withdrawn", false, false, false, false, false, false, 0],
 		["standalone approved", false, false, false, false, false, false, 0],
 		["ambiguous packet", false, false, false, false, false, false, 0],
+		["ambiguous runner packet", false, false, false, false, false, false, 0],
 		["standalone paginated", false, false, false, false, false, false, 0],
 		["dry paginated", false, false, false, false, false, false, 0],
 		["batch second read fails", false, false, false, false, false, false, 1],
@@ -738,6 +780,9 @@ describe("outer action runner authorization revalidation", () => {
 				}
 			} else if (_label === "dry paginated") {
 				await runActionRunnerCommand({ mode: "dry-run", request: request.id });
+			} else if (_label === "ambiguous runner packet") {
+				await runActionRunnerCommand({ mode: "dry-run", request: request.id });
+				await runActionRunnerCommand({ mode: "live", request: request.id });
 			} else if (_label === "standalone withdrawn") {
 				await runActionDryRunCommand({ request: request.id });
 				await runActionRunnerCommand({ mode: "live", request: request.id });
@@ -759,8 +804,15 @@ describe("outer action runner authorization revalidation", () => {
 			expect(state.audited).toBe(true);
 			expect(state.dispatch).toHaveBeenCalledTimes(expected);
 			if (
-				["archived draft", "changed draft", "completed draft"].includes(_label)
+				[
+					"archived draft",
+					"changed draft",
+					"completed draft",
+					"audit changed and read failed",
+					"target changed draft",
+				].includes(_label)
 			) {
+				expect(state.claims.size).toBe(1);
 				expect(
 					state.auditUpdate.mock.calls.some(
 						([update]) =>
@@ -795,6 +847,26 @@ describe("outer action runner authorization revalidation", () => {
 					expect.anything(),
 				);
 				return;
+			}
+			if (_label === "ambiguous runner packet") {
+				expect(state.request.executionIntent).toBe("Dry Run");
+				expect(state.request.latestExecutionStatus).toBe("Problem");
+				expect(
+					state.summary.mock.calls.some(([output]) =>
+						(output as { results?: Array<{ status?: string }> }).results?.some(
+							(result) => result.status === "Skipped",
+						),
+					),
+				).toBe(true);
+				return;
+			}
+			if (_label === "standalone approved") {
+				const rendered = state.packet.mock.calls.at(-1)?.[0] as {
+					request: { executionIntent: string };
+				};
+				expect(rendered.request.executionIntent).toBe(
+					state.request.executionIntent,
+				);
 			}
 			if (_label.startsWith("batch dry")) {
 				expect(state.summary).toHaveBeenCalledWith(
@@ -1042,7 +1114,13 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			if (
 				!expected &&
-				!["archived draft", "changed draft", "completed draft"].includes(_label)
+				![
+					"archived draft",
+					"changed draft",
+					"completed draft",
+					"audit changed and read failed",
+					"target changed draft",
+				].includes(_label)
 			) {
 				expect(state.summary).toHaveBeenCalledWith(
 					expect.objectContaining({
@@ -1058,7 +1136,13 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			if (
 				!expected &&
-				!["archived draft", "changed draft", "completed draft"].includes(_label)
+				![
+					"archived draft",
+					"changed draft",
+					"completed draft",
+					"audit changed and read failed",
+					"target changed draft",
+				].includes(_label)
 			) {
 				expect(state.auditUpdate).toHaveBeenCalledWith(
 					expect.objectContaining({

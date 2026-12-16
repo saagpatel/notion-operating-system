@@ -78,6 +78,76 @@ import { AppError, toErrorMessage } from "../utils/errors.js";
 
 class LiveAuditOwnershipLostError extends Error {}
 
+type StartedAuditIdentity = Pick<
+	ExternalActionExecutionRecord,
+	| "id"
+	| "mode"
+	| "status"
+	| "idempotencyKey"
+	| "actionRequestIds"
+	| "localProjectIds"
+	| "policyIds"
+	| "targetSourceIds"
+	| "provider"
+	| "actionKey"
+>;
+
+function sameRelationIds(actual: string[], expected: string[]) {
+	return (
+		JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort())
+	);
+}
+
+function matchesStartedAudit(
+	actual: ExternalActionExecutionRecord,
+	expected: StartedAuditIdentity,
+) {
+	return (
+		actual.id === expected.id &&
+		actual.mode === "Live" &&
+		actual.status === "Started" &&
+		actual.idempotencyKey === expected.idempotencyKey &&
+		actual.provider === expected.provider &&
+		actual.actionKey === expected.actionKey &&
+		sameRelationIds(actual.actionRequestIds, expected.actionRequestIds) &&
+		sameRelationIds(actual.localProjectIds, expected.localProjectIds) &&
+		sameRelationIds(actual.policyIds, expected.policyIds) &&
+		sameRelationIds(actual.targetSourceIds, expected.targetSourceIds)
+	);
+}
+
+async function verifyCurrentStartedAudit(input: {
+	api: DirectNotionClient;
+	dataSourceId: string;
+	expected: StartedAuditIdentity;
+}) {
+	const page = await input.api.retrievePageState(input.expected.id);
+	const normalize = (id: string) => id.replace(/-/g, "").toLowerCase();
+	if (
+		page.archived ||
+		!page.parentDataSourceId ||
+		normalize(page.parentDataSourceId) !== normalize(input.dataSourceId)
+	) {
+		throw new LiveAuditOwnershipLostError(
+			"The live audit could not be verified. Reconcile before retrying.",
+		);
+	}
+	const [hydrated] = await hydrateCompleteRelationProperties(input.api, [
+		page as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef,
+	]);
+	if (
+		!hydrated ||
+		!matchesStartedAudit(
+			toExternalActionExecutionRecord(hydrated),
+			input.expected,
+		)
+	) {
+		throw new LiveAuditOwnershipLostError(
+			"The live audit changed before dispatch. Reconcile before retrying.",
+		);
+	}
+}
+
 export interface ActionRunnerResult {
 	requestId: string;
 	executionId?: string;
@@ -605,6 +675,18 @@ export async function runActionRunnerCommand(
 					),
 				},
 			});
+			const startedAuditIdentity: StartedAuditIdentity = {
+				id: draftExecution.id,
+				mode: "Live",
+				status: "Started",
+				idempotencyKey,
+				actionRequestIds: [request.id],
+				localProjectIds: request.localProjectIds,
+				policyIds: request.policyIds,
+				targetSourceIds: [target.source.id],
+				provider: payload.provider,
+				actionKey,
+			};
 
 			let observedProviderResult: GitHubExecutionResult | undefined;
 			try {
@@ -738,36 +820,19 @@ export async function runActionRunnerCommand(
 						const currentExecutions = freshExecutions.map((page) =>
 							toExternalActionExecutionRecord(page),
 						);
-						let startedPage;
 						try {
-							startedPage = await readPage(
-								draftExecution.id,
-								phase7.executions.dataSourceId,
-							);
+							await verifyCurrentStartedAudit({
+								api,
+								dataSourceId: phase7.executions.dataSourceId,
+								expected: startedAuditIdentity,
+							});
 						} catch {
 							throw new LiveAuditOwnershipLostError(
 								"The live audit could not be verified. Reconcile before retrying.",
 							);
 						}
-						const currentDraft = toExternalActionExecutionRecord(startedPage);
-						if (
-							currentDraft.id !== draftExecution.id ||
-							currentDraft.mode !== "Live" ||
-							currentDraft.status !== "Started" ||
-							currentDraft.idempotencyKey !== idempotencyKey ||
-							!currentDraft.actionRequestIds.includes(request.id)
-						) {
-							throw new LiveAuditOwnershipLostError(
-								"The live audit changed before dispatch. Reconcile before retrying.",
-							);
-						}
 						let valid = false;
 						if (
-							currentDraft.id === draftExecution.id &&
-							currentDraft.mode === "Live" &&
-							currentDraft.status === "Started" &&
-							currentDraft.idempotencyKey === idempotencyKey &&
-							currentDraft.actionRequestIds.includes(request.id) &&
 							!executionPagesNow
 								.map((page) => toExternalActionExecutionRecord(page))
 								.some(
@@ -886,6 +951,32 @@ export async function runActionRunnerCommand(
 									),
 								},
 							});
+							try {
+								await requireUnchangedRequest(
+									api,
+									request,
+									config.phase6Governance!.actionRequests.dataSourceId,
+								);
+								await api.updatePageProperties({
+									pageId: request.id,
+									maxAttempts: 1,
+									properties: {
+										"Latest Execution": relationValue([draftExecution.id]),
+										"Latest Execution Status": {
+											select: { name: "Problem" },
+										},
+										"Execution Intent": { select: { name: "Dry Run" } },
+										"Execution Notes": richTextValue(
+											"Authorization changed before dispatch.",
+										),
+									},
+								});
+							} catch (requestError) {
+								if (
+									!(requestError instanceof RequestChangedAfterExecutionError)
+								)
+									throw requestError;
+							}
 							results.push({
 								requestId: request.id,
 								executionId: draftExecution.id,
@@ -903,6 +994,23 @@ export async function runActionRunnerCommand(
 							executionId: draftExecution.id,
 							status: "Failed",
 							notes: error.message,
+						});
+						return;
+					}
+					try {
+						await verifyCurrentStartedAudit({
+							api,
+							dataSourceId: phase7.executions.dataSourceId,
+							expected: startedAuditIdentity,
+						});
+					} catch {
+						retainClaim = true;
+						results.push({
+							requestId: request.id,
+							executionId: draftExecution.id,
+							status: "Failed",
+							notes:
+								"The live audit changed or could not be verified. Reconcile before retrying.",
 						});
 						return;
 					}
@@ -1210,20 +1318,35 @@ export async function runActionRunnerCommand(
 							request,
 							config.phase6Governance!.actionRequests.dataSourceId,
 						);
+						const failedRequest = {
+							...request,
+							latestExecutionIds: [draftExecution.id],
+							latestExecutionStatus: "Problem" as const,
+							executionIntent: "Dry Run" as const,
+							providerRequestKey: request.providerRequestKey ?? "",
+							executionNotes: `Latest live execution failed: ${error.message}`,
+						};
+						await api.updatePageProperties({
+							pageId: request.id,
+							maxAttempts: 1,
+							properties: {
+								"Latest Execution": relationValue([draftExecution.id]),
+								"Latest Execution Status": {
+									select: { name: "Problem" },
+								},
+								"Execution Intent": { select: { name: "Dry Run" } },
+								"Execution Notes": richTextValue(failedRequest.executionNotes),
+							},
+						});
 						await updateActuationPacket({
 							beforeWrite: () =>
 								requireUnchangedRequest(
 									api,
-									request,
+									failedRequest,
 									config.phase6Governance!.actionRequests.dataSourceId,
 								),
 							api,
-							request: {
-								...request,
-								executionIntent: "Dry Run",
-								latestExecutionStatus: "Problem",
-								executionNotes: `Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${error.message}`,
-							},
+							request: failedRequest,
 							payload,
 							preflight,
 							target,
@@ -1277,7 +1400,7 @@ export async function runActionRunnerCommand(
 						});
 						await requireUnchangedRequest(
 							api,
-							request,
+							failedRequest,
 							config.phase6Governance!.actionRequests.dataSourceId,
 						);
 					} catch (recordError) {
@@ -1292,16 +1415,6 @@ export async function runActionRunnerCommand(
 						});
 						return;
 					}
-					await api.updatePageProperties({
-						pageId: request.id,
-						maxAttempts: 1,
-						properties: {
-							"Latest Execution": relationValue([draftExecution.id]),
-							"Latest Execution Status": { select: { name: "Problem" } },
-							"Execution Intent": { select: { name: "Dry Run" } },
-							"Execution Notes": richTextValue(error.message),
-						},
-					});
 					retainClaim = false;
 					results.push({
 						requestId: request.id,
@@ -1396,21 +1509,36 @@ export async function runActionRunnerCommand(
 					});
 					return;
 				}
+				const failedRequest = {
+					...request,
+					latestExecutionIds: [draftExecution.id],
+					latestExecutionStatus: "Problem" as const,
+					executionIntent: "Dry Run" as const,
+					providerRequestKey: request.providerRequestKey ?? "",
+					executionNotes: `Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${failureNotes}`,
+				};
+				await api.updatePageProperties({
+					pageId: request.id,
+					maxAttempts: 1,
+					properties: {
+						"Latest Execution": relationValue([draftExecution.id]),
+						"Latest Execution Status": { select: { name: "Problem" } },
+						"Execution Intent": { select: { name: "Dry Run" } },
+						"Execution Notes": richTextValue(
+							`Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${failureNotes}`,
+						),
+					},
+				});
 
 				await updateActuationPacket({
 					beforeWrite: () =>
 						requireUnchangedRequest(
 							api,
-							request,
+							failedRequest,
 							config.phase6Governance!.actionRequests.dataSourceId,
 						),
 					api,
-					request: {
-						...request,
-						executionIntent: "Dry Run",
-						latestExecutionStatus: "Problem",
-						executionNotes: `Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${failureNotes}`,
-					},
+					request: failedRequest,
 					payload,
 					preflight,
 					target,
@@ -1458,23 +1586,6 @@ export async function runActionRunnerCommand(
 					},
 					idempotencyKey,
 					validationNotes: [failureNotes],
-				});
-				await requireUnchangedRequest(
-					api,
-					request,
-					config.phase6Governance!.actionRequests.dataSourceId,
-				);
-				await api.updatePageProperties({
-					pageId: request.id,
-					maxAttempts: 1,
-					properties: {
-						"Latest Execution": relationValue([draftExecution.id]),
-						"Latest Execution Status": { select: { name: "Problem" } },
-						"Execution Intent": { select: { name: "Dry Run" } },
-						"Execution Notes": richTextValue(
-							`Latest ${mode === "live" ? "live" : "dry run"} execution failed: ${failureNotes}`,
-						),
-					},
 				});
 				results.push({
 					requestId: request.id,
