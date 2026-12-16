@@ -116,14 +116,46 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			if (id === "dry-2")
 				return { ...state.dryRun2, parentDataSourceId: "executions" };
 			if (id.startsWith("audit")) {
-				if (state.dryRun.id === id) {
-					return { parentDataSourceId: "executions", ...state.dryRun };
-				}
+				const record = state.draftRecords[id] ?? state.draftRecord;
+				const relation = (ids: unknown) => ({
+					type: "relation",
+					relation: ((ids as string[] | undefined) ?? []).map((relatedId) => ({
+						id: relatedId,
+					})),
+				});
+				const select = (name: unknown) => ({
+					type: "select",
+					select: name ? { name } : null,
+				});
+				const richText = (content: unknown) => ({
+					type: "rich_text",
+					rich_text: content
+						? [{ type: "text", text: { content: String(content) } }]
+						: [],
+				});
 				return {
-					parentDataSourceId: "executions",
+					parentDataSourceId:
+						state.scenario === "standalone audit changed" && state.audited
+							? "moved"
+							: "executions",
+					properties: {
+						"Action Request": relation(record.actionRequestIds),
+						"Local Project": relation(record.localProjectIds),
+						Policy: relation(record.policyIds),
+						"Target Source": relation(record.targetSourceIds),
+						Provider: select(record.provider),
+						Mode: select(record.mode),
+						Status: select(record.status),
+						"Action Key": richText(record.actionKey),
+						"Idempotency Key": richText(record.idempotencyKey),
+						"Provider Result Key": richText(record.providerResultKey),
+					},
 					archived: state.scenario === "archived draft" && state.audited,
-					...(state.draftRecords[id] ?? state.draftRecord),
+					...record,
 					...(state.scenario === "changed draft" && state.audited
+						? { status: "Failed" }
+						: {}),
+					...(state.scenario === "batch dry audit changed" && state.audited
 						? { status: "Failed" }
 						: {}),
 					...(state.scenario === "completed draft" && state.audited
@@ -405,10 +437,13 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				properties?: { Status?: { select?: { name?: string } } };
 			};
 			if (
-				state.scenario === "outcome failed" &&
-				!state.outcomeFailed &&
+				(state.scenario === "outcome failed" ||
+					state.scenario === "outcome failed twice") &&
+				(state.scenario === "outcome failed twice" || !state.outcomeFailed) &&
 				update.pageId === "audit" &&
-				update.properties?.Status?.select?.name === "Succeeded"
+				(update.properties?.Status?.select?.name === "Succeeded" ||
+					(state.scenario === "outcome failed twice" &&
+						update.properties?.Status?.select?.name === "Compensation Needed"))
 			) {
 				state.outcomeFailed = true;
 				throw new Error("synthetic audit failure");
@@ -656,7 +691,9 @@ describe("outer action runner authorization revalidation", () => {
 		["whitespace title", false, false, false, false, false, false, 1],
 		["approval reason changed", false, false, false, false, false, false, 0],
 		["batch dry incomplete", false, false, false, false, false, false, 0],
+		["batch dry audit changed", false, false, false, false, false, false, 0],
 		["standalone withdrawn", false, false, false, false, false, false, 0],
+		["standalone audit changed", false, false, false, false, false, false, 0],
 		["standalone approved", false, false, false, false, false, false, 0],
 		["ambiguous packet", false, false, false, false, false, false, 0],
 		["ambiguous runner packet", false, false, false, false, false, false, 0],
@@ -681,6 +718,7 @@ describe("outer action runner authorization revalidation", () => {
 		["changed during dispatch", false, false, false, false, false, false, 1],
 		["rejection twice", false, false, false, false, false, false, 1],
 		["partial receipt", false, false, false, false, false, false, 1],
+		["outcome failed twice", false, false, false, false, false, false, 1],
 		["revoked after audit", true, false, false, false, false, false, 0],
 		[
 			"preflight changed after audit",
@@ -867,9 +905,13 @@ describe("outer action runner authorization revalidation", () => {
 			} else if (_label === "ambiguous runner packet") {
 				await runActionRunnerCommand({ mode: "dry-run", request: request.id });
 				await runActionRunnerCommand({ mode: "live", request: request.id });
-			} else if (_label === "standalone withdrawn") {
+			} else if (
+				_label === "standalone withdrawn" ||
+				_label === "standalone audit changed"
+			) {
 				await runActionDryRunCommand({ request: request.id });
-				await runActionRunnerCommand({ mode: "live", request: request.id });
+				if (_label === "standalone withdrawn")
+					await runActionRunnerCommand({ mode: "live", request: request.id });
 			} else if (_label.startsWith("batch dry")) {
 				await runActionRunnerCommand({ mode: "dry-run" });
 			} else if (_label === "rejection twice") {
@@ -941,7 +983,8 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			if (_label === "packet request changed") {
 				expect(state.markdown).toContain("synthetic packet");
-				expect(state.markdown).toContain("Historical evidence only.");
+				expect(state.markdown).toContain("Original paragraph");
+				expect(state.markdown).not.toContain("Historical evidence only.");
 				return;
 			}
 			if (_label === "ambiguous packet") {
@@ -975,6 +1018,8 @@ describe("outer action runner authorization revalidation", () => {
 				);
 			}
 			if (_label.startsWith("batch dry")) {
+				const secondStatus =
+					_label === "batch dry audit changed" ? "Failed" : "Succeeded";
 				expect(state.summary).toHaveBeenCalledWith(
 					expect.objectContaining({
 						results: [
@@ -984,7 +1029,7 @@ describe("outer action runner authorization revalidation", () => {
 							}),
 							expect.objectContaining({
 								requestId: "request-2",
-								status: "Succeeded",
+								status: secondStatus,
 							}),
 						],
 					}),
@@ -1006,34 +1051,49 @@ describe("outer action runner authorization revalidation", () => {
 				expect(state.auditUpdate).toHaveBeenCalledWith(
 					expect.objectContaining({
 						pageId: "audit",
+						maxAttempts: 1,
 						properties: expect.objectContaining({
 							Status: { select: { name: "Failed" } },
-							"Response Summary": {
+							"Failure Notes": {
 								rich_text: [
 									expect.objectContaining({
-										text: {
-											content:
-												"Dry run invalidated because the request changed.",
-										},
+										text: expect.objectContaining({
+											content: expect.stringContaining(
+												"authorization remains disabled",
+											),
+										}),
 									}),
 								],
 							},
 						}),
 					}),
 				);
-				expect(state.patch).toHaveBeenCalledWith(
-					expect.objectContaining({
-						pageId: "audit",
-						command: "insert_content",
-						insertPosition: "start",
-						newMarkdown: expect.stringContaining("Dry run invalidated"),
-					}),
-				);
+				expect(
+					state.patch.mock.calls.some(([input]) => input.pageId === "audit"),
+				).toBe(false);
 				expect(state.auditMarkdown).toContain("Payload Preview");
 				expect(state.auditMarkdown).toContain("synthetic preflight evidence");
+				expect(state.auditMarkdown).toContain("current Status property");
+				return;
+			}
+			if (_label === "standalone audit changed") {
 				expect(
-					state.auditMarkdown.startsWith("> **Dry run invalidated.**"),
-				).toBe(true);
+					state.auditUpdate.mock.calls.filter(
+						([input]) => input.pageId === "audit",
+					),
+				).toHaveLength(1);
+				expect(
+					state.patch.mock.calls.some(([input]) => input.pageId === "audit"),
+				).toBe(false);
+				expect(state.summary).toHaveBeenCalledWith(
+					expect.objectContaining({
+						readyForLive: false,
+						validationNotes: expect.arrayContaining([
+							expect.stringContaining("Audit ownership changed"),
+						]),
+					}),
+					expect.anything(),
+				);
 				return;
 			}
 			if (_label === "standalone approved") {
@@ -1128,6 +1188,7 @@ describe("outer action runner authorization revalidation", () => {
 				expect(state.auditUpdate).toHaveBeenCalledWith(
 					expect.objectContaining({
 						pageId: "audit",
+						maxAttempts: 1,
 						properties: expect.objectContaining({
 							Status: { select: { name: "Compensation Needed" } },
 							"Provider Result Key": {
@@ -1142,6 +1203,22 @@ describe("outer action runner authorization revalidation", () => {
 					}),
 				);
 				expect(state.claims.size).toBe(1);
+			}
+			if (_label === "outcome failed twice") {
+				expect(state.claims.size).toBe(1);
+				expect(state.summary).toHaveBeenCalledWith(
+					expect.objectContaining({
+						results: [
+							expect.objectContaining({
+								requestId: "request-1",
+								executionId: "audit",
+								status: "Failed",
+								notes: expect.stringContaining("provider result key synthetic"),
+							}),
+						],
+					}),
+					expect.anything(),
+				);
 			}
 			if (_label === "lost response") {
 				expect(state.claims.size).toBe(1);

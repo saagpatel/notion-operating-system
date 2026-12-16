@@ -1,13 +1,12 @@
-import {
-	prependManagedPacketNotice,
-	writeManagedActuationPacket,
-} from "./actuation-managed-packet.js";
+import { writeManagedActuationPacket } from "./actuation-managed-packet.js";
 import {
 	requireUnchangedRequest,
 	RequestChangedAfterExecutionError,
 } from "./action-request-snapshot.js";
 import { computeDryRunApprovalKey } from "./actuation-approval.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
+
+class DryRunAuditOwnershipLostError extends Error {}
 
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
 import { resolveRequiredNotionToken } from "../cli/context.js";
@@ -107,17 +106,13 @@ async function verifyCurrentDryRunAudit(input: {
 		!page.parentDataSourceId ||
 		normalize(page.parentDataSourceId) !== normalize(input.dataSourceId)
 	) {
-		throw new RequestChangedAfterExecutionError(
-			"Dry-run audit ownership changed.",
-		);
+		throw new DryRunAuditOwnershipLostError("Dry-run audit ownership changed.");
 	}
 	const [hydrated] = await hydrateCompleteRelationProperties(input.api, [
 		page as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef,
 	]);
 	if (!hydrated)
-		throw new RequestChangedAfterExecutionError(
-			"Dry-run audit is unavailable.",
-		);
+		throw new DryRunAuditOwnershipLostError("Dry-run audit is unavailable.");
 	const current = toExternalActionExecutionRecord(hydrated);
 	const sameIds = (actual: string[], expected: string[]) =>
 		JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort());
@@ -132,9 +127,7 @@ async function verifyCurrentDryRunAudit(input: {
 		!sameIds(current.policyIds, input.policyIds) ||
 		!sameIds(current.targetSourceIds, input.targetSourceIds)
 	) {
-		throw new RequestChangedAfterExecutionError(
-			"Dry-run audit ownership changed.",
-		);
+		throw new DryRunAuditOwnershipLostError("Dry-run audit ownership changed.");
 	}
 }
 
@@ -418,7 +411,7 @@ export function buildActionDryRunExecutionMarkdown(input: {
 		`- Action request: [request page](${input.request.url})`,
 		`- Policy: ${input.policy.title}`,
 		`- Mode: Dry Run`,
-		`- Status: Pending guarded commit`,
+		`- Status: See the current Status property on this audit page.`,
 		`- Executed at: ${input.executedAt}`,
 		"",
 		"## Operator Summary",
@@ -721,7 +714,6 @@ export async function runActionDryRunCommand(
 		idempotencyKey,
 	};
 
-	let publishedPacket: string | undefined;
 	try {
 		await requireUnchangedRequest(
 			api,
@@ -827,7 +819,6 @@ export async function runActionDryRunCommand(
 					config.phase6Governance!.actionRequests.dataSourceId,
 				),
 		});
-		publishedPacket = packet;
 		await requireUnchangedRequest(
 			api,
 			guardedRequest,
@@ -871,6 +862,11 @@ export async function runActionDryRunCommand(
 			providerRequestKey: postDryRun.providerRequestKey,
 			executionNotes: postDryRun.notes.join(" "),
 		};
+		await requireUnchangedRequest(
+			api,
+			guardedRequest,
+			config.phase6Governance!.actionRequests.dataSourceId,
+		);
 		await api.updatePageProperties({
 			pageId: request.id,
 			maxAttempts: 1,
@@ -889,6 +885,28 @@ export async function runActionDryRunCommand(
 			config.phase6Governance!.actionRequests.dataSourceId,
 		);
 	} catch (error) {
+		if (error instanceof DryRunAuditOwnershipLostError) {
+			const output = {
+				ok: false,
+				requestId: request.id,
+				executionId: created.id,
+				executionUrl: created.url,
+				readyForLive: false,
+				validationNotes: [
+					"Audit ownership changed. No further writes were made to that audit page.",
+					`Audit ${created.id} needs reconciliation.`,
+				],
+				preflightNotes,
+			};
+			recordCommandOutputSummary(output, {
+				mode: "dry-run",
+				status: "warning",
+				warningCategories: ["validation_gap"],
+				metadata: { requestId: request.id },
+			});
+			console.log(JSON.stringify(output, null, 2));
+			return;
+		}
 		try {
 			await verifyCurrentDryRunAudit({
 				...auditIdentity,
@@ -917,45 +935,6 @@ export async function runActionDryRunCommand(
 			// Preserve an audit changed by another writer.
 		}
 		if (!(error instanceof RequestChangedAfterExecutionError)) throw error;
-		if (publishedPacket) {
-			try {
-				await prependManagedPacketNotice({
-					api,
-					pageId: request.id,
-					notice:
-						"Historical evidence only. Request authorization changed after this dry run.",
-					expectedSection: publishedPacket,
-				});
-			} catch {
-				// The failed audit remains the durable invalidation record.
-			}
-		}
-		await api.updatePageProperties({
-			pageId: created.id,
-			properties: {
-				Status: { select: { name: "Failed" } },
-				"Response Classification": { select: { name: "Validation Failure" } },
-				"Failure Notes": richTextValue(
-					"Request changed during dry run. Its newer state was preserved.",
-				),
-				"Response Summary": richTextValue(
-					"Dry run invalidated because the request changed.",
-				),
-			},
-		});
-		let noticeConfirmed = true;
-		try {
-			await api.patchPageMarkdown({
-				pageId: created.id,
-				command: "insert_content",
-				insertPosition: "start",
-				maxAttempts: 1,
-				newMarkdown:
-					"> **Dry run invalidated.** The request changed during evaluation. Its newer state was preserved. The evidence below is historical.",
-			});
-		} catch {
-			noticeConfirmed = false;
-		}
 		const output = {
 			ok: false,
 			requestId: request.id,
@@ -964,9 +943,6 @@ export async function runActionDryRunCommand(
 			readyForLive: false,
 			validationNotes: [
 				"Request changed during dry run. Its newer state was preserved.",
-				...(!noticeConfirmed
-					? ["The audit notice could not be confirmed. Inspect the audit page."]
-					: []),
 			],
 		};
 		recordCommandOutputSummary(output, {
