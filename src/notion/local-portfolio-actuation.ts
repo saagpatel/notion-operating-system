@@ -177,7 +177,6 @@ export interface ExternalActionExecutionRecord {
 	status: ActuationStatus;
 	idempotencyKey: string;
 	executedAt: string;
-	createdAt?: string;
 	providerResultKey: string;
 	providerUrl: string;
 	issueNumber: number;
@@ -189,22 +188,6 @@ export interface ExternalActionExecutionRecord {
 	responseSummary: string;
 	failureNotes: string;
 	compensationPlan: string;
-}
-
-export function matchesActionExecutionPostconditions(input: {
-	record: ExternalActionExecutionRecord;
-	status: ActuationStatus;
-	responseClassification: GitHubResponseClassification;
-	reconcileStatus: GitHubReconcileStatus;
-	providerResultKey?: string;
-}): boolean {
-	return (
-		input.record.status === input.status &&
-		input.record.responseClassification === input.responseClassification &&
-		input.record.reconcileStatus === input.reconcileStatus &&
-		(input.providerResultKey === undefined ||
-			input.record.providerResultKey === input.providerResultKey)
-	);
 }
 
 export interface ActuationAuditSummary {
@@ -1793,9 +1776,6 @@ export function renderActuationPacketSection(input: {
 		input.payload?.provider === "Vercel" ||
 		input.target?.provider === "Vercel"
 	) {
-		const provisionalDryRun =
-			input.latestExecution?.mode === "Dry Run" &&
-			input.latestExecution.status === "Started";
 		const payload = input.payload?.provider === "Vercel" ? input.payload : null;
 		const vercelActionFamily =
 			payload?.actionKey ??
@@ -1832,11 +1812,6 @@ export function renderActuationPacketSection(input: {
 			"",
 			`- Action family: ${vercelActionFamily}`,
 			`- Execution intent: ${input.request.executionIntent || "Dry Run"}`,
-			...(provisionalDryRun
-				? [
-						"- Dry-run evidence: Provisional. Confirm the linked audit's current Status property before relying on readiness.",
-					]
-				: []),
 			`- Target source: ${input.target ? `[${input.target.source.title}](${input.target.source.url})` : "Not resolved"}`,
 			`- Vercel project: ${payload?.projectName || input.target?.projectName || "Not resolved"}`,
 			`- Project id: ${payload?.projectId || input.target?.projectId || "Not resolved"}`,
@@ -1934,9 +1909,6 @@ export function renderActuationPacketSection(input: {
 		].join("\n");
 	}
 	const githubPreflight = input.preflight as GitHubActionPreflight | undefined;
-	const provisionalDryRun =
-		input.latestExecution?.mode === "Dry Run" &&
-		input.latestExecution.status === "Started";
 	const preflightNotes =
 		input.payload?.provider === "GitHub" && githubPreflight
 			? describeGitHubActionPreflight({
@@ -1950,11 +1922,6 @@ export function renderActuationPacketSection(input: {
 		"",
 		`- Action family: ${input.payload?.actionKey || "Not resolved"}`,
 		`- Execution intent: ${input.request.executionIntent || "Dry Run"}`,
-		...(provisionalDryRun
-			? [
-					"- Dry-run evidence: Provisional. Confirm the linked audit's current Status property before relying on readiness.",
-				]
-			: []),
 		`- Target source: ${input.target ? `[${input.target.source.title}](${input.target.source.url})` : "Not resolved"}`,
 		`- GitHub repo: ${input.target ? `${input.target.owner}/${input.target.repo}` : "Not resolved"}`,
 		`- Target issue or PR: ${input.payload?.issueNumber ? `#${input.payload.issueNumber}` : "New issue"}`,
@@ -2195,7 +2162,6 @@ export function evaluateActionRequestReadiness(input: {
 		| VercelRollbackPreflight
 		| VercelPromotePreflight;
 	today: string;
-	now?: string;
 }): string[] {
 	const notes: string[] = [];
 	const githubPreflight = input.preflight as GitHubActionPreflight | undefined;
@@ -2431,12 +2397,8 @@ export function evaluateActionRequestReadiness(input: {
 		input.request.executionIntent === "Ready for Live" &&
 		(!input.latestDryRun ||
 			input.latestDryRun.status !== "Succeeded" ||
-			!isFreshDryRun(
-				input.latestDryRun.executedAt,
-				input.latestDryRun.createdAt ?? "",
-				input.now ?? `${input.today}T00:00:00Z`,
-				phase7.liveGating.freshDryRunMaxAgeHours,
-			))
+			hoursBetween(input.latestDryRun.executedAt, `${input.today}T00:00:00Z`) >
+				phase7.liveGating.freshDryRunMaxAgeHours)
 	) {
 		notes.push("A fresh successful dry run is required before live execution.");
 	}
@@ -2489,21 +2451,10 @@ export function computePostDryRunReadiness(input: {
 	latestExecutionStatus: ActionRequestRecord["latestExecutionStatus"];
 	providerRequestKey: string;
 } {
-	const validationNotes = [...input.preflightNotes];
-	if (
-		input.request.policyIds.length !== 1 &&
-		!validationNotes.includes(
-			"Exactly one governing action policy must be linked for a dry run.",
-		)
-	) {
-		validationNotes.push(
-			"Exactly one governing action policy must be linked for a dry run.",
-		);
-	}
-	if (validationNotes.length > 0) {
+	if (input.preflightNotes.length > 0) {
 		return {
 			executionIntent: "Dry Run",
-			notes: validationNotes,
+			notes: input.preflightNotes,
 			latestExecutionStatus: "Problem",
 			providerRequestKey: input.request.providerRequestKey,
 		};
@@ -2537,9 +2488,6 @@ export function computePostDryRunReadiness(input: {
 		config: input.config,
 		latestDryRun: {
 			id: "fresh-dry-run",
-			// This is prospective evidence used only for preview evaluation. Persisted
-			// execution records still require their actual Notion created_time.
-			createdAt: input.executedAt,
 			url: "",
 			title: "Fresh dry run",
 			actionRequestIds: [input.request.id],
@@ -2567,7 +2515,6 @@ export function computePostDryRunReadiness(input: {
 		actionKey: input.actionKey,
 		preflight: input.preflight,
 		today: input.executedAt.slice(0, 10),
-		now: input.executedAt,
 	});
 
 	if (liveNotes.length > 0) {
@@ -2620,8 +2567,6 @@ export async function mintGitHubInstallationToken(input: {
 	return access.token;
 }
 
-class GitHubInstallationAuthError extends Error {}
-
 interface GitHubInstallationAccess {
 	token: string;
 	permissions: Record<string, string>;
@@ -2634,7 +2579,7 @@ async function mintGitHubInstallationAccess(input: {
 	const appId = process.env.GITHUB_APP_ID?.trim();
 	const pem = normalizePemForSigning(process.env.GITHUB_APP_PRIVATE_KEY_PEM);
 	if (!appId || !pem) {
-		throw new GitHubInstallationAuthError(
+		throw new AppError(
 			"GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PEM are required for live GitHub execution",
 		);
 	}
@@ -2645,14 +2590,7 @@ async function mintGitHubInstallationAccess(input: {
 		exp: now + 9 * 60,
 		iss: appId,
 	};
-	let appJwt: string;
-	try {
-		appJwt = signJwt(payload, pem);
-	} catch {
-		throw new GitHubInstallationAuthError(
-			"GitHub App signing credentials are invalid.",
-		);
-	}
+	const appJwt = signJwt(payload, pem);
 
 	const installationResponse = await fetch(
 		`https://api.github.com/repos/${input.owner}/${input.repo}/installation`,
@@ -2666,14 +2604,8 @@ async function mintGitHubInstallationAccess(input: {
 		},
 	);
 	if (!installationResponse.ok) {
-		await checkFirstGitHubRejection(installationResponse, true);
-		if ([401, 403].includes(installationResponse.status)) {
-			throw new GitHubInstallationAuthError(
-				"GitHub App authentication was rejected.",
-			);
-		}
 		throw new AppError(
-			`Transient Failure: GitHub App installation lookup failed before mutation (HTTP ${installationResponse.status}).`,
+			`Could not resolve GitHub App installation for ${input.owner}/${input.repo}`,
 		);
 	}
 	const installation = (await installationResponse.json()) as { id?: number };
@@ -2696,14 +2628,8 @@ async function mintGitHubInstallationAccess(input: {
 		},
 	);
 	if (!tokenResponse.ok) {
-		await checkFirstGitHubRejection(tokenResponse, true);
-		if ([401, 403].includes(tokenResponse.status)) {
-			throw new GitHubInstallationAuthError(
-				"GitHub App authentication was rejected.",
-			);
-		}
 		throw new AppError(
-			`Transient Failure: GitHub installation token request failed before mutation (HTTP ${tokenResponse.status}).`,
+			`Could not mint GitHub installation token for ${input.owner}/${input.repo}`,
 		);
 	}
 	const body = (await tokenResponse.json()) as {
@@ -2775,7 +2701,6 @@ export async function fetchGitHubActionPreflight(input: {
 					headers: baseHeaders,
 				},
 			);
-			await checkFirstGitHubRejection(response, true);
 			if (response.status === 204) {
 				assignableAssignees.push(assignee);
 				continue;
@@ -2802,97 +2727,14 @@ export async function fetchGitHubActionPreflight(input: {
 	return preflight;
 }
 
-// Only raised before the provider mutation is attempted.
-export class ProviderSetupError extends AppError {
-	constructor(
-		message = "Auth Failure: GitHub authentication failed before the mutation.",
-	) {
-		super(message);
-		this.name = "ProviderSetupError";
-	}
-}
-
-export class ProviderRejectionError extends AppError {
-	public readonly classification: GitHubResponseClassification;
-	constructor(status: number, provider: "GitHub" | "Vercel" = "GitHub") {
-		const classification = classifyGitHubResponse(status);
-		super(`${classification}: ${provider} rejected the first mutation.`);
-		this.classification = classification;
-		this.name = "ProviderRejectionError";
-	}
-}
-
-async function checkFirstGitHubRejection(
-	response: Response,
-	preflight = false,
-): Promise<void> {
-	if (response.ok) return;
-	if (response.status === 403) {
-		const retry = response.headers?.get("retry-after")?.trim();
-		if (retry || response.headers?.get("x-ratelimit-remaining") === "0")
-			throw new ProviderRejectionError(429);
-		// A secondary limit may only be identified by the error message.
-		const body = (await (preflight ? response.clone() : response)
-			.json()
-			.catch(() => null)) as {
-			message?: unknown;
-		} | null;
-		if (typeof body?.message === "string" && /rate limit/i.test(body.message))
-			throw new ProviderRejectionError(429);
-	}
-	if (
-		response.status === 429 ||
-		(!preflight && [401, 403, 404, 410, 422].includes(response.status))
-	)
-		throw new ProviderRejectionError(response.status);
-}
-
-function missingGitHubReceipt(
-	url: unknown,
-	issueNumber = 0,
-): GitHubExecutionResult {
-	return {
-		executionStatus: "Compensation Needed",
-		providerResultKey: "",
-		providerUrl: typeof url === "string" ? url : "",
-		issueNumber,
-		commentId: "",
-		labelDeltaSummary: "",
-		assigneeDeltaSummary: "",
-		responseClassification: "Verification Failure",
-		reconcileStatus: "Pending",
-		responseSummary:
-			"GitHub accepted the mutation without a valid resource identifier. Reconcile before retrying.",
-	};
-}
-
-function throwFirstGitHubMutationFailure(
-	status: number,
-	message?: string,
-): never {
-	if ([401, 403, 422, 429].includes(status))
-		throw new ProviderRejectionError(status);
-	return throwGitHubExecutionFailure(status, message);
-}
-
 export async function executeGitHubAction(input: {
 	payload: GitHubExecutionPayload;
 	preflight?: GitHubActionPreflight;
 }): Promise<GitHubExecutionResult> {
-	let token: string;
-	try {
-		token = await mintGitHubInstallationToken({
-			owner: input.payload.owner,
-			repo: input.payload.repo,
-		});
-	} catch (error) {
-		if (error instanceof ProviderRejectionError) throw error;
-		throw new ProviderSetupError(
-			error instanceof GitHubInstallationAuthError
-				? "Auth Failure: GitHub authentication failed before the mutation."
-				: "Transient Failure: GitHub installation token lookup failed before the mutation.",
-		);
-	}
+	const token = await mintGitHubInstallationToken({
+		owner: input.payload.owner,
+		repo: input.payload.repo,
+	});
 	const baseHeaders = githubApiHeaders(token);
 
 	if (input.payload.actionKey === "github.create_issue") {
@@ -2908,21 +2750,14 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
-		await checkFirstGitHubRejection(response);
 		const body = (await response.json()) as {
 			number?: number;
 			html_url?: string;
 			message?: string;
 		};
 		if (!response.ok) {
-			throwFirstGitHubMutationFailure(response.status, body.message);
+			throwGitHubExecutionFailure(response.status, body.message);
 		}
-		if (
-			typeof body?.number !== "number" ||
-			!Number.isSafeInteger(body.number) ||
-			body.number <= 0
-		)
-			return missingGitHubReceipt(body?.html_url);
 		return {
 			executionStatus: "Succeeded",
 			providerResultKey: String(body.number ?? ""),
@@ -2957,32 +2792,6 @@ export async function executeGitHubAction(input: {
 				responseSummary: `Skipped GitHub issue #${input.payload.issueNumber ?? "unknown"} because no material title/body change was needed.`,
 			};
 		}
-		// Recheck the fields this PATCH would overwrite immediately before dispatch.
-		let fresh: GitHubActionPreflight | undefined;
-		try {
-			fresh = await fetchGitHubActionPreflight({ payload: input.payload });
-		} catch (error) {
-			if (error instanceof ProviderRejectionError) throw error;
-			throw new ProviderSetupError(
-				"Validation Failure: GitHub preflight could not be refreshed.",
-			);
-		}
-		if (
-			!fresh ||
-			!input.preflight ||
-			fresh.titleWillChange !== input.preflight.titleWillChange ||
-			fresh.bodyWillChange !== input.preflight.bodyWillChange ||
-			(fresh.titleWillChange &&
-				fresh.issueSnapshot?.title !== input.preflight.issueSnapshot?.title) ||
-			(fresh.bodyWillChange &&
-				fresh.issueSnapshot?.body !== input.preflight.issueSnapshot?.body) ||
-			(fresh.titleWillChange && !fresh.issueSnapshot) ||
-			(fresh.bodyWillChange && !fresh.issueSnapshot)
-		) {
-			throw new ProviderSetupError(
-				"Validation Failure: GitHub issue changed before the mutation.",
-			);
-		}
 		const response = await fetch(
 			`https://api.github.com/repos/${input.payload.owner}/${input.payload.repo}/issues/${input.payload.issueNumber}`,
 			{
@@ -3004,14 +2813,13 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
-		await checkFirstGitHubRejection(response);
 		const body = (await response.json()) as {
 			number?: number;
 			html_url?: string;
 			message?: string;
 		};
 		if (!response.ok) {
-			throwFirstGitHubMutationFailure(response.status, body.message);
+			throwGitHubExecutionFailure(response.status, body.message);
 		}
 		return {
 			executionStatus: "Succeeded",
@@ -3061,11 +2869,10 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
-		await checkFirstGitHubRejection(response);
 		const body = (await response.json()) as
 			Array<{ name?: string }> | { message?: string };
 		if (!response.ok) {
-			throwFirstGitHubMutationFailure(
+			throwGitHubExecutionFailure(
 				response.status,
 				(body as { message?: string }).message,
 			);
@@ -3127,13 +2934,12 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
-		await checkFirstGitHubRejection(response);
 		const body = (await response.json()) as {
 			assignees?: Array<{ login?: string }>;
 			message?: string;
 		};
 		if (!response.ok) {
-			throwFirstGitHubMutationFailure(response.status, body.message);
+			throwGitHubExecutionFailure(response.status, body.message);
 		}
 		const assignees = Array.isArray(body.assignees)
 			? body.assignees.map((entry) => entry.login?.trim() ?? "").filter(Boolean)
@@ -3162,21 +2968,14 @@ export async function executeGitHubAction(input: {
 			}),
 		},
 	);
-	await checkFirstGitHubRejection(response);
 	const body = (await response.json()) as {
 		id?: number;
 		html_url?: string;
 		message?: string;
 	};
 	if (!response.ok) {
-		throwFirstGitHubMutationFailure(response.status, body.message);
+		throwGitHubExecutionFailure(response.status, body.message);
 	}
-	if (
-		typeof body?.id !== "number" ||
-		!Number.isSafeInteger(body.id) ||
-		body.id <= 0
-	)
-		return missingGitHubReceipt(body?.html_url, input.payload.issueNumber);
 	return {
 		executionStatus: "Succeeded",
 		providerResultKey: String(body.id ?? ""),
@@ -3367,45 +3166,12 @@ export async function fetchVercelPromotePreflight(input: {
 	};
 }
 
-function vercelFollowupFailure(
-	providerResultKey: string,
-	providerUrl: string,
-	stage: string,
-	error: unknown,
-): GitHubExecutionResult {
-	return {
-		executionStatus: "Compensation Needed",
-		providerResultKey,
-		providerUrl,
-		issueNumber: 0,
-		commentId: "",
-		labelDeltaSummary: "",
-		assigneeDeltaSummary: "",
-		responseClassification:
-			error instanceof ProviderRejectionError &&
-			error.classification === "Rate Limited"
-				? "Rate Limited"
-				: "Verification Failure",
-		reconcileStatus: "Pending",
-		responseSummary: `Vercel accepted the mutation, but ${stage} failed. Reconcile the recorded deployment.`,
-	};
-}
-
-function throwFirstVercelMutationFailure(
-	status: number,
-	message?: string,
-): never {
-	if ([400, 401, 403, 404, 410, 422, 429].includes(status))
-		throw new ProviderRejectionError(status, "Vercel");
-	return throwVercelExecutionFailure(status, message);
-}
-
 export async function executeVercelRedeploy(input: {
 	payload: VercelRedeployExecutionPayload;
 }): Promise<GitHubExecutionResult> {
 	const token = process.env.VERCEL_TOKEN?.trim();
 	if (!token) {
-		throw new ProviderSetupError("Auth Failure: Missing VERCEL_TOKEN");
+		throw new AppError("Auth Failure: Missing VERCEL_TOKEN");
 	}
 
 	const response = await fetch(
@@ -3428,12 +3194,6 @@ export async function executeVercelRedeploy(input: {
 			}),
 		},
 	);
-	if (
-		!response.ok &&
-		[400, 401, 403, 404, 410, 422, 429].includes(response.status)
-	) {
-		throwFirstVercelMutationFailure(response.status);
-	}
 	const body = (await readVercelJsonResponse(response)) as Record<
 		string,
 		unknown
@@ -3442,33 +3202,24 @@ export async function executeVercelRedeploy(input: {
 		message?: string;
 	};
 	if (!response.ok) {
-		throwFirstVercelMutationFailure(
+		throwVercelExecutionFailure(
 			response.status,
 			resolveVercelErrorMessage(body),
 		);
 	}
 	const deploymentId = String(body.id ?? body.uid ?? "");
-	let verification:
-		Awaited<ReturnType<typeof verifyVercelRedeploy>> | undefined;
-	try {
-		verification = deploymentId
-			? await verifyVercelRedeploy({
-					deploymentId,
-					teamId: input.payload.teamId,
-					teamSlug: input.payload.teamSlug,
-					token,
-				})
-			: undefined;
-	} catch (error) {
-		return vercelFollowupFailure(
-			deploymentId,
-			normalizeVercelDeploymentUrl(body.url),
-			"redeploy verification",
-			error,
-		);
-	}
+	const verification = deploymentId
+		? await verifyVercelRedeploy({
+				deploymentId,
+				teamId: input.payload.teamId,
+				teamSlug: input.payload.teamSlug,
+				token,
+			})
+		: undefined;
 	const providerUrl =
-		normalizeVercelDeploymentUrl(body.url) || verification?.providerUrl || "";
+		normalizeVercelDeploymentUrl(body.url) ||
+		verification?.providerUrl ||
+		input.payload.deploymentUrl;
 	const reconcileStatus: GitHubReconcileStatus =
 		verification?.deploymentId === deploymentId &&
 		verification?.projectId === input.payload.projectId
@@ -3509,7 +3260,7 @@ export async function executeVercelRollback(input: {
 }): Promise<GitHubExecutionResult> {
 	const token = process.env.VERCEL_TOKEN?.trim();
 	if (!token) {
-		throw new ProviderSetupError("Auth Failure: Missing VERCEL_TOKEN");
+		throw new AppError("Auth Failure: Missing VERCEL_TOKEN");
 	}
 
 	const response = await fetch(
@@ -3529,63 +3280,43 @@ export async function executeVercelRollback(input: {
 			},
 		},
 	);
+	const body = (await readVercelJsonResponse(response)) as Record<
+		string,
+		unknown
+	> & {
+		error?: { message?: string };
+		message?: string;
+	};
 	if (!response.ok) {
-		if ([400, 401, 403, 404, 410, 422, 429].includes(response.status)) {
-			throwFirstVercelMutationFailure(response.status);
-		}
-		const body = (await readVercelJsonResponse(response)) as Record<
-			string,
-			unknown
-		> & {
-			error?: { message?: string };
-			message?: string;
-		};
-		throwFirstVercelMutationFailure(
+		throwVercelExecutionFailure(
 			response.status,
 			resolveVercelErrorMessage(body),
 		);
 	}
+	await updateVercelRollbackDescription({
+		projectId: input.payload.projectId,
+		deploymentId: input.payload.rollbackDeploymentId,
+		description: input.payload.rollbackDescription,
+		teamId: input.payload.teamId,
+		teamSlug: input.payload.teamSlug,
+		token,
+	});
+
+	const verification = await verifyVercelRollback({
+		projectId: input.payload.projectId,
+		rollbackDeploymentId: input.payload.rollbackDeploymentId,
+		environment: input.payload.targetEnvironment,
+		teamId: input.payload.teamId,
+		teamSlug: input.payload.teamSlug,
+		token,
+	});
 	const providerResultKey = formatVercelRollbackRequestKey({
 		projectId: input.payload.projectId,
 		deploymentId: input.payload.rollbackDeploymentId,
 	});
-	try {
-		await updateVercelRollbackDescription({
-			projectId: input.payload.projectId,
-			deploymentId: input.payload.rollbackDeploymentId,
-			description: input.payload.rollbackDescription,
-			teamId: input.payload.teamId,
-			teamSlug: input.payload.teamSlug,
-			token,
-		});
-
-		const verification = await verifyVercelRollback({
-			projectId: input.payload.projectId,
-			rollbackDeploymentId: input.payload.rollbackDeploymentId,
-			environment: input.payload.targetEnvironment,
-			teamId: input.payload.teamId,
-			teamSlug: input.payload.teamSlug,
-			token,
-		});
-
-		if (!verification.confirmed) {
-			return {
-				executionStatus: "Compensation Needed",
-				providerResultKey,
-				providerUrl:
-					verification.providerUrl || input.payload.rollbackDeploymentUrl,
-				issueNumber: 0,
-				commentId: "",
-				labelDeltaSummary: "",
-				assigneeDeltaSummary: "",
-				responseClassification: "Verification Failure",
-				reconcileStatus: "Mismatch",
-				responseSummary: `Triggered Vercel rollback for ${input.payload.projectName}, but production could not be confirmed on the pinned rollback target.`,
-			};
-		}
-
+	if (!verification.confirmed) {
 		return {
-			executionStatus: "Succeeded",
+			executionStatus: "Compensation Needed",
 			providerResultKey,
 			providerUrl:
 				verification.providerUrl || input.payload.rollbackDeploymentUrl,
@@ -3593,18 +3324,25 @@ export async function executeVercelRollback(input: {
 			commentId: "",
 			labelDeltaSummary: "",
 			assigneeDeltaSummary: "",
-			responseClassification: "Success",
-			reconcileStatus: "Confirmed",
-			responseSummary: `Rolled back ${input.payload.projectName} to deployment ${input.payload.rollbackDeploymentId}.`,
+			responseClassification: "Verification Failure",
+			reconcileStatus: "Mismatch",
+			responseSummary: `Triggered Vercel rollback for ${input.payload.projectName}, but production could not be confirmed on the pinned rollback target.`,
 		};
-	} catch (error) {
-		return vercelFollowupFailure(
-			providerResultKey,
-			input.payload.rollbackDeploymentUrl,
-			"description update or verification",
-			error,
-		);
 	}
+
+	return {
+		executionStatus: "Succeeded",
+		providerResultKey,
+		providerUrl:
+			verification.providerUrl || input.payload.rollbackDeploymentUrl,
+		issueNumber: 0,
+		commentId: "",
+		labelDeltaSummary: "",
+		assigneeDeltaSummary: "",
+		responseClassification: "Success",
+		reconcileStatus: "Confirmed",
+		responseSummary: `Rolled back ${input.payload.projectName} to deployment ${input.payload.rollbackDeploymentId}.`,
+	};
 }
 
 export async function executeVercelPromote(input: {
@@ -3612,7 +3350,7 @@ export async function executeVercelPromote(input: {
 }): Promise<GitHubExecutionResult> {
 	const token = process.env.VERCEL_TOKEN?.trim();
 	if (!token) {
-		throw new ProviderSetupError("Auth Failure: Missing VERCEL_TOKEN");
+		throw new AppError("Auth Failure: Missing VERCEL_TOKEN");
 	}
 
 	const response = await fetch(
@@ -3632,55 +3370,35 @@ export async function executeVercelPromote(input: {
 			},
 		},
 	);
+	const body = (await readVercelJsonResponse(response)) as Record<
+		string,
+		unknown
+	> & {
+		error?: { message?: string };
+		message?: string;
+	};
 	if (!response.ok) {
-		if ([400, 401, 403, 404, 410, 422, 429].includes(response.status)) {
-			throwFirstVercelMutationFailure(response.status);
-		}
-		const body = (await readVercelJsonResponse(response)) as Record<
-			string,
-			unknown
-		> & {
-			error?: { message?: string };
-			message?: string;
-		};
-		throwFirstVercelMutationFailure(
+		throwVercelExecutionFailure(
 			response.status,
 			resolveVercelErrorMessage(body),
 		);
 	}
 
+	const verification = await verifyVercelPromote({
+		projectId: input.payload.projectId,
+		promoteDeploymentId: input.payload.promoteDeploymentId,
+		environment: input.payload.targetEnvironment,
+		teamId: input.payload.teamId,
+		teamSlug: input.payload.teamSlug,
+		token,
+	});
 	const providerResultKey = formatVercelPromoteRequestKey({
 		projectId: input.payload.projectId,
 		deploymentId: input.payload.promoteDeploymentId,
 	});
-	try {
-		const verification = await verifyVercelPromote({
-			projectId: input.payload.projectId,
-			promoteDeploymentId: input.payload.promoteDeploymentId,
-			environment: input.payload.targetEnvironment,
-			teamId: input.payload.teamId,
-			teamSlug: input.payload.teamSlug,
-			token,
-		});
-
-		if (!verification.confirmed) {
-			return {
-				executionStatus: "Compensation Needed",
-				providerResultKey,
-				providerUrl:
-					verification.providerUrl || input.payload.promoteDeploymentUrl,
-				issueNumber: 0,
-				commentId: "",
-				labelDeltaSummary: "",
-				assigneeDeltaSummary: "",
-				responseClassification: "Verification Failure",
-				reconcileStatus: "Mismatch",
-				responseSummary: `Triggered Vercel promote for ${input.payload.projectName}, but production could not be confirmed on the pinned promote target.`,
-			};
-		}
-
+	if (!verification.confirmed) {
 		return {
-			executionStatus: "Succeeded",
+			executionStatus: "Compensation Needed",
 			providerResultKey,
 			providerUrl:
 				verification.providerUrl || input.payload.promoteDeploymentUrl,
@@ -3688,18 +3406,24 @@ export async function executeVercelPromote(input: {
 			commentId: "",
 			labelDeltaSummary: "",
 			assigneeDeltaSummary: "",
-			responseClassification: "Success",
-			reconcileStatus: "Confirmed",
-			responseSummary: `Promoted ${input.payload.projectName} to deployment ${input.payload.promoteDeploymentId}.`,
+			responseClassification: "Verification Failure",
+			reconcileStatus: "Mismatch",
+			responseSummary: `Triggered Vercel promote for ${input.payload.projectName}, but production could not be confirmed on the pinned promote target.`,
 		};
-	} catch (error) {
-		return vercelFollowupFailure(
-			providerResultKey,
-			input.payload.promoteDeploymentUrl,
-			"verification",
-			error,
-		);
 	}
+
+	return {
+		executionStatus: "Succeeded",
+		providerResultKey,
+		providerUrl: verification.providerUrl || input.payload.promoteDeploymentUrl,
+		issueNumber: 0,
+		commentId: "",
+		labelDeltaSummary: "",
+		assigneeDeltaSummary: "",
+		responseClassification: "Success",
+		reconcileStatus: "Confirmed",
+		responseSummary: `Promoted ${input.payload.projectName} to deployment ${input.payload.promoteDeploymentId}.`,
+	};
 }
 
 async function fetchGitHubIssueSnapshot(input: {
@@ -3714,7 +3438,6 @@ async function fetchGitHubIssueSnapshot(input: {
 			headers: input.headers,
 		},
 	);
-	await checkFirstGitHubRejection(response, true);
 	const body = (await response.json()) as {
 		number?: number;
 		title?: string;
@@ -3793,7 +3516,7 @@ export function classifyGitHubFailureMessage(
 export function classifyGitHubResponse(
 	status: number,
 ): GitHubResponseClassification {
-	if (status === 400 || status === 422) {
+	if (status === 422) {
 		return "Validation Failure";
 	}
 	if (status === 401) {
@@ -3802,7 +3525,7 @@ export function classifyGitHubResponse(
 	if (status === 403) {
 		return "Permission Failure";
 	}
-	if (status === 404 || status === 410) {
+	if (status === 404) {
 		return "Not Found";
 	}
 	if (status === 429) {
@@ -3951,7 +3674,6 @@ async function fetchVercelDeployments(input: {
 }
 
 async function readVercelJsonResponse(response: Response): Promise<unknown> {
-	if (response.status === 429) throw new ProviderRejectionError(429, "Vercel");
 	const raw = await response.text();
 	if (!raw.trim()) {
 		return {};
@@ -4832,22 +4554,13 @@ function parseStringEnum<TValue extends string>(
 	return parsed;
 }
 
-export function isFreshDryRun(
-	executedAt: string,
-	createdAt: string,
-	now: string,
-	maxHours: number,
-): boolean {
-	const elapsed = Date.parse(now) - Date.parse(executedAt);
-	const pageAge = Date.parse(now) - Date.parse(createdAt);
-	return (
-		Number.isFinite(elapsed) &&
-		Number.isFinite(pageAge) &&
-		elapsed >= 0 &&
-		pageAge >= 0 &&
-		elapsed <= maxHours * 60 * 60 * 1000 &&
-		pageAge <= maxHours * 60 * 60 * 1000
-	);
+function hoursBetween(left: string, right: string): number {
+	const leftDate = new Date(left).getTime();
+	const rightDate = new Date(right).getTime();
+	if (Number.isNaN(leftDate) || Number.isNaN(rightDate)) {
+		return Number.POSITIVE_INFINITY;
+	}
+	return Math.abs(rightDate - leftDate) / (1000 * 60 * 60);
 }
 
 export function missingGitHubLiveCredentials(): string[] {

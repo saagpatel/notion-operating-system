@@ -38,8 +38,6 @@ export interface DirectNotionPageState {
 	title?: string;
 	parent?: { page_id?: string; data_source_id?: string };
 	parentDataSourceId?: string;
-	archived: boolean;
-	createdTime?: string;
 	lastEditedTime?: string;
 	properties: Record<string, unknown>;
 }
@@ -180,10 +178,7 @@ export class DirectNotionClient implements NotionApi {
 		const response = await this.http.requestJson<{
 			id: string;
 			url: string;
-			created_time?: string;
 			last_edited_time?: string;
-			archived?: boolean;
-			in_trash?: boolean;
 			parent?: { page_id?: string; data_source_id?: string };
 			properties?: Record<
 				string,
@@ -199,9 +194,7 @@ export class DirectNotionClient implements NotionApi {
 			parentDataSourceId: response.parent?.data_source_id
 				? normalizeNotionId(response.parent.data_source_id)
 				: undefined,
-			createdTime: response.created_time,
 			lastEditedTime: response.last_edited_time,
-			archived: response.archived === true || response.in_trash === true,
 			properties: response.properties ?? {},
 		};
 	}
@@ -360,7 +353,6 @@ export class DirectNotionClient implements NotionApi {
 		const response = await this.http.requestJson<{ id: string; url: string }>(
 			"/pages",
 			{
-				maxAttempts: input.maxAttempts,
 				method: "POST",
 				body: {
 					parent: input.parent,
@@ -384,7 +376,6 @@ export class DirectNotionClient implements NotionApi {
 			`/pages/${input.pageId}`,
 			{
 				method: "PATCH",
-				maxAttempts: input.maxAttempts,
 				body: {
 					properties: input.properties,
 				},
@@ -487,35 +478,27 @@ export class DirectNotionClient implements NotionApi {
 
 	public async patchPageMarkdown(input: MarkdownPatchInput): Promise<void> {
 		const body =
-			input.command === "insert_content"
+			input.command === "replace_content"
 				? {
-						type: "insert_content",
-						insert_content: {
-							content: input.newMarkdown ?? "",
-							position: { type: input.insertPosition ?? "end" },
+						type: "replace_content",
+						replace_content: {
+							new_str: input.newMarkdown ?? "",
+							allow_deleting_content: false,
 						},
 					}
-				: input.command === "replace_content"
-					? {
-							type: "replace_content",
-							replace_content: {
-								new_str: input.newMarkdown ?? "",
-								allow_deleting_content: false,
-							},
-						}
-					: {
-							type: "update_content",
-							update_content: {
-								content_updates: (input.contentUpdates ?? []).map(
-									(update: ContentUpdate) => ({
-										old_str: update.oldStr,
-										new_str: update.newStr,
-										replace_all_matches: update.replaceAllMatches,
-									}),
-								),
-								allow_deleting_content: false,
-							},
-						};
+				: {
+						type: "update_content",
+						update_content: {
+							content_updates: (input.contentUpdates ?? []).map(
+								(update: ContentUpdate) => ({
+									old_str: update.oldStr,
+									new_str: update.newStr,
+									replace_all_matches: update.replaceAllMatches,
+								}),
+							),
+							allow_deleting_content: false,
+						},
+					};
 
 		await this.http.requestJson(`/pages/${input.pageId}/markdown`, {
 			method: "PATCH",
