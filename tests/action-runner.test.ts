@@ -44,10 +44,19 @@ describe("current live request selection", () => {
 describe("dry run freshness", () => {
 	test("uses elapsed time and rejects future or invalid evidence", () => {
 		const now = "2026-12-15T23:00:00Z";
-		expect(isFreshDryRun("2026-12-14T01:00:00Z", now, 24)).toBe(false);
-		expect(isFreshDryRun("2026-12-14T23:00:00Z", now, 24)).toBe(true);
-		expect(isFreshDryRun("2026-12-16T00:00:00Z", now, 24)).toBe(false);
-		expect(isFreshDryRun("", now, 24)).toBe(false);
+		expect(
+			isFreshDryRun("2026-12-14T01:00:00Z", "2026-12-14T01:00:00Z", now, 24),
+		).toBe(false);
+		expect(
+			isFreshDryRun("2026-12-14T23:00:00Z", "2026-12-14T23:00:00Z", now, 24),
+		).toBe(true);
+		expect(
+			isFreshDryRun("2026-12-16T00:00:00Z", "2026-12-15T00:00:00Z", now, 24),
+		).toBe(false);
+		expect(isFreshDryRun("", "2026-12-15T00:00:00Z", now, 24)).toBe(false);
+		expect(
+			isFreshDryRun("2026-12-15T22:00:00Z", "2026-12-14T00:00:00Z", now, 24),
+		).toBe(false);
 	});
 });
 
@@ -57,6 +66,7 @@ describe("latest linked execution", () => {
 			id: "one",
 			url: "",
 			title: "",
+			createdTime: "2026-01-01T13:00:00Z",
 			properties: {
 				"Executed At": {
 					type: "date",
@@ -66,6 +76,9 @@ describe("latest linked execution", () => {
 		};
 		expect(toExternalActionExecutionRecord(page).executedAt).toBe(
 			"2026-01-01T12:34:56Z",
+		);
+		expect(toExternalActionExecutionRecord(page).createdAt).toBe(
+			"2026-01-01T13:00:00Z",
 		);
 	});
 
@@ -597,6 +610,7 @@ function baseExecution(
 		status: overrides.status ?? "Succeeded",
 		idempotencyKey: overrides.idempotencyKey ?? "key-1",
 		executedAt: overrides.executedAt ?? "2026-03-25",
+		createdAt: overrides.createdAt ?? "2026-03-25",
 		providerResultKey: overrides.providerResultKey ?? "",
 		providerUrl: overrides.providerUrl ?? "",
 		issueNumber: overrides.issueNumber ?? 0,

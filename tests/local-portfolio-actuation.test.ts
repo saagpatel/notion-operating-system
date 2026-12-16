@@ -1162,6 +1162,7 @@ describe("local portfolio actuation", () => {
 			},
 			latestDryRun: {
 				id: "dry-run-1",
+				createdAt: "2026-03-17T03:00:00.000Z",
 				url: "https://notion.so/dry-run-1",
 				title: "Fresh dry run",
 				actionRequestIds: [request.id],
@@ -1420,6 +1421,7 @@ describe("local portfolio actuation", () => {
 			},
 			latestDryRun: {
 				id: "dry-run-1",
+				createdAt: "2026-03-17T03:00:00.000Z",
 				url: "https://notion.so/dry-run-1",
 				title: "Fresh dry run",
 				actionRequestIds: [request.id],

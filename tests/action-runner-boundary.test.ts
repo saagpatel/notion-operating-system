@@ -198,7 +198,9 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				};
 			}
 			if (
-				(id === state.request.id || id === "request-1") &&
+				(id === state.request.id ||
+					id === state.request2.id ||
+					id === "request-1") &&
 				state.audited &&
 				state.readError
 			)
@@ -248,6 +250,8 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						? { targetSourceIds: ["source-1", "other-source"] }
 						: {}),
 				};
+			if (id === state.request2.id)
+				return { parentDataSourceId: "requests", ...state.request2 };
 			if (id === state.policy.id || id === "policy-1")
 				return { ...state.policy, parentDataSourceId: "policies" };
 			if (id === "policy-2")
@@ -306,6 +310,13 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					state.draftRecord = {
 						...state.draftRecord,
 						reconcileStatus: "Mismatch",
+					};
+					state.draftRecords.audit = state.draftRecord;
+				}
+				if (state.scenario === "webhook confirms during packet") {
+					state.draftRecord = {
+						...state.draftRecord,
+						reconcileStatus: "Confirmed",
 					};
 					state.draftRecords.audit = state.draftRecord;
 				}
@@ -470,9 +481,12 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			}
 			if (
 				(updateInput.pageId === state.request.id ||
+					updateInput.pageId === state.request2.id ||
 					updateInput.pageId === "request-1") &&
 				updateInput.properties
 			) {
+				const isSecondRequest = updateInput.pageId === state.request2.id;
+				const currentRequest = isSecondRequest ? state.request2 : state.request;
 				const properties = updateInput.properties;
 				const richTextContents = (name: string, fallback: string) => {
 					if (!(name in properties)) return fallback;
@@ -481,33 +495,35 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					};
 					return value.rich_text?.[0]?.text?.content ?? "";
 				};
-				state.request = {
-					...state.request,
+				const updatedRequest = {
+					...currentRequest,
 					latestExecutionIds:
 						(
 							properties["Latest Execution"] as
 								{ relation?: Array<{ id: string }> } | undefined
 						)?.relation?.map((item) => item.id) ??
-						state.request.latestExecutionIds,
+						currentRequest.latestExecutionIds,
 					latestExecutionStatus:
 						(
 							properties["Latest Execution Status"] as
 								{ select?: { name?: string } } | undefined
-						)?.select?.name ?? state.request.latestExecutionStatus,
+						)?.select?.name ?? currentRequest.latestExecutionStatus,
 					executionIntent:
 						(
 							properties["Execution Intent"] as
 								{ select?: { name?: string } } | undefined
-						)?.select?.name ?? state.request.executionIntent,
+						)?.select?.name ?? currentRequest.executionIntent,
 					providerRequestKey: richTextContents(
 						"Provider Request Key",
-						(state.request.providerRequestKey as string | undefined) ?? "",
+						(currentRequest.providerRequestKey as string | undefined) ?? "",
 					),
 					executionNotes: richTextContents(
 						"Execution Notes",
-						(state.request.executionNotes as string | undefined) ?? "",
+						(currentRequest.executionNotes as string | undefined) ?? "",
 					),
 				};
+				if (isSecondRequest) state.request2 = updatedRequest;
+				else state.request = updatedRequest;
 			}
 			if (
 				state.scenario === "rejection twice" &&
@@ -677,7 +693,10 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 	requirePhase7Actuation: () => ({
 		executions: { dataSourceId: "executions" },
 		runnerLimits: state.scenario.startsWith("batch")
-			? { maxLivePerRun: 2, minSecondsBetweenWrites: 0.03 }
+			? {
+					maxLivePerRun: state.scenario === "batch stale first" ? 1 : 2,
+					minSecondsBetweenWrites: 0.03,
+				}
 			: { maxLivePerRun: 1, minSecondsBetweenWrites: 0 },
 	}),
 	loadLocalPortfolioActuationTargetConfig: async () => ({
@@ -706,7 +725,10 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 		};
 	},
 	describeGitHubActionPreflight: () => ["synthetic preflight evidence"],
-	evaluateActionRequestReadiness: () => [],
+	evaluateActionRequestReadiness: () =>
+		state.scenario === "expired dry run timestamp changed"
+			? ["A fresh successful dry run is required before live execution."]
+			: [],
 	computePostDryRunReadiness: (input: { preflightNotes: string[] }) =>
 		input.preflightNotes.length > 0
 			? {
@@ -768,7 +790,10 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 			labelDeltaSummary: "",
 			assigneeDeltaSummary: "",
 			responseClassification: "Success",
-			reconcileStatus: "Not Needed",
+			reconcileStatus:
+				state.scenario === "webhook confirms during packet"
+					? "Pending"
+					: "Not Needed",
 			responseSummary: "synthetic success",
 		};
 	},
@@ -799,6 +824,16 @@ describe("outer action runner authorization revalidation", () => {
 			0,
 		],
 		["target changed draft", false, false, false, false, false, false, 0],
+		[
+			"expired dry run timestamp changed",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			0,
+		],
 		[
 			"target appended after dry run",
 			false,
@@ -859,10 +894,21 @@ describe("outer action runner authorization revalidation", () => {
 			false,
 			1,
 		],
+		[
+			"webhook confirms during packet",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
 		["whitespace title", false, false, false, false, false, false, 1],
 		["approval reason changed", false, false, false, false, false, false, 0],
 		["batch dry incomplete", false, false, false, false, false, false, 0],
 		["batch dry multiple targets", false, false, false, false, false, false, 0],
+		["batch stale first", false, false, false, false, false, false, 1],
 		["batch dry packet failure", false, false, false, false, false, false, 0],
 		[
 			"batch dry audit changed during packet",
@@ -1075,6 +1121,7 @@ describe("outer action runner authorization revalidation", () => {
 				mode: "Dry Run",
 				status: "Succeeded",
 				executedAt: "2026-01-01T00:00:00Z",
+				createdAt: "2026-01-01T00:00:00Z",
 				actionRequestIds: [request.id],
 				policyIds: [policy.id],
 				localProjectIds: ["project-1"],
@@ -1200,6 +1247,12 @@ describe("outer action runner authorization revalidation", () => {
 					preflight: preflight as never,
 				}),
 			};
+			if (_label === "expired dry run timestamp changed") {
+				state.dryRun.executedAt = new Date().toISOString();
+				state.dryRun.createdAt = "2026-01-01T00:00:00Z";
+			}
+			if (_label === "batch stale first")
+				state.dryRun.idempotencyKey = "legacy-or-mismatched-key";
 			if (
 				_label === "standalone approved" ||
 				_label === "standalone paginated" ||
@@ -1251,14 +1304,21 @@ describe("outer action runner authorization revalidation", () => {
 			} else {
 				await runActionRunnerCommand({ mode: "live", request: request.id });
 			}
-			if (_label === "batch dry multiple targets") {
+			if (
+				_label === "batch dry multiple targets" ||
+				_label === "expired dry run timestamp changed"
+			) {
 				expect(state.audited).toBe(false);
 				expect(state.summary).toHaveBeenCalledWith(
 					expect.objectContaining({
 						results: [
 							expect.objectContaining({
 								status: "Skipped",
-								notes: expect.stringContaining("Exactly one target source"),
+								notes: expect.stringContaining(
+									_label === "expired dry run timestamp changed"
+										? "fresh successful dry run is required"
+										: "Exactly one target source",
+								),
 							}),
 						],
 					}),
@@ -1465,6 +1525,21 @@ describe("outer action runner authorization revalidation", () => {
 					);
 					return;
 				}
+				if (_label === "batch dry terminal audit changed") {
+					expect(
+						state.auditUpdate.mock.calls
+							.filter(([input]) => input.pageId === "audit-1")
+							.map(
+								([input]) =>
+									(
+										input as {
+											properties: { Status?: { select?: { name?: string } } };
+										}
+									).properties.Status?.select?.name,
+							),
+					).toEqual(["Started", "Succeeded"]);
+					return;
+				}
 				const secondStatus =
 					_label === "batch dry audit changed" ? "Failed" : "Succeeded";
 				expect(state.summary).toHaveBeenCalledWith(
@@ -1484,20 +1559,32 @@ describe("outer action runner authorization revalidation", () => {
 				);
 				return;
 			}
-			if (_label === "batch dry terminal audit changed") {
+			if (_label === "webhook confirms during packet") {
+				expect(state.claims.size).toBe(0);
+				expect(state.request.latestExecutionStatus).toBe("Executed");
+				expect(state.draftRecord.reconcileStatus).toBe("Confirmed");
 				expect(
-					state.auditUpdate.mock.calls
-						.filter(([input]) => input.pageId === "audit")
-						.map(
-							([input]) =>
-								(
-									input.properties as {
-										Status?: { select?: { name?: string } };
-									}
-								)?.Status?.select?.name,
-						),
-				).toEqual(["Started", "Succeeded"]);
-				return;
+					state.auditUpdate.mock.calls.filter(
+						([input]) => input.pageId === "recovery",
+					),
+				).toHaveLength(0);
+			}
+			if (_label === "batch stale first") {
+				expect(state.summary).toHaveBeenCalledWith(
+					expect.objectContaining({
+						results: [
+							expect.objectContaining({
+								requestId: "request-1",
+								status: "Skipped",
+							}),
+							expect.objectContaining({
+								requestId: "request-2",
+								status: "Succeeded",
+							}),
+						],
+					}),
+					expect.anything(),
+				);
 			}
 			if (_label === "standalone withdrawn") {
 				expect(state.request.executionIntent).toBe("Dry Run");
@@ -1814,6 +1901,7 @@ describe("outer action runner authorization revalidation", () => {
 					"target changed draft",
 					"started audit mismatch before dispatch",
 					"target appended after dry run",
+					"expired dry run timestamp changed",
 				].includes(_label)
 			) {
 				expect(state.summary).toHaveBeenCalledWith(
@@ -1838,6 +1926,7 @@ describe("outer action runner authorization revalidation", () => {
 					"target changed draft",
 					"started audit mismatch before dispatch",
 					"target appended after dry run",
+					"expired dry run timestamp changed",
 				].includes(_label)
 			) {
 				expect(state.auditUpdate).toHaveBeenCalledWith(
