@@ -23,6 +23,7 @@ import {
 	normalizePemForSigning,
 	parseLocalPortfolioActuationTargetConfig,
 	parseLocalPortfolioActuationViewPlan,
+	renderActuationPacketSection,
 	renderActuationCommandCenterSection,
 	renderWeeklyActuationSection,
 	resolveActuationTarget,
@@ -39,6 +40,47 @@ import type { ExternalSignalSourceRecord } from "../src/notion/local-portfolio-e
 import { renderNotionPhaseMemoryMarkdown } from "../src/notion/local-portfolio-roadmap.js";
 
 describe("local portfolio actuation", () => {
+	test("renders provisional dry-run evidence as an operator warning", () => {
+		const markdown = renderActuationPacketSection({
+			request: baseRequest({
+				executionIntent: "Dry Run",
+				latestExecutionStatus: "Problem",
+			}),
+			payload: null,
+			target: null,
+			latestExecution: {
+				id: "execution-1",
+				url: "https://notion.so/execution-1",
+				title: "Dry Run",
+				actionRequestIds: ["request-1"],
+				localProjectIds: ["project-1"],
+				policyIds: ["policy-1"],
+				targetSourceIds: ["source-1"],
+				provider: "GitHub",
+				actionKey: "github.create_issue",
+				mode: "Dry Run",
+				status: "Started",
+				idempotencyKey: "approval",
+				executedAt: "2026-12-15T00:00:00Z",
+				providerResultKey: "",
+				providerUrl: "",
+				issueNumber: 0,
+				commentId: "",
+				labelDeltaSummary: "",
+				assigneeDeltaSummary: "",
+				responseClassification: "Transient Failure",
+				reconcileStatus: "Pending",
+				responseSummary: "Pending guarded finalization",
+				failureNotes: "",
+				compensationPlan: "",
+			},
+			validationNotes: [],
+		});
+		expect(markdown).toContain("Dry-run evidence: Provisional.");
+		expect(markdown).toContain("current Status property");
+		expect(markdown).not.toContain("Dry Run / Succeeded");
+	});
+
 	test("parses the phase-7 actuation configs", async () => {
 		const [targetsRaw, viewsRaw] = await Promise.all([
 			readConfig("../config/local-portfolio-actuation-targets.json"),
