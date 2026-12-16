@@ -700,7 +700,10 @@ export async function runActionDryRunCommand(
 			executionNotes: postDryRun.notes.join(" "),
 		};
 		const packet = renderActuationPacketSection({
-			request: guardedRequest,
+			request: {
+				...guardedRequest,
+				executionIntent: postDryRun.executionIntent,
+			},
 			payload,
 			preflight,
 			target,
