@@ -642,12 +642,19 @@ export async function runActionRunnerCommand(
 		if (!hydrated) throw new Error("Page is unavailable.");
 		return hydrated;
 	};
-	const matchingExecutions = (key: string) =>
+	const matchingExecutions = (key: string, requestId: string) =>
 		fetchAllPages(
 			sdk,
 			phase7.executions.dataSourceId,
 			executionSchema.titlePropertyName,
-			{ filter: { property: "Idempotency Key", rich_text: { equals: key } } },
+			{
+				filter: {
+					or: [
+						{ property: "Idempotency Key", rich_text: { equals: key } },
+						{ property: "Action Request", relation: { contains: requestId } },
+					],
+				},
+			},
 		);
 	const processCandidate = async (candidate: ActionRequestRecord) => {
 		// Refresh authorization inputs for each live action after any earlier batch work.
@@ -890,7 +897,7 @@ export async function runActionRunnerCommand(
 			policies,
 			executions:
 				mode === "live"
-					? (await matchingExecutions(idempotencyKey)).map((page) =>
+					? (await matchingExecutions(idempotencyKey, request.id)).map((page) =>
 							toExternalActionExecutionRecord(page),
 						)
 					: executions,
@@ -909,7 +916,11 @@ export async function runActionRunnerCommand(
 		}
 
 		const claim =
-			mode === "live" ? await claimLiveAction(idempotencyKey) : undefined;
+			mode === "live"
+				? await claimLiveAction(
+						"request:" + request.id.replace(/-/g, "").toLowerCase(),
+					)
+				: undefined;
 		if (mode === "live" && !claim) {
 			results.push({
 				requestId: request.id,
@@ -1030,7 +1041,10 @@ export async function runActionRunnerCommand(
 				try {
 					if (mode === "live") {
 						// The audit writes above may take time. Recheck current authority before dispatch.
-						const executionPagesNow = await matchingExecutions(idempotencyKey);
+						const executionPagesNow = await matchingExecutions(
+							idempotencyKey,
+							request.id,
+						);
 						const currentPreflight =
 							actionKey === "vercel.redeploy"
 								? await fetchVercelRedeployPreflight({ target })
@@ -1152,9 +1166,9 @@ export async function runActionRunnerCommand(
 									(entry) =>
 										entry.id !== draftExecution.id &&
 										entry.mode === "Live" &&
-										entry.idempotencyKey === idempotencyKey &&
 										(entry.status === "Started" ||
-											entry.status === "Succeeded" ||
+											(entry.status === "Succeeded" &&
+												entry.idempotencyKey === idempotencyKey) ||
 											entry.status === "Compensation Needed" ||
 											entry.reconcileStatus === "Pending" ||
 											entry.reconcileStatus === "Mismatch"),
@@ -1350,11 +1364,15 @@ export async function runActionRunnerCommand(
 						properties: {
 							Status: { select: { name: "Failed" } },
 							"Response Classification": {
-								select: { name: "Validation Failure" },
+								select: {
+									name: rateLimited ? "Rate Limited" : "Validation Failure",
+								},
 							},
 							"Reconcile Status": { select: { name: "Not Needed" } },
 							"Failure Notes": richTextValue(
-								"Authorization revalidation failed before dispatch.",
+								rateLimited
+									? "Provider rate limit before dispatch. Batch stopped."
+									: "Authorization revalidation failed before dispatch.",
 							),
 						},
 					});
@@ -1362,7 +1380,9 @@ export async function runActionRunnerCommand(
 						requestId: request.id,
 						executionId: draftExecution.id,
 						status: "Failed",
-						notes: "Authorization revalidation failed before dispatch.",
+						notes: rateLimited
+							? "Provider rate limit before dispatch. Batch stopped."
+							: "Authorization revalidation failed before dispatch.",
 					});
 					return;
 				}
@@ -1432,6 +1452,8 @@ export async function runActionRunnerCommand(
 											: "Dry run succeeded.",
 							};
 				observedProviderResult = providerResult;
+				if (providerResult.responseClassification === "Rate Limited")
+					rateLimited = true;
 				const finalStatus =
 					mode === "live"
 						? providerResult.executionStatus

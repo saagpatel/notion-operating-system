@@ -741,7 +741,10 @@ vi.mock(
 				return [state.dryRun, state.dryRun2];
 			if (id === "executions")
 				return (state.audited && state.scenario === "other success") ||
-					state.scenario === "unrelated audit relation read fails"
+					[
+						"unrelated audit relation read fails",
+						"unresolved other payload",
+					].includes(state.scenario)
 					? [state.dryRun, state.otherExecution]
 					: [state.dryRun];
 			throw new Error("unexpected synthetic datasource");
@@ -919,7 +922,10 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 			};
 			state.draftRecords.audit = state.draftRecord;
 		}
-		if (state.scenario === "partial receipt") {
+		if (
+			state.scenario === "partial receipt" ||
+			state.scenario === "batch followup rate"
+		) {
 			return {
 				executionStatus: "Compensation Needed",
 				providerResultKey: "project:deployment",
@@ -928,7 +934,10 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 				commentId: "",
 				labelDeltaSummary: "",
 				assigneeDeltaSummary: "",
-				responseClassification: "Verification Failure",
+				responseClassification:
+					state.scenario === "batch followup rate"
+						? "Rate Limited"
+						: "Verification Failure",
 				reconcileStatus: "Pending",
 				responseSummary: "Follow-up failed.",
 			};
@@ -1214,6 +1223,8 @@ describe("outer action runner authorization revalidation", () => {
 		["batch preflight limit", false, false, false, false, false, false, 0],
 		["batch late limit", false, false, false, false, false, false, 0],
 		["edited projects", false, false, false, false, false, false, 0],
+		["batch followup rate", false, false, false, false, false, false, 1],
+		["unresolved other payload", false, false, false, false, false, false, 0],
 		["batch rate limit", false, false, false, false, false, false, 1],
 		["explicit refresh", false, false, false, false, false, false, 0],
 		["standalone refresh", false, false, false, false, false, false, 0],
@@ -1588,9 +1599,39 @@ describe("outer action runner authorization revalidation", () => {
 			if (_label === "batch preflight limit" || _label === "batch late limit") {
 				await runActionRunnerCommand({ mode: "live" });
 				expect(state.dispatch).not.toHaveBeenCalled();
+				if (_label === "batch late limit") {
+					expect(state.draftRecord.responseClassification).toBe("Rate Limited");
+					expect(
+						state.summary.mock.calls.at(-1)?.[0].results[0].notes,
+					).toContain("rate limit");
+				}
 				expect(state.preflight).toHaveBeenCalledTimes(
 					_label === "batch preflight limit" ? 1 : 2,
 				);
+				return;
+			}
+			if (_label === "batch followup rate") {
+				await runActionRunnerCommand({ mode: "live" });
+				expect(state.dispatch).toHaveBeenCalledTimes(1);
+				expect(state.claims.has("request:request1")).toBe(true);
+				expect(state.draftRecord).toMatchObject({
+					status: "Compensation Needed",
+					responseClassification: "Rate Limited",
+					reconcileStatus: "Pending",
+					providerResultKey: "project:deployment",
+				});
+				return;
+			}
+			if (_label === "unresolved other payload") {
+				state.otherExecution = {
+					...state.otherExecution,
+					idempotencyKey: "previous-deployment",
+					status: "Compensation Needed",
+					reconcileStatus: "Pending",
+					actionRequestIds: ["request-1"],
+				};
+				await runActionRunnerCommand({ mode: "live" });
+				expect(state.dispatch).not.toHaveBeenCalled();
 				return;
 			}
 			if (_label === "batch rate limit") {
@@ -2073,8 +2114,16 @@ describe("outer action runner authorization revalidation", () => {
 				for (const [source, filter] of filtered) {
 					expect(source).toBe("executions");
 					expect(filter).toEqual({
-						property: "Idempotency Key",
-						rich_text: { equals: expect.any(String) },
+						or: [
+							{
+								property: "Idempotency Key",
+								rich_text: { equals: expect.any(String) },
+							},
+							{
+								property: "Action Request",
+								relation: { contains: expect.any(String) },
+							},
+						],
 					});
 				}
 
@@ -2329,6 +2378,7 @@ describe("outer action runner authorization revalidation", () => {
 				);
 			}
 			if (_label === "lost response") {
+				expect(state.claims.has("request:request1")).toBe(true);
 				expect(state.claims.size).toBe(1);
 				expect(state.auditUpdate).toHaveBeenCalledWith(
 					expect.objectContaining({
