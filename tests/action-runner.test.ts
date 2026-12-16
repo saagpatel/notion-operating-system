@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { toExternalActionExecutionRecord } from "../src/notion/local-portfolio-actuation-live.js";
-import { computeDryRunApprovalKey } from "../src/notion/actuation-approval.js";
+import {
+	bindDryRunReceipt,
+	computeDryRunApprovalKey,
+} from "../src/notion/actuation-approval.js";
 
 import {
 	classifyActionRunnerFailure,
@@ -147,7 +150,10 @@ describe("approved dry run binding", () => {
 		mode: "Dry Run",
 		responseClassification: "Success",
 		reconcileStatus: "Not Needed",
-		idempotencyKey: computeDryRunApprovalKey(input),
+		idempotencyKey: bindDryRunReceipt(
+			computeDryRunApprovalKey(input),
+			"execution-1",
+		),
 	});
 
 	test("allows an approved unchanged action and blocks revoked approval", () => {
@@ -194,7 +200,10 @@ describe("approved dry run binding", () => {
 		const noPreflight = { ...input, preflight: undefined };
 		const run = {
 			...dryRun,
-			idempotencyKey: computeDryRunApprovalKey(noPreflight),
+			idempotencyKey: bindDryRunReceipt(
+				computeDryRunApprovalKey(noPreflight),
+				"execution-1",
+			),
 		};
 		expect(matchesApprovedDryRun({ ...noPreflight, dryRun: run })).toBe(true);
 	});
@@ -294,10 +303,13 @@ describe("approved dry run binding", () => {
 		};
 		const observedRun = {
 			...dryRun,
-			idempotencyKey: computeDryRunApprovalKey({
-				...input,
-				preflight: observed,
-			}),
+			idempotencyKey: bindDryRunReceipt(
+				computeDryRunApprovalKey({
+					...input,
+					preflight: observed,
+				}),
+				"execution-1",
+			),
 		};
 		expect(
 			matchesApprovedDryRun({
@@ -368,7 +380,10 @@ describe("approved dry run binding", () => {
 			provider: "Vercel",
 			actionKey: "vercel.redeploy",
 			reconcileStatus: "Not Needed",
-			idempotencyKey: computeDryRunApprovalKey(original),
+			idempotencyKey: bindDryRunReceipt(
+				computeDryRunApprovalKey(original),
+				"execution-1",
+			),
 		});
 		expect(matchesApprovedDryRun({ ...original, dryRun: run })).toBe(true);
 		expect(

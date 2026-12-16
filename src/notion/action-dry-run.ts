@@ -3,7 +3,10 @@ import {
 	requireUnchangedRequest,
 	RequestChangedAfterExecutionError,
 } from "./action-request-snapshot.js";
-import { computeDryRunApprovalKey } from "./actuation-approval.js";
+import {
+	bindDryRunReceipt,
+	computeDryRunApprovalKey,
+} from "./actuation-approval.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
 import { resolveRequiredNotionToken } from "../cli/context.js";
@@ -886,12 +889,17 @@ export async function runActionDryRunCommand(
 			...auditIdentity,
 			expectedStatus: "Started",
 		});
+		const terminalKey =
+			validationNotes.length > 0
+				? idempotencyKey
+				: bindDryRunReceipt(idempotencyKey, created.id);
 		const finalAuditStatus =
 			validationNotes.length > 0 ? "Failed" : "Succeeded";
 		await api.updatePageProperties({
 			pageId: created.id,
 			maxAttempts: 1,
 			properties: {
+				"Idempotency Key": richTextValue(terminalKey),
 				Status: { select: { name: finalAuditStatus } },
 				"Response Classification": {
 					select: {
@@ -911,6 +919,7 @@ export async function runActionDryRunCommand(
 		});
 		await verifyCurrentDryRunAudit({
 			...auditIdentity,
+			idempotencyKey: terminalKey,
 			expectedStatus: finalAuditStatus,
 		});
 		const finalRequest: ActionRequestRecord = {
