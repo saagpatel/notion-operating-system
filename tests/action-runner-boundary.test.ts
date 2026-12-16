@@ -85,9 +85,13 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		async createPageWithMarkdown(input: { markdown: string }) {
 			state.auditMarkdown = input.markdown;
 			state.auditCount += 1;
-			state.currentAuditId = state.scenario.startsWith("batch")
-				? `audit-${state.auditCount}`
-				: "audit";
+			state.currentAuditId =
+				state.scenario === "audit changed during dispatch" &&
+				state.auditCount > 1
+					? "recovery"
+					: state.scenario.startsWith("batch")
+						? `audit-${state.auditCount}`
+						: "audit";
 			if (state.scenario === "batch dry incomplete" && !state.audited) {
 				state.request = {
 					...state.request,
@@ -112,6 +116,9 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			if (id === "dry-2")
 				return { ...state.dryRun2, parentDataSourceId: "executions" };
 			if (id.startsWith("audit")) {
+				if (state.dryRun.id === id) {
+					return { parentDataSourceId: "executions", ...state.dryRun };
+				}
 				return {
 					parentDataSourceId: "executions",
 					archived: state.scenario === "archived draft" && state.audited,
@@ -128,6 +135,10 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						: {}),
 					...(state.scenario === "target changed draft" && state.audited
 						? { targetSourceIds: ["other-source"] }
+						: {}),
+					...(state.scenario === "audit changed during dispatch" &&
+					state.dispatch.mock.calls.length > 0
+						? { status: "Compensation Needed" }
 						: {}),
 				};
 			}
@@ -243,48 +254,102 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				updateInput.pageId?.startsWith("audit") &&
 				updateInput.properties?.Status
 			) {
+				const previous = state.draftRecords[updateInput.pageId] ?? {};
 				const draftRecord = {
+					...previous,
 					id: updateInput.pageId,
-					mode: "Live",
-					status: (
-						updateInput.properties.Status as { select?: { name?: string } }
-					).select?.name,
+					mode:
+						(
+							updateInput.properties.Mode as
+								{ select?: { name?: string } } | undefined
+						)?.select?.name ??
+						previous.mode ??
+						"Live",
+					status:
+						(updateInput.properties.Status as { select?: { name?: string } })
+							.select?.name ?? previous.status,
 					actionRequestIds: (
 						updateInput.properties["Action Request"] as
 							{ relation?: Array<{ id: string }> } | undefined
-					)?.relation?.map((item) => item.id) ?? ["request-1"],
+					)?.relation?.map((item) => item.id) ??
+						(previous.actionRequestIds as string[]) ?? ["request-1"],
 					localProjectIds:
 						(
 							updateInput.properties["Local Project"] as
 								{ relation?: Array<{ id: string }> } | undefined
-						)?.relation?.map((item) => item.id) ?? [],
+						)?.relation?.map((item) => item.id) ??
+						(previous.localProjectIds as string[]) ??
+						[],
 					policyIds:
 						(
 							updateInput.properties.Policy as
 								{ relation?: Array<{ id: string }> } | undefined
-						)?.relation?.map((item) => item.id) ?? [],
+						)?.relation?.map((item) => item.id) ??
+						(previous.policyIds as string[]) ??
+						[],
 					targetSourceIds:
 						(
 							updateInput.properties["Target Source"] as
 								{ relation?: Array<{ id: string }> } | undefined
-						)?.relation?.map((item) => item.id) ?? [],
-					provider: (
-						updateInput.properties.Provider as
-							{ select?: { name?: string } } | undefined
-					)?.select?.name,
-					actionKey: (
-						updateInput.properties["Action Key"] as
-							{ rich_text?: Array<{ text?: { content?: string } }> } | undefined
-					)?.rich_text?.[0]?.text?.content,
+						)?.relation?.map((item) => item.id) ??
+						(previous.targetSourceIds as string[]) ??
+						[],
+					provider:
+						(
+							updateInput.properties.Provider as
+								{ select?: { name?: string } } | undefined
+						)?.select?.name ?? previous.provider,
+					actionKey:
+						(
+							updateInput.properties["Action Key"] as
+								| { rich_text?: Array<{ text?: { content?: string } }> }
+								| undefined
+						)?.rich_text?.[0]?.text?.content ?? previous.actionKey,
 					idempotencyKey:
 						(
 							updateInput.properties["Idempotency Key"] as
 								| { rich_text?: Array<{ text?: { content?: string } }> }
 								| undefined
-						)?.rich_text?.[0]?.text?.content ?? "",
+						)?.rich_text?.[0]?.text?.content ??
+						(previous.idempotencyKey as string) ??
+						"",
+					providerResultKey:
+						(
+							updateInput.properties["Provider Result Key"] as
+								| { rich_text?: Array<{ text?: { content?: string } }> }
+								| undefined
+						)?.rich_text?.[0]?.text?.content ??
+						(previous.providerResultKey as string) ??
+						"",
 				};
 				state.draftRecord = draftRecord;
 				state.draftRecords[updateInput.pageId] = draftRecord;
+				if (
+					(
+						updateInput.properties.Mode as
+							{ select?: { name?: string } } | undefined
+					)?.select?.name === "Dry Run" ||
+					state.dryRun.id === updateInput.pageId
+				) {
+					state.dryRun = {
+						...state.dryRun,
+						id: updateInput.pageId,
+						mode: "Dry Run",
+						status: draftRecord.status,
+						url: "synthetic",
+						executedAt: new Date().toISOString(),
+						responseClassification: "Success",
+						reconcileStatus: "Not Needed",
+						providerResultKey: "",
+						providerUrl: "",
+						issueNumber: 1,
+						commentId: "",
+						labelDeltaSummary: "",
+						assigneeDeltaSummary: "",
+						responseSummary: "Synthetic dry-run receipt.",
+						failureNotes: "",
+					};
+				}
 			}
 			if (updateInput.pageId === "request-1" && updateInput.properties) {
 				const properties = updateInput.properties;
@@ -512,6 +577,13 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 		if (state.scenario === "token failed") throw new ProviderSetupError();
 		state.times.push(Date.now());
 		state.dispatch(...args);
+		if (state.scenario === "audit changed during dispatch") {
+			state.draftRecord = {
+				...state.draftRecord,
+				status: "Compensation Needed",
+			};
+			state.draftRecords.audit = state.draftRecord;
+		}
 		if (state.scenario === "partial receipt") {
 			return {
 				executionStatus: "Compensation Needed",
@@ -571,6 +643,16 @@ describe("outer action runner authorization revalidation", () => {
 			0,
 		],
 		["target changed draft", false, false, false, false, false, false, 0],
+		[
+			"audit changed during dispatch",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
 		["whitespace title", false, false, false, false, false, false, 1],
 		["approval reason changed", false, false, false, false, false, false, 0],
 		["batch dry incomplete", false, false, false, false, false, false, 0],
@@ -774,6 +856,8 @@ describe("outer action runner authorization revalidation", () => {
 					await expect(
 						runActionDryRunCommand({ request: request.id }),
 					).rejects.toThrow("ambiguous or incomplete");
+					state.request.executionIntent = "Ready for Live";
+					state.request.latestExecutionStatus = "Dry Run Passed";
 					await runActionRunnerCommand({ mode: "live", request: request.id });
 				} else {
 					await runActionDryRunCommand({ request: request.id });
@@ -825,6 +909,28 @@ describe("outer action runner authorization revalidation", () => {
 					),
 				).toBe(false);
 			}
+			if (_label === "audit changed during dispatch") {
+				expect(state.claims.size).toBe(1);
+				expect(
+					state.auditUpdate.mock.calls.some(
+						([update]) =>
+							(update as { pageId?: string }).pageId === "audit" &&
+							(
+								update as {
+									properties?: { Status?: { select?: { name?: string } } };
+								}
+							).properties?.Status?.select?.name === "Succeeded",
+					),
+				).toBe(false);
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "recovery",
+						properties: expect.objectContaining({
+							Status: { select: { name: "Compensation Needed" } },
+						}),
+					}),
+				);
+			}
 			if (_label.includes("packet interleave")) {
 				expect(state.markdown).toContain("Edited paragraph");
 				expect(state.markdown).toContain("synthetic packet");
@@ -839,7 +945,7 @@ describe("outer action runner authorization revalidation", () => {
 				return;
 			}
 			if (_label === "ambiguous packet") {
-				expect(state.request.executionIntent).toBe("Dry Run");
+				expect(state.request.executionIntent).toBe("Ready for Live");
 				expect(state.summary).toHaveBeenCalledWith(
 					expect.objectContaining({
 						results: [expect.objectContaining({ status: "Skipped" })],

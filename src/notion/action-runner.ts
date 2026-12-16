@@ -98,14 +98,13 @@ function sameRelationIds(actual: string[], expected: string[]) {
 	);
 }
 
-function matchesStartedAudit(
+function matchesAuditIdentity(
 	actual: ExternalActionExecutionRecord,
 	expected: StartedAuditIdentity,
 ) {
 	return (
 		actual.id === expected.id &&
-		actual.mode === "Live" &&
-		actual.status === "Started" &&
+		actual.mode === expected.mode &&
 		actual.idempotencyKey === expected.idempotencyKey &&
 		actual.provider === expected.provider &&
 		actual.actionKey === expected.actionKey &&
@@ -116,11 +115,11 @@ function matchesStartedAudit(
 	);
 }
 
-async function verifyCurrentStartedAudit(input: {
+async function readCurrentOwnedAudit(input: {
 	api: DirectNotionClient;
 	dataSourceId: string;
 	expected: StartedAuditIdentity;
-}) {
+}): Promise<ExternalActionExecutionRecord> {
 	const page = await input.api.retrievePageState(input.expected.id);
 	const normalize = (id: string) => id.replace(/-/g, "").toLowerCase();
 	if (
@@ -135,17 +134,74 @@ async function verifyCurrentStartedAudit(input: {
 	const [hydrated] = await hydrateCompleteRelationProperties(input.api, [
 		page as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef,
 	]);
-	if (
-		!hydrated ||
-		!matchesStartedAudit(
-			toExternalActionExecutionRecord(hydrated),
-			input.expected,
-		)
-	) {
+	if (!hydrated) {
+		throw new LiveAuditOwnershipLostError(
+			"The live audit is unavailable. Reconcile before retrying.",
+		);
+	}
+	const current = toExternalActionExecutionRecord(hydrated);
+	if (!matchesAuditIdentity(current, input.expected)) {
+		throw new LiveAuditOwnershipLostError(
+			"The live audit changed. Reconcile before retrying.",
+		);
+	}
+	return current;
+}
+
+async function verifyCurrentStartedAudit(input: {
+	api: DirectNotionClient;
+	dataSourceId: string;
+	expected: StartedAuditIdentity;
+}) {
+	const current = await readCurrentOwnedAudit(input);
+	if (current.mode !== "Live" || current.status !== "Started") {
 		throw new LiveAuditOwnershipLostError(
 			"The live audit changed before dispatch. Reconcile before retrying.",
 		);
 	}
+}
+
+async function persistUnattachedProviderReceipt(input: {
+	api: DirectNotionClient;
+	dataSourceId: string;
+	titlePropertyName: string;
+	executionTitle: string;
+	identity: StartedAuditIdentity;
+	result: GitHubExecutionResult;
+}) {
+	const title = `Provider receipt recovery - ${input.executionTitle}`;
+	const page = await input.api.createPageWithMarkdown({
+		parent: { data_source_id: input.dataSourceId },
+		properties: { [input.titlePropertyName]: titleValue(title) },
+		markdown: `# ${title}\n\nThis receipt is separate from the changed execution audit. Reconcile before retrying.`,
+	});
+	await input.api.updatePageProperties({
+		pageId: page.id,
+		maxAttempts: 1,
+		properties: {
+			"Action Request": relationValue(input.identity.actionRequestIds),
+			"Local Project": relationValue(input.identity.localProjectIds),
+			Policy: relationValue(input.identity.policyIds),
+			"Target Source": relationValue(input.identity.targetSourceIds),
+			Provider: { select: { name: input.identity.provider } },
+			"Action Key": richTextValue(input.identity.actionKey),
+			Mode: { select: { name: "Live" } },
+			"Idempotency Key": richTextValue(input.identity.idempotencyKey),
+			...outcomeProperties(
+				{
+					...input.result,
+					executionStatus: "Compensation Needed",
+					responseClassification: "Verification Failure",
+					reconcileStatus: "Pending",
+					responseSummary:
+						"Provider receipt preserved separately because the live audit changed during dispatch. Reconcile before retrying.",
+				},
+				"Compensation Needed",
+				"The original live audit changed during dispatch.",
+			),
+		},
+	});
+	return page;
 }
 
 export interface ActionRunnerResult {
@@ -1106,6 +1162,38 @@ export async function runActionRunnerCommand(
 						: validationNotes.length > 0
 							? "Failed"
 							: "Succeeded";
+				if (mode === "live") {
+					try {
+						await verifyCurrentStartedAudit({
+							api,
+							dataSourceId: phase7.executions.dataSourceId,
+							expected: startedAuditIdentity,
+						});
+					} catch {
+						retainClaim = true;
+						let recoveryId = "";
+						try {
+							const recovery = await persistUnattachedProviderReceipt({
+								api,
+								dataSourceId: phase7.executions.dataSourceId,
+								titlePropertyName: executionSchema.titlePropertyName,
+								executionTitle,
+								identity: startedAuditIdentity,
+								result: providerResult,
+							});
+							recoveryId = recovery.id;
+						} catch {
+							// Retain the local claim and surface the provider result for recovery.
+						}
+						results.push({
+							requestId: request.id,
+							executionId: recoveryId || draftExecution.id,
+							status: "Failed",
+							notes: `Provider result was observed, but the live audit changed before receipt recording. Reconcile before retrying.${providerResult.providerResultKey ? ` Provider result key ${providerResult.providerResultKey}.` : ""}${recoveryId ? ` Recovery receipt ${recoveryId}.` : " Recovery receipt could not be persisted."}`,
+						});
+						return;
+					}
+				}
 				await api.updatePageProperties({
 					pageId: draftExecution.id,
 					properties: outcomeProperties(
@@ -1295,6 +1383,23 @@ export async function runActionRunnerCommand(
 					(error instanceof ProviderSetupError ||
 						error instanceof ProviderRejectionError)
 				) {
+					try {
+						await verifyCurrentStartedAudit({
+							api,
+							dataSourceId: phase7.executions.dataSourceId,
+							expected: startedAuditIdentity,
+						});
+					} catch {
+						retainClaim = true;
+						results.push({
+							requestId: request.id,
+							executionId: draftExecution.id,
+							status: "Failed",
+							notes:
+								"The live audit changed before recording the provider rejection. Reconcile before retrying.",
+						});
+						return;
+					}
 					await api.updatePageProperties({
 						pageId: draftExecution.id,
 						properties: {
@@ -1427,6 +1532,57 @@ export async function runActionRunnerCommand(
 				if (mode === "live" && retainClaim) {
 					// Preserve the provider outcome even if recording it failed. Keep the
 					// claim until the operator reconciles any incomplete writes.
+					try {
+						const currentAudit = await readCurrentOwnedAudit({
+							api,
+							dataSourceId: phase7.executions.dataSourceId,
+							expected: startedAuditIdentity,
+						});
+						const stillOwned = observedProviderResult
+							? currentAudit.status === "Started" ||
+								(currentAudit.status ===
+									observedProviderResult.executionStatus &&
+									currentAudit.providerResultKey ===
+										observedProviderResult.providerResultKey)
+							: currentAudit.status === "Started";
+						if (!stillOwned) throw new LiveAuditOwnershipLostError();
+					} catch {
+						if (observedProviderResult) {
+							try {
+								const recovery = await persistUnattachedProviderReceipt({
+									api,
+									dataSourceId: phase7.executions.dataSourceId,
+									titlePropertyName: executionSchema.titlePropertyName,
+									executionTitle,
+									identity: startedAuditIdentity,
+									result: observedProviderResult,
+								});
+								results.push({
+									requestId: request.id,
+									executionId: recovery.id,
+									status: "Failed",
+									notes:
+										"Provider receipt preserved in a separate recovery audit because the original audit changed. Reconcile before retrying.",
+								});
+							} catch {
+								results.push({
+									requestId: request.id,
+									executionId: draftExecution.id,
+									status: "Failed",
+									notes: `Provider result key ${observedProviderResult.providerResultKey || "unknown"} could not be persisted after the audit changed. Reconcile before retrying.`,
+								});
+							}
+						} else {
+							results.push({
+								requestId: request.id,
+								executionId: draftExecution.id,
+								status: "Failed",
+								notes:
+									"The live audit changed. Its outcome was preserved and requires reconciliation.",
+							});
+						}
+						return;
+					}
 					await api.updatePageProperties({
 						pageId: draftExecution.id,
 						properties: observedProviderResult
@@ -1481,6 +1637,25 @@ export async function runActionRunnerCommand(
 				}
 				const { failureNotes, failureClassification } =
 					classifyActionRunnerFailure(error);
+				if (mode === "live") {
+					try {
+						await verifyCurrentStartedAudit({
+							api,
+							dataSourceId: phase7.executions.dataSourceId,
+							expected: startedAuditIdentity,
+						});
+					} catch {
+						retainClaim = true;
+						results.push({
+							requestId: request.id,
+							executionId: draftExecution.id,
+							status: "Failed",
+							notes:
+								"The live audit changed before failure recording. Reconcile before retrying.",
+						});
+						return;
+					}
+				}
 				await api.updatePageProperties({
 					pageId: draftExecution.id,
 					properties: {
