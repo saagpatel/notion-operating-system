@@ -82,7 +82,7 @@ describe("latest linked execution", () => {
 		);
 	});
 
-	test("rejects older success after a newer failure regardless of query order", () => {
+	test("requires exactly one linked latest execution", () => {
 		const old = baseExecution({
 			id: "old",
 			mode: "Dry Run",
@@ -95,15 +95,18 @@ describe("latest linked execution", () => {
 			executedAt: "2026-01-02T00:00:00Z",
 		});
 		const request = { latestExecutionIds: ["old", "new"] };
-		expect(latestLinkedDryRun(request, [old, failed])).toEqual(failed);
-		expect(latestLinkedDryRun(request, [failed, old])).toEqual(failed);
+		expect(latestLinkedDryRun(request, [old, failed])).toBeUndefined();
+		expect(latestLinkedDryRun(request, [failed, old])).toBeUndefined();
 		expect(latestLinkedDryRun(request, [old])).toBeUndefined();
 		expect(
 			latestLinkedDryRun(request, [
 				old,
-				{ ...failed, executedAt: old.executedAt },
+				{ ...failed, executedAt: "2025-12-31T00:00:00Z" },
 			]),
 		).toBeUndefined();
+		expect(
+			latestLinkedDryRun({ latestExecutionIds: ["old"] }, [old, failed]),
+		).toEqual(old);
 	});
 });
 

@@ -174,6 +174,8 @@ function matchesProviderReceipt(
 		responseClassification: ExternalActionExecutionRecord["responseClassification"];
 		reconcileStatus: ExternalActionExecutionRecord["reconcileStatus"];
 		providerResultKey: string;
+		issueNumber: number;
+		commentId: string;
 	},
 	provider: string,
 ): boolean {
@@ -186,7 +188,9 @@ function matchesProviderReceipt(
 			responseClassification: input.responseClassification,
 			reconcileStatus,
 			providerResultKey: input.providerResultKey,
-		});
+		}) &&
+		record.issueNumber === input.issueNumber &&
+		record.commentId === input.commentId;
 	return (
 		matches(input.reconcileStatus) ||
 		(provider === "GitHub" &&
@@ -218,6 +222,8 @@ async function verifyCurrentTerminalAudit(input: {
 	responseClassification: ExternalActionExecutionRecord["responseClassification"];
 	reconcileStatus: ExternalActionExecutionRecord["reconcileStatus"];
 	providerResultKey?: string;
+	issueNumber: number;
+	commentId: string;
 }) {
 	const current = await readCurrentOwnedAudit(input);
 	if (
@@ -228,6 +234,8 @@ async function verifyCurrentTerminalAudit(input: {
 				responseClassification: input.responseClassification,
 				reconcileStatus: input.reconcileStatus,
 				providerResultKey: input.providerResultKey ?? "",
+				issueNumber: input.issueNumber,
+				commentId: input.commentId,
 			},
 			input.expected.provider,
 		)
@@ -391,17 +399,12 @@ export function latestLinkedDryRun(
 		request.latestExecutionIds.includes(entry.id),
 	);
 	if (
+		request.latestExecutionIds.length !== 1 ||
 		!linked.length ||
 		linked.length !== new Set(request.latestExecutionIds).size
 	)
 		return undefined;
-	const times = linked.map((entry) => Date.parse(entry.executedAt));
-	if (times.some((time) => !Number.isFinite(time))) return undefined;
-	const latest = Math.max(...times);
-	const winners = linked.filter((_, index) => times[index] === latest);
-	return winners.length === 1 && winners[0]?.mode === "Dry Run"
-		? winners[0]
-		: undefined;
+	return linked[0]?.mode === "Dry Run" ? linked[0] : undefined;
 }
 
 export function evaluateActionRunnerDecision(
@@ -549,11 +552,7 @@ export async function runActionRunnerCommand(
 	const initialSources = sourcePages.map((page) =>
 		toExternalSignalSourceRecord(page),
 	);
-	const completeInitialExecutionPages = await hydrateCompleteRelationProperties(
-		api,
-		executionPages,
-	);
-	const initialExecutions = completeInitialExecutionPages.map((page) =>
+	const initialExecutions = executionPages.map((page) =>
 		toExternalActionExecutionRecord(page),
 	);
 	const eligibleRequests = requestPages
@@ -631,11 +630,9 @@ export async function runActionRunnerCommand(
 		const sources = refreshed
 			? refreshed[2].map((page) => toExternalSignalSourceRecord(page))
 			: initialSources;
-		const completeCurrentExecutionPages = refreshed
-			? await hydrateCompleteRelationProperties(api, refreshed[3])
-			: undefined;
-		const executions = completeCurrentExecutionPages
-			? completeCurrentExecutionPages.map((page) =>
+		const currentExecutionPages = refreshed ? refreshed[3] : executionPages;
+		const executions = refreshed
+			? currentExecutionPages.map((page) =>
 					toExternalActionExecutionRecord(page),
 				)
 			: initialExecutions;
@@ -657,7 +654,19 @@ export async function runActionRunnerCommand(
 			return;
 		}
 		const actionKey = policy!.title as ActuationActionKey;
-		const latestDryRun = latestLinkedDryRun(request, executions);
+		const latestDryRunCandidate = latestLinkedDryRun(request, executions);
+		const latestDryRunPage = latestDryRunCandidate
+			? currentExecutionPages.find(
+					(page) => page.id === latestDryRunCandidate.id,
+				)
+			: undefined;
+		const latestDryRun = latestDryRunPage
+			? toExternalActionExecutionRecord(
+					(
+						await hydrateCompleteRelationProperties(api, [latestDryRunPage])
+					)[0]!,
+				)
+			: undefined;
 		let target;
 		let payload;
 		let preflight:
@@ -1376,6 +1385,8 @@ export async function runActionRunnerCommand(
 						responseClassification: providerResult.responseClassification,
 						reconcileStatus: providerResult.reconcileStatus,
 						providerResultKey: providerResult.providerResultKey,
+						issueNumber: providerResult.issueNumber,
+						commentId: providerResult.commentId,
 					});
 				}
 				await requireUnchangedRequest(
@@ -1500,6 +1511,8 @@ export async function runActionRunnerCommand(
 					responseClassification: providerResult.responseClassification,
 					reconcileStatus: providerResult.reconcileStatus,
 					providerResultKey: providerResult.providerResultKey,
+					issueNumber: providerResult.issueNumber,
+					commentId: providerResult.commentId,
 				});
 				await requireUnchangedRequest(
 					api,
@@ -1764,6 +1777,8 @@ export async function runActionRunnerCommand(
 											observedProviderResult.responseClassification,
 										reconcileStatus: observedProviderResult.reconcileStatus,
 										providerResultKey: observedProviderResult.providerResultKey,
+										issueNumber: observedProviderResult.issueNumber,
+										commentId: observedProviderResult.commentId,
 									},
 									startedAuditIdentity.provider,
 								)
@@ -1815,9 +1830,10 @@ export async function runActionRunnerCommand(
 								? {
 										...observedProviderResult,
 										reconcileStatus:
-											currentAudit?.reconcileStatus === "Confirmed"
+											currentAudit?.reconcileStatus === "Confirmed" &&
+											observedProviderResult.reconcileStatus === "Pending"
 												? "Confirmed"
-												: "Pending",
+												: observedProviderResult.reconcileStatus,
 									}
 								: undefined;
 						await api.updatePageProperties({
