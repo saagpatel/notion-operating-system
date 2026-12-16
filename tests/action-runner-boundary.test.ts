@@ -12,6 +12,7 @@ import {
 } from "../src/notion/action-runner.js";
 
 const state = vi.hoisted(() => ({
+	createAudit: vi.fn(),
 	queries: vi.fn(),
 	revoked: false,
 	changedPreflight: false,
@@ -88,6 +89,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			return { titlePropertyName: "Name" };
 		}
 		async createPageWithMarkdown(input: { markdown: string }) {
+			state.createAudit(input);
 			state.auditMarkdown = input.markdown;
 			state.auditCount += 1;
 			state.currentAuditId =
@@ -95,6 +97,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					state.scenario === "started audit mismatch during dispatch" ||
 					state.scenario === "audit changed during packet" ||
 					state.scenario.startsWith("receipt ") ||
+					state.scenario === "started URL edit during dispatch" ||
 					state.scenario === "audit reconcile changed during packet") &&
 				state.auditCount > 1
 					? "recovery"
@@ -150,7 +153,9 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				});
 				return {
 					parentDataSourceId:
-						state.scenario === "standalone audit changed" && state.audited
+						["standalone audit changed", "refresh audit conflict"].includes(
+							state.scenario,
+						) && state.audited
 							? "moved"
 							: "executions",
 					properties: {
@@ -174,6 +179,19 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					},
 					archived: state.scenario === "archived draft" && state.audited,
 					...record,
+					...(state.scenario === "started URL edit"
+						? { providerUrl: "https://edited.invalid" }
+						: {}),
+					...(state.scenario === "started comment edit"
+						? { commentId: "edited" }
+						: {}),
+					...(state.scenario === "started issue edit"
+						? { issueNumber: 314 }
+						: {}),
+					...(state.scenario === "started URL edit during dispatch" &&
+					state.dispatch.mock.calls.length
+						? { providerUrl: "https://edited.invalid" }
+						: {}),
 					...(state.scenario === "changed draft" && state.audited
 						? { status: "Failed" }
 						: {}),
@@ -542,6 +560,11 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				const isSecondRequest = updateInput.pageId === state.request2.id;
 				const currentRequest = isSecondRequest ? state.request2 : state.request;
 				const properties = updateInput.properties;
+				if (
+					state.scenario === "refresh audit conflict" &&
+					"Latest Execution" in properties
+				)
+					throw new Error("foreign audit");
 				const richTextContents = (name: string, fallback: string) => {
 					if (!(name in properties)) return fallback;
 					const value = properties[name] as {
@@ -1114,6 +1137,19 @@ describe("outer action runner authorization revalidation", () => {
 		["batch dry edit", false, false, false, false, false, false, 0],
 		["incomplete requester", false, false, false, false, false, false, 0],
 		["changed during dispatch", false, false, false, false, false, false, 1],
+		["started URL edit", false, false, false, false, false, false, 0],
+		["started issue edit", false, false, false, false, false, false, 0],
+		["started comment edit", false, false, false, false, false, false, 0],
+		[
+			"started URL edit during dispatch",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
 		["refresh audit conflict", false, false, false, false, false, false, 0],
 		["rate limited twice", false, false, false, false, false, false, 1],
 		["rejection twice", false, false, false, false, false, false, 1],
@@ -1157,6 +1193,7 @@ describe("outer action runner authorization revalidation", () => {
 			expected,
 		) => {
 			state.scenario = _label;
+			state.createAudit.mockClear();
 			state.queries.mockClear();
 			state.outcomeFailed = false;
 			Object.assign(state, {
@@ -1526,6 +1563,28 @@ describe("outer action runner authorization revalidation", () => {
 				expect(state.audited).toBe(true);
 			}
 			expect(state.dispatch).toHaveBeenCalledTimes(expected);
+			if (_label.startsWith("started ") && _label.includes("edit")) {
+				expect(state.claims.size).toBe(1);
+				expect(
+					state.auditUpdate.mock.calls.filter(
+						([input]) => input.pageId === "audit",
+					),
+				).toHaveLength(1);
+				if (expected)
+					expect(state.createAudit).toHaveBeenLastCalledWith(
+						expect.objectContaining({
+							maxAttempts: 1,
+							properties: expect.objectContaining({
+								"Action Request": expect.anything(),
+								"Idempotency Key": expect.anything(),
+								"Provider Result Key": expect.anything(),
+								Status: { select: { name: "Compensation Needed" } },
+							}),
+						}),
+					);
+				return;
+			}
+
 			if (
 				[
 					"archived draft",
@@ -1561,9 +1620,8 @@ describe("outer action runner authorization revalidation", () => {
 							).properties?.Status?.select?.name === "Succeeded",
 					),
 				).toBe(false);
-				expect(state.auditUpdate).toHaveBeenCalledWith(
+				expect(state.createAudit).toHaveBeenCalledWith(
 					expect.objectContaining({
-						pageId: "recovery",
 						properties: expect.objectContaining({
 							Status: { select: { name: "Compensation Needed" } },
 						}),
@@ -1572,8 +1630,8 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			if (_label === "started audit mismatch during dispatch") {
 				expect(state.claims.size).toBe(1);
-				expect(state.auditUpdate).toHaveBeenCalledWith(
-					expect.objectContaining({ pageId: "recovery" }),
+				expect(state.createAudit).toHaveBeenCalledWith(
+					expect.objectContaining({ maxAttempts: 1 }),
 				);
 				expect(
 					state.auditUpdate.mock.calls.some(
@@ -1600,9 +1658,8 @@ describe("outer action runner authorization revalidation", () => {
 				_label === "audit reconcile changed during packet"
 			) {
 				expect(state.claims.size).toBe(1);
-				expect(state.auditUpdate).toHaveBeenCalledWith(
+				expect(state.createAudit).toHaveBeenCalledWith(
 					expect.objectContaining({
-						pageId: "recovery",
 						maxAttempts: 1,
 						properties: expect.objectContaining({
 							Status: { select: { name: "Compensation Needed" } },
@@ -2190,3 +2247,14 @@ describe("outer action runner authorization revalidation", () => {
 		},
 	);
 });
+
+test.each([0.5, -1, Number.MAX_SAFE_INTEGER + 1])(
+	"rejects invalid limit %s before dispatch",
+	async (limit) => {
+		state.dispatch.mockClear();
+		await expect(
+			runActionRunnerCommand({ mode: "live", limit }),
+		).rejects.toThrow("nonnegative safe integer");
+		expect(state.dispatch).not.toHaveBeenCalled();
+	},
+);

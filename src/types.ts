@@ -208,6 +208,7 @@ export interface MarkdownReadResult {
 }
 
 export interface CreatePageInput {
+	maxAttempts?: number;
 	parent: { page_id?: string; data_source_id?: string };
 	properties: Record<string, unknown>;
 	markdown?: string;

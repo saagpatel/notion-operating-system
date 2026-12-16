@@ -360,6 +360,7 @@ export class DirectNotionClient implements NotionApi {
 		const response = await this.http.requestJson<{ id: string; url: string }>(
 			"/pages",
 			{
+				maxAttempts: input.maxAttempts,
 				method: "POST",
 				body: {
 					parent: input.parent,

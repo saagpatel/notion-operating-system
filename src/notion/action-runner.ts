@@ -91,6 +91,9 @@ type StartedAuditIdentity = Pick<
 	| "targetSourceIds"
 	| "provider"
 	| "actionKey"
+	| "issueNumber"
+	| "commentId"
+	| "providerUrl"
 >;
 
 function sameRelationIds(actual: string[], expected: string[]) {
@@ -162,6 +165,10 @@ function matchesUnchangedStartedAudit(
 ): boolean {
 	return (
 		record.mode === expected.mode &&
+		record.issueNumber === expected.issueNumber &&
+		record.commentId === expected.commentId &&
+		normalizeProviderUrl(record.providerUrl) ===
+			normalizeProviderUrl(expected.providerUrl) &&
 		matchesActionExecutionPostconditions({
 			record,
 			status: "Started",
@@ -267,13 +274,11 @@ async function persistUnattachedProviderReceipt(input: {
 	const title = `Provider receipt recovery - ${input.executionTitle}`;
 	const page = await input.api.createPageWithMarkdown({
 		parent: { data_source_id: input.dataSourceId },
-		properties: { [input.titlePropertyName]: titleValue(title) },
-		markdown: `# ${title}\n\nThis receipt is separate from the changed execution audit. Reconcile before retrying.`,
-	});
-	await input.api.updatePageProperties({
-		pageId: page.id,
 		maxAttempts: 1,
+		markdown: `# ${title}\n\nThis receipt is separate from the changed execution audit. Reconcile before retrying.`,
 		properties: {
+			[input.titlePropertyName]: titleValue(title),
+			"Executed At": { date: { start: new Date().toISOString() } },
 			"Action Request": relationValue(input.identity.actionRequestIds),
 			"Local Project": relationValue(input.identity.localProjectIds),
 			Policy: relationValue(input.identity.policyIds),
@@ -507,6 +512,13 @@ export interface ActionRunnerCommandOptions {
 export async function runActionRunnerCommand(
 	options: ActionRunnerCommandOptions = {},
 ): Promise<void> {
+	if (
+		options.limit !== undefined &&
+		(!Number.isSafeInteger(options.limit) || options.limit < 0)
+	)
+		throw new AppError(
+			"Action runner limit must be a nonnegative safe integer.",
+		);
 	const token = resolveRequiredNotionToken(
 		"NOTION_TOKEN is required for the action runner",
 	);
@@ -932,6 +944,10 @@ export async function runActionRunnerCommand(
 				},
 			});
 			const startedAuditIdentity: StartedAuditIdentity = {
+				issueNumber:
+					payload.provider === "GitHub" ? request.targetNumber || 0 : 0,
+				commentId: "",
+				providerUrl: "",
 				id: draftExecution.id,
 				mode: mode === "live" ? "Live" : "Dry Run",
 				status: "Started",
@@ -947,23 +963,34 @@ export async function runActionRunnerCommand(
 			let observedProviderResult: GitHubExecutionResult | undefined;
 			let auditOutcomeRecorded = false;
 			const disableRequestForReconciliation = async () => {
-				await requireUnchangedRequest(
-					api,
-					request,
-					config.phase6Governance!.actionRequests.dataSourceId,
-				);
-				await api.updatePageProperties({
-					pageId: request.id,
-					maxAttempts: 1,
-					properties: {
-						"Latest Execution": relationValue([draftExecution.id]),
-						"Latest Execution Status": { select: { name: "Problem" } },
-						"Execution Intent": { select: { name: "Dry Run" } },
-						"Execution Notes": richTextValue(
-							"Dry-run finalization is incomplete. Reconcile before retrying.",
-						),
-					},
-				});
+				const sourceId = config.phase6Governance!.actionRequests.dataSourceId;
+				const notes =
+					"Dry-run finalization is incomplete. Reconcile before retrying.";
+				try {
+					await requireUnchangedRequest(api, request, sourceId);
+					await api.updatePageProperties({
+						pageId: request.id,
+						maxAttempts: 1,
+						properties: {
+							"Latest Execution Status": { select: { name: "Problem" } },
+							"Execution Intent": { select: { name: "Dry Run" } },
+							"Execution Notes": richTextValue(notes),
+						},
+					});
+					await requireUnchangedRequest(
+						api,
+						{
+							...request,
+							executionIntent: "Dry Run",
+							latestExecutionStatus: "Problem",
+							executionNotes: notes,
+						},
+						sourceId,
+					);
+					return "Request disabled and verified.";
+				} catch {
+					return "Could not verify that live authorization was disabled. Inspect the request before running again.";
+				}
 			};
 			try {
 				try {
@@ -1940,32 +1967,28 @@ export async function runActionRunnerCommand(
 					mode === "dry-run" &&
 					error instanceof LiveAuditOwnershipLostError
 				) {
-					try {
-						await disableRequestForReconciliation();
-					} catch {
-						// Preserve a request changed by another writer.
-					}
+					const demotion = await disableRequestForReconciliation();
 					results.push({
 						requestId: request.id,
 						executionId: draftExecution.id,
 						status: "Failed",
 						notes:
-							"The dry-run audit changed and was left untouched. Reconcile before retrying.",
+							"The dry-run audit changed and was left untouched. Reconcile before retrying." +
+							" " +
+							demotion,
 					});
 					return;
 				}
 				if (mode === "dry-run" && auditOutcomeRecorded) {
-					try {
-						await disableRequestForReconciliation();
-					} catch {
-						// Preserve a request changed by another writer.
-					}
+					const demotion = await disableRequestForReconciliation();
 					results.push({
 						requestId: request.id,
 						executionId: draftExecution.id,
 						status: "Failed",
 						notes:
-							"Dry-run audit outcome is preserved. Request or packet finalization needs reconciliation.",
+							"Dry-run audit outcome is preserved. Request or packet finalization needs reconciliation." +
+							" " +
+							demotion,
 					});
 					return;
 				}
@@ -1977,17 +2000,15 @@ export async function runActionRunnerCommand(
 							expected: startedAuditIdentity,
 						});
 					} catch {
-						try {
-							await disableRequestForReconciliation();
-						} catch {
-							// Preserve intervening edits and leave the disputed audit untouched.
-						}
+						const demotion = await disableRequestForReconciliation();
 						results.push({
 							requestId: request.id,
 							executionId: draftExecution.id,
 							status: "Failed",
 							notes:
-								"The dry-run audit changed before failure recording and was left untouched.",
+								"The dry-run audit changed before failure recording and was left untouched." +
+								" " +
+								demotion,
 						});
 						return;
 					}
