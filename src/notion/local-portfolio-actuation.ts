@@ -3371,6 +3371,7 @@ function vercelFollowupFailure(
 	providerResultKey: string,
 	providerUrl: string,
 	stage: string,
+	error: unknown,
 ): GitHubExecutionResult {
 	return {
 		executionStatus: "Compensation Needed",
@@ -3380,7 +3381,11 @@ function vercelFollowupFailure(
 		commentId: "",
 		labelDeltaSummary: "",
 		assigneeDeltaSummary: "",
-		responseClassification: "Verification Failure",
+		responseClassification:
+			error instanceof ProviderRejectionError &&
+			error.classification === "Rate Limited"
+				? "Rate Limited"
+				: "Verification Failure",
 		reconcileStatus: "Pending",
 		responseSummary: `Vercel accepted the mutation, but ${stage} failed. Reconcile the recorded deployment.`,
 	};
@@ -3454,20 +3459,13 @@ export async function executeVercelRedeploy(input: {
 					token,
 				})
 			: undefined;
-	} catch {
-		return {
-			executionStatus: "Compensation Needed",
-			providerResultKey: deploymentId,
-			providerUrl: normalizeVercelDeploymentUrl(body.url),
-			issueNumber: 0,
-			commentId: "",
-			labelDeltaSummary: "",
-			assigneeDeltaSummary: "",
-			responseClassification: "Verification Failure",
-			reconcileStatus: "Pending",
-			responseSummary:
-				"Vercel accepted the redeploy, but verification failed. Reconcile the recorded deployment.",
-		};
+	} catch (error) {
+		return vercelFollowupFailure(
+			deploymentId,
+			normalizeVercelDeploymentUrl(body.url),
+			"redeploy verification",
+			error,
+		);
 	}
 	const providerUrl =
 		normalizeVercelDeploymentUrl(body.url) || verification?.providerUrl || "";
@@ -3599,11 +3597,12 @@ export async function executeVercelRollback(input: {
 			reconcileStatus: "Confirmed",
 			responseSummary: `Rolled back ${input.payload.projectName} to deployment ${input.payload.rollbackDeploymentId}.`,
 		};
-	} catch {
+	} catch (error) {
 		return vercelFollowupFailure(
 			providerResultKey,
 			input.payload.rollbackDeploymentUrl,
 			"description update or verification",
+			error,
 		);
 	}
 }
@@ -3693,11 +3692,12 @@ export async function executeVercelPromote(input: {
 			reconcileStatus: "Confirmed",
 			responseSummary: `Promoted ${input.payload.projectName} to deployment ${input.payload.promoteDeploymentId}.`,
 		};
-	} catch {
+	} catch (error) {
 		return vercelFollowupFailure(
 			providerResultKey,
 			input.payload.promoteDeploymentUrl,
 			"verification",
+			error,
 		);
 	}
 }

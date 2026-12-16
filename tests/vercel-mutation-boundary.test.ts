@@ -243,3 +243,22 @@ test("retains promotion receipt when the accepted response body is unreadable", 
 		executionStatus: "Compensation Needed",
 	});
 });
+test("keeps the accepted receipt when verification is throttled", async () => {
+	vi.stubEnv("VERCEL_TOKEN", "synthetic");
+	const transport = vi
+		.fn()
+		.mockResolvedValueOnce(
+			Response.json({ id: "accepted", url: "example.invalid" }),
+		)
+		.mockResolvedValueOnce(new Response(null, { status: 429 }));
+	vi.stubGlobal("fetch", transport);
+	await expect(
+		executeVercelRedeploy({ payload: redeploy }),
+	).resolves.toMatchObject({
+		executionStatus: "Compensation Needed",
+		providerResultKey: "accepted",
+		responseClassification: "Rate Limited",
+		reconcileStatus: "Pending",
+	});
+	expect(transport).toHaveBeenCalledTimes(2);
+});

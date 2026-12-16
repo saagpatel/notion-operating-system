@@ -1,6 +1,6 @@
 # Live action claims
 
-The action runner takes an exclusive local claim for the live idempotency key
+The action runner takes an exclusive local claim for the stable action request ID
 before creating its Started audit record. The claim lives in the current
 user's private `~/.local/state/notion-operating-system/live-claims` directory.
 Participating processes on the same host and user account share this directory.
@@ -17,7 +17,7 @@ still produce duplicate packets. Inspect ambiguous markers before retrying.
 A confirmed successful outcome releases the claim after the audit and request
 updates complete. A provider call with an uncertain outcome, or an interruption
 during outcome recording, leaves the claim held. A competing run stops. The
-runner also checks recorded Started and unresolved live executions for the key.
+runner also checks recorded Started and unresolved live executions by request ID and by the exact payload key.
 
 For recovery, inspect the exact audit record, provider outcome and current
 request with the operator. Reconcile any uncertain external effect before an
