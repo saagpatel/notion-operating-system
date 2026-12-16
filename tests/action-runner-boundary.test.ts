@@ -12,6 +12,7 @@ import {
 } from "../src/notion/action-runner.js";
 
 const state = vi.hoisted(() => ({
+	queries: vi.fn(),
 	revoked: false,
 	changedPreflight: false,
 	lateRevoked: false,
@@ -93,6 +94,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				(state.scenario === "audit changed during dispatch" ||
 					state.scenario === "started audit mismatch during dispatch" ||
 					state.scenario === "audit changed during packet" ||
+					state.scenario.startsWith("receipt ") ||
 					state.scenario === "audit reconcile changed during packet") &&
 				state.auditCount > 1
 					? "recovery"
@@ -118,6 +120,12 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			return { id: state.currentAuditId, url: "synthetic" };
 		}
 		async retrievePageState(id: string) {
+			if (
+				id === "request-2" &&
+				state.scenario === "batch second read fails" &&
+				state.dispatch.mock.calls.length
+			)
+				throw new Error("synthetic refresh failure");
 			if (id === "request-2")
 				return { ...state.request2, parentDataSourceId: "requests" };
 			if (id === "dry-2")
@@ -169,7 +177,9 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					...(state.scenario === "changed draft" && state.audited
 						? { status: "Failed" }
 						: {}),
-					...(state.scenario === "batch dry audit changed" && state.audited
+					...(["batch dry audit changed", "refresh audit conflict"].includes(
+						state.scenario,
+					) && state.audited
 						? { status: "Failed" }
 						: {}),
 					...(state.scenario === "batch dry terminal audit changed" &&
@@ -327,15 +337,22 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				}
 				if (
 					state.scenario === "receipt issue number changed during packet" ||
-					state.scenario === "receipt comment id changed during packet"
+					state.scenario === "receipt comment id changed during packet" ||
+					state.scenario.startsWith("receipt provider URL")
 				) {
 					state.draftRecord = {
 						...state.draftRecord,
 						...(state.scenario === "receipt issue number changed during packet"
 							? { issueNumber: 99 }
-							: { commentId: "changed-comment" }),
+							: state.scenario === "receipt comment id changed during packet"
+								? { commentId: "changed-comment" }
+								: { providerUrl: "https://changed.invalid/resource" }),
 					};
 					state.draftRecords.audit = state.draftRecord;
+					if (
+						state.scenario === "receipt provider URL changed then packet failed"
+					)
+						throw new Error("packet failed");
 				}
 				if (
 					state.scenario === "standalone audit project changed during packet"
@@ -476,6 +493,11 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						)?.rich_text?.[0]?.text?.content ??
 						previous.commentId ??
 						"",
+					providerUrl:
+						"Provider URL" in updateInput.properties
+							? ((updateInput.properties["Provider URL"] as { url?: string })
+									.url ?? "")
+							: (previous.providerUrl ?? ""),
 					reconcileStatus:
 						(
 							updateInput.properties["Reconcile Status"] as
@@ -619,14 +641,13 @@ vi.mock(
 		...(await original<
 			typeof import("../src/notion/local-portfolio-control-tower-live.js")
 		>()),
-		fetchAllPages: async (_sdk: unknown, id: string) => {
-			if (
-				state.scenario === "batch second read fails" &&
-				state.dispatch.mock.calls.length &&
-				id === "requests"
-			) {
-				throw new Error("synthetic refresh failure");
-			}
+		fetchAllPages: async (
+			_sdk: unknown,
+			id: string,
+			_optionsName: string,
+			options?: { filter?: unknown },
+		) => {
+			state.queries(id, options?.filter);
 			if (id === "requests" && state.audited && state.readError)
 				throw new Error("synthetic read failure");
 			if (
@@ -838,6 +859,8 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 				responseSummary: "Follow-up failed.",
 			};
 		}
+		if (state.scenario === "rate limited twice")
+			throw new ProviderRejectionError(429);
 		if (state.scenario === "rejection twice")
 			throw new ProviderRejectionError(422);
 		if (state.scenario === "changed during dispatch") state.revoked = true;
@@ -990,6 +1013,26 @@ describe("outer action runner authorization revalidation", () => {
 			1,
 		],
 		[
+			"receipt provider URL changed then packet failed",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
+		[
+			"receipt provider URL changed during packet",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
+		[
 			"unrelated audit relation read fails",
 			false,
 			false,
@@ -1071,6 +1114,8 @@ describe("outer action runner authorization revalidation", () => {
 		["batch dry edit", false, false, false, false, false, false, 0],
 		["incomplete requester", false, false, false, false, false, false, 0],
 		["changed during dispatch", false, false, false, false, false, false, 1],
+		["refresh audit conflict", false, false, false, false, false, false, 0],
+		["rate limited twice", false, false, false, false, false, false, 1],
 		["rejection twice", false, false, false, false, false, false, 1],
 		["partial receipt", false, false, false, false, false, false, 1],
 		["outcome failed twice", false, false, false, false, false, false, 1],
@@ -1112,6 +1157,7 @@ describe("outer action runner authorization revalidation", () => {
 			expected,
 		) => {
 			state.scenario = _label;
+			state.queries.mockClear();
 			state.outcomeFailed = false;
 			Object.assign(state, {
 				revoked,
@@ -1426,7 +1472,24 @@ describe("outer action runner authorization revalidation", () => {
 					state.request.latestExecutionStatus = "Dry Run Passed";
 					await runActionRunnerCommand({ mode: "live", request: request.id });
 				}
-			} else if (_label === "rejection twice") {
+			} else if (_label === "refresh audit conflict") {
+				expect(state.request.executionIntent).toBe("Ready for Live");
+				await runActionRunnerCommand({ mode: "dry-run", request: request.id });
+				expect(state.request.executionIntent).toBe("Dry Run");
+				expect(state.request.latestExecutionStatus).toBe("Problem");
+				expect(
+					state.auditUpdate.mock.calls.filter(
+						([input]) => input.pageId === "audit",
+					),
+				).toHaveLength(1);
+				state.scenario = "approved";
+				await runActionRunnerCommand({ mode: "live", request: request.id });
+				expect(state.dispatch).not.toHaveBeenCalled();
+				return;
+			} else if (
+				_label === "rejection twice" ||
+				_label === "rate limited twice"
+			) {
 				await runActionRunnerCommand({ mode: "live" });
 				await runActionRunnerCommand({ mode: "live" });
 			} else if (_label.startsWith("batch")) {
@@ -1706,8 +1769,13 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			if (
 				_label === "receipt issue number changed during packet" ||
-				_label === "receipt comment id changed during packet"
+				_label === "receipt comment id changed during packet" ||
+				_label.startsWith("receipt provider URL")
 			) {
+				if (_label.startsWith("receipt provider URL"))
+					expect(state.draftRecords.audit?.providerUrl).toBe(
+						"https://changed.invalid/resource",
+					);
 				expect(state.claims.size).toBe(1);
 				expect(state.request.latestExecutionStatus).toBe("Dry Run Passed");
 				expect(state.summary.mock.calls.at(-1)?.[0]).toEqual(
@@ -1732,6 +1800,21 @@ describe("outer action runner authorization revalidation", () => {
 				expect(reconcileWrites.slice(1)).not.toContain("Pending");
 			}
 			if (_label === "batch stale first") {
+				expect(
+					state.queries.mock.calls.filter(([, filter]) => !filter),
+				).toHaveLength(4);
+				const filtered = state.queries.mock.calls.filter(
+					([, filter]) => filter,
+				);
+				expect(filtered.length).toBeGreaterThanOrEqual(2);
+				for (const [source, filter] of filtered) {
+					expect(source).toBe("executions");
+					expect(filter).toEqual({
+						property: "Idempotency Key",
+						rich_text: { equals: expect.any(String) },
+					});
+				}
+
 				expect(state.summary).toHaveBeenCalledWith(
 					expect.objectContaining({
 						results: [
@@ -1927,7 +2010,8 @@ describe("outer action runner authorization revalidation", () => {
 					}),
 				);
 			}
-			if (_label === "rejection twice") {
+			if (_label === "rejection twice" || _label === "rate limited twice") {
+				expect(state.claims.size).toBe(0);
 				expect(state.packet).toHaveBeenCalledWith(
 					expect.objectContaining({
 						request: expect.objectContaining({
@@ -1937,7 +2021,10 @@ describe("outer action runner authorization revalidation", () => {
 						latestExecution: expect.objectContaining({
 							id: "audit",
 							status: "Failed",
-							responseClassification: "Validation Failure",
+							responseClassification:
+								_label === "rate limited twice"
+									? "Rate Limited"
+									: "Validation Failure",
 						}),
 					}),
 				);

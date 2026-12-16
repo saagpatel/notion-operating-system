@@ -101,6 +101,11 @@ function sameRelationIds(actual: string[], expected: string[]) {
 	);
 }
 
+// Preserve fragments (GitHub comment identities) and path distinctions.
+function normalizeProviderUrl(value: string): string {
+	return value.trim();
+}
+
 function matchesAuditIdentity(
 	actual: ExternalActionExecutionRecord,
 	expected: StartedAuditIdentity,
@@ -176,6 +181,7 @@ function matchesProviderReceipt(
 		providerResultKey: string;
 		issueNumber: number;
 		commentId: string;
+		providerUrl: string;
 	},
 	provider: string,
 ): boolean {
@@ -190,7 +196,9 @@ function matchesProviderReceipt(
 			providerResultKey: input.providerResultKey,
 		}) &&
 		record.issueNumber === input.issueNumber &&
-		record.commentId === input.commentId;
+		record.commentId === input.commentId &&
+		normalizeProviderUrl(record.providerUrl) ===
+			normalizeProviderUrl(input.providerUrl);
 	return (
 		matches(input.reconcileStatus) ||
 		(provider === "GitHub" &&
@@ -224,6 +232,7 @@ async function verifyCurrentTerminalAudit(input: {
 	providerResultKey?: string;
 	issueNumber: number;
 	commentId: string;
+	providerUrl: string;
 }) {
 	const current = await readCurrentOwnedAudit(input);
 	if (
@@ -236,6 +245,7 @@ async function verifyCurrentTerminalAudit(input: {
 				providerResultKey: input.providerResultKey ?? "",
 				issueNumber: input.issueNumber,
 				commentId: input.commentId,
+				providerUrl: input.providerUrl,
 			},
 			input.expected.provider,
 		)
@@ -577,45 +587,53 @@ export async function runActionRunnerCommand(
 	const results: ActionRunnerResult[] = [];
 	let liveProviderAttempts = 0;
 
+	const readPage = async (id: string, expectedSource: string) => {
+		const page = await api.retrievePageState(id);
+		const normalized = (value: string) => value.replace(/-/g, "").toLowerCase();
+		if (
+			normalized(page.id) !== normalized(id) ||
+			page.archived ||
+			!page.parentDataSourceId ||
+			normalized(page.parentDataSourceId) !== normalized(expectedSource)
+		) {
+			throw new Error(
+				"Page is archived or belongs to a different data source.",
+			);
+		}
+		const [hydrated] = await hydrateCompleteRelationProperties(api, [
+			page as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef,
+		]);
+		if (!hydrated) throw new Error("Page is unavailable.");
+		return hydrated;
+	};
+	const matchingExecutions = (key: string) =>
+		fetchAllPages(
+			sdk,
+			phase7.executions.dataSourceId,
+			executionSchema.titlePropertyName,
+			{ filter: { property: "Idempotency Key", rich_text: { equals: key } } },
+		);
 	const processCandidate = async (candidate: ActionRequestRecord) => {
 		// Refresh authorization inputs for each live action after any earlier batch work.
-		const refreshed =
+		const selectedPages =
 			mode === "live"
-				? await Promise.all([
-						fetchAllPages(
-							sdk,
+				? [
+						await readPage(
+							candidate.id,
 							config.phase6Governance!.actionRequests.dataSourceId,
-							requestSchema.titlePropertyName,
 						),
-						fetchAllPages(
-							sdk,
-							config.phase6Governance!.policies.dataSourceId,
-							policySchema.titlePropertyName,
-						),
-						fetchAllPages(
-							sdk,
-							config.phase5ExternalSignals!.sources.dataSourceId,
-							sourceSchema.titlePropertyName,
-						),
-						fetchAllPages(
-							sdk,
-							phase7.executions.dataSourceId,
-							executionSchema.titlePropertyName,
-						),
-					])
-				: undefined;
-		const selectedPages = await hydrateCompleteRelationProperties(
-			api,
-			(refreshed?.[0] ?? requestPages).filter(
-				(page) => page.id === candidate.id,
-			),
-		);
-		const request = refreshed
-			? selectCurrentRequest(
-					candidate,
-					selectedPages.map(toActionRequestRecord),
-				)
-			: selectedPages.map(toActionRequestRecord)[0];
+					]
+				: await hydrateCompleteRelationProperties(
+						api,
+						requestPages.filter((page) => page.id === candidate.id),
+					);
+		const request =
+			mode === "live"
+				? selectCurrentRequest(
+						candidate,
+						selectedPages.map(toActionRequestRecord),
+					)
+				: selectedPages.map(toActionRequestRecord)[0];
 		if (!request) {
 			results.push({
 				requestId: candidate.id,
@@ -624,18 +642,57 @@ export async function runActionRunnerCommand(
 			});
 			return;
 		}
-		const policies = refreshed
-			? refreshed[1].map((page) => toActionPolicyRecord(page))
-			: initialPolicies;
-		const sources = refreshed
-			? refreshed[2].map((page) => toExternalSignalSourceRecord(page))
-			: initialSources;
-		const currentExecutionPages = refreshed ? refreshed[3] : executionPages;
-		const executions = refreshed
-			? currentExecutionPages.map((page) =>
-					toExternalActionExecutionRecord(page),
-				)
-			: initialExecutions;
+		if (
+			mode === "live" &&
+			(request.policyIds.length !== 1 ||
+				request.targetSourceIds.length !== 1 ||
+				request.latestExecutionIds.length !== 1)
+		) {
+			results.push({
+				requestId: request.id,
+				status: "Skipped",
+				notes:
+					"Live execution requires one policy, one target and one dry-run receipt.",
+			});
+			return;
+		}
+		const [currentPolicyPages, currentSourcePages, currentExecutionPages] =
+			mode === "live"
+				? await Promise.all([
+						Promise.all(
+							request.policyIds.map((id) =>
+								readPage(id, config.phase6Governance!.policies.dataSourceId),
+							),
+						),
+						Promise.all(
+							request.targetSourceIds.map((id) =>
+								readPage(
+									id,
+									config.phase5ExternalSignals!.sources.dataSourceId,
+								),
+							),
+						),
+						Promise.all(
+							request.latestExecutionIds.map((id) =>
+								readPage(id, phase7.executions.dataSourceId),
+							),
+						),
+					])
+				: [policyPages, sourcePages, executionPages];
+		const policies =
+			mode === "live"
+				? currentPolicyPages.map((page) => toActionPolicyRecord(page))
+				: initialPolicies;
+		const sources =
+			mode === "live"
+				? currentSourcePages.map((page) => toExternalSignalSourceRecord(page))
+				: initialSources;
+		const executions =
+			mode === "live"
+				? currentExecutionPages.map((page) =>
+						toExternalActionExecutionRecord(page),
+					)
+				: initialExecutions;
 		const policy = policies.find((entry) =>
 			request.policyIds.includes(entry.id),
 		);
@@ -784,7 +841,12 @@ export async function runActionRunnerCommand(
 		const decision = evaluateActionRunnerDecision({
 			request,
 			policies,
-			executions,
+			executions:
+				mode === "live"
+					? (await matchingExecutions(idempotencyKey)).map((page) =>
+							toExternalActionExecutionRecord(page),
+						)
+					: executions,
 			mode,
 			actionKey,
 			idempotencyKey,
@@ -907,11 +969,7 @@ export async function runActionRunnerCommand(
 				try {
 					if (mode === "live") {
 						// The audit writes above may take time. Recheck current authority before dispatch.
-						const executionPagesNow = await fetchAllPages(
-							sdk,
-							phase7.executions.dataSourceId,
-							executionSchema.titlePropertyName,
-						);
+						const executionPagesNow = await matchingExecutions(idempotencyKey);
 						const currentPreflight =
 							actionKey === "vercel.redeploy"
 								? await fetchVercelRedeployPreflight({ target })
@@ -944,26 +1002,6 @@ export async function runActionRunnerCommand(
 						) {
 							throw new Error("Governance data sources changed.");
 						}
-						const readPage = async (id: string, expectedSource: string) => {
-							const page = await api.retrievePageState(id);
-							const normalized = (value: string) =>
-								value.replace(/-/g, "").toLowerCase();
-							if (
-								page.archived ||
-								!page.parentDataSourceId ||
-								normalized(page.parentDataSourceId) !==
-									normalized(expectedSource)
-							) {
-								throw new Error(
-									"Page is archived or belongs to a different data source.",
-								);
-							}
-							const [hydrated] = await hydrateCompleteRelationProperties(api, [
-								page as unknown as import("./local-portfolio-control-tower-live.js").DataSourcePageRef,
-							]);
-							if (!hydrated) throw new Error("Page is unavailable.");
-							return hydrated;
-						};
 						const latestRequestPage = await readPage(
 							request.id,
 							config.phase6Governance!.actionRequests.dataSourceId,
@@ -1357,14 +1395,9 @@ export async function runActionRunnerCommand(
 						});
 						return;
 					}
-					results.push({
-						requestId: request.id,
-						executionId: draftExecution.id,
-						status: "Failed",
-						notes:
-							"Dry-run audit changed before outcome recording. No audit write was made.",
-					});
-					return;
+					throw new LiveAuditOwnershipLostError(
+						"Dry-run audit changed before outcome recording.",
+					);
 				}
 				if (mode === "live") {
 					await api.updatePageProperties({
@@ -1387,6 +1420,7 @@ export async function runActionRunnerCommand(
 						providerResultKey: providerResult.providerResultKey,
 						issueNumber: providerResult.issueNumber,
 						commentId: providerResult.commentId,
+						providerUrl: providerResult.providerUrl,
 					});
 				}
 				await requireUnchangedRequest(
@@ -1513,6 +1547,7 @@ export async function runActionRunnerCommand(
 					providerResultKey: providerResult.providerResultKey,
 					issueNumber: providerResult.issueNumber,
 					commentId: providerResult.commentId,
+					providerUrl: providerResult.providerUrl,
 				});
 				await requireUnchangedRequest(
 					api,
@@ -1779,6 +1814,7 @@ export async function runActionRunnerCommand(
 										providerResultKey: observedProviderResult.providerResultKey,
 										issueNumber: observedProviderResult.issueNumber,
 										commentId: observedProviderResult.commentId,
+										providerUrl: observedProviderResult.providerUrl,
 									},
 									startedAuditIdentity.provider,
 								)
@@ -1941,6 +1977,11 @@ export async function runActionRunnerCommand(
 							expected: startedAuditIdentity,
 						});
 					} catch {
+						try {
+							await disableRequestForReconciliation();
+						} catch {
+							// Preserve intervening edits and leave the disputed audit untouched.
+						}
 						results.push({
 							requestId: request.id,
 							executionId: draftExecution.id,
