@@ -805,6 +805,11 @@ export async function runActionRunnerCommand(
 				preflight = await fetchGitHubActionPreflight({ payload });
 			}
 		} catch (error) {
+			if (
+				error instanceof ProviderRejectionError &&
+				error.classification === "Rate Limited"
+			)
+				rateLimited = true;
 			results.push({
 				requestId: request.id,
 				status: "Skipped",
@@ -866,6 +871,7 @@ export async function runActionRunnerCommand(
 			mode === "dry-run"
 				? computeDryRunApprovalKey({
 						requestId: request.id,
+						requestLocalProjectIds: request.localProjectIds,
 						actionKey,
 						targetSourceId: target.source.id,
 						policy: policy!,
@@ -917,7 +923,10 @@ export async function runActionRunnerCommand(
 		try {
 			const now = new Date().toISOString();
 			const executionTitle = `${modeLabel} run - ${request.title} - ${now.slice(0, 19)}`;
-			if (mode === "dry-run") await localPreviews.invalidate(request.id);
+			const generation =
+				mode === "dry-run"
+					? await localPreviews.invalidate(request.id)
+					: undefined;
 			const draftExecution = await api.createPageWithMarkdown({
 				parent: { data_source_id: phase7.executions.dataSourceId },
 				maxAttempts: 1,
@@ -1220,6 +1229,7 @@ export async function runActionRunnerCommand(
 								}) &&
 								computeDryRunApprovalKey({
 									requestId: current.id,
+									requestLocalProjectIds: current.localProjectIds,
 									policy: currentPolicy,
 									targetSourceId: currentTarget.source.id,
 									actionKey,
@@ -1228,6 +1238,7 @@ export async function runActionRunnerCommand(
 								}) ===
 									computeDryRunApprovalKey({
 										requestId: request.id,
+										requestLocalProjectIds: request.localProjectIds,
 										policy: policy!,
 										targetSourceId: target.source.id,
 										actionKey,
@@ -1301,6 +1312,11 @@ export async function runActionRunnerCommand(
 						}
 					}
 				} catch (error) {
+					if (
+						error instanceof ProviderRejectionError &&
+						error.classification === "Rate Limited"
+					)
+						rateLimited = true;
 					if (error instanceof LiveAuditOwnershipLostError) {
 						retainClaim = true;
 						results.push({
@@ -1696,7 +1712,7 @@ export async function runActionRunnerCommand(
 						},
 						config.phase6Governance!.actionRequests.dataSourceId,
 					);
-					await localPreviews.finalize(request.id, terminalKey);
+					await localPreviews.finalize(request.id, terminalKey, generation!);
 				}
 				results.push({
 					requestId: request.id,
@@ -2233,8 +2249,8 @@ export async function runActionRunnerCommand(
 	};
 	for (const candidate of requests) {
 		if (
-			mode === "live" &&
-			(rateLimited || liveProviderAttempts >= liveAttemptLimit)
+			rateLimited ||
+			(mode === "live" && liveProviderAttempts >= liveAttemptLimit)
 		)
 			break;
 		try {

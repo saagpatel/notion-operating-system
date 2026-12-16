@@ -40,3 +40,9 @@ runner consumes the receipt once at dispatch, including when the provider
 subsequently rejects the request. After a rate limit, wait for the provider
 to allow requests again. Reconcile any unresolved claim before a new preview.
 Do not copy receipt files between hosts or restore an old receipt to retry.
+
+Receipt updates use a short exclusive directory lock per request. A replacement
+preview starts a new generation, so an older preview finishing late cannot
+restore its receipt. An interrupted update can leave a lock directory. Confirm
+the owner has stopped and reconcile the associated request and audits before
+removing a stale lock. Generate a new preview after recovery.
