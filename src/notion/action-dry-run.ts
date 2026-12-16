@@ -5,9 +5,6 @@ import {
 } from "./action-request-snapshot.js";
 import { computeDryRunApprovalKey } from "./actuation-approval.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
-
-class DryRunAuditOwnershipLostError extends Error {}
-
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
 import { resolveRequiredNotionToken } from "../cli/context.js";
 import { isDirectExecution, runLegacyCliPath } from "../cli/legacy.js";
@@ -69,6 +66,8 @@ import {
 	UNTRUSTED_CONTENT_NOTICE,
 	untrustedMarkdownEvidence,
 } from "./untrusted-content.js";
+
+class DryRunAuditOwnershipLostError extends Error {}
 
 export interface ActionDryRunPreparation {
 	target: ReturnType<typeof resolveActuationTarget> | null;
@@ -753,7 +752,7 @@ export async function runActionDryRunCommand(
 		const packet = renderActuationPacketSection({
 			request: {
 				...guardedRequest,
-				executionIntent: postDryRun.executionIntent,
+				executionIntent: guardedRequest.executionIntent,
 			},
 			payload,
 			preflight,
@@ -769,7 +768,7 @@ export async function runActionDryRunCommand(
 				provider: payload?.provider ?? "GitHub",
 				actionKey,
 				mode: "Dry Run",
-				status: validationNotes.length > 0 ? "Failed" : "Succeeded",
+				status: "Started",
 				idempotencyKey,
 				executedAt: now.slice(0, 10),
 				providerResultKey: "",
@@ -790,15 +789,10 @@ export async function runActionDryRunCommand(
 								preflight: preflight as GitHubActionPreflight,
 							})
 						: "",
-				responseClassification:
-					validationNotes.length > 0 ? "Validation Failure" : "Success",
-				reconcileStatus: "Not Needed",
+				responseClassification: "Transient Failure",
+				reconcileStatus: "Pending",
 				responseSummary:
-					validationNotes.length > 0
-						? "Dry run found validation blockers."
-						: preflightNotes.length > 0
-							? `Dry run succeeded. ${preflightNotes.join(" ")}`
-							: "Dry run succeeded.",
+					"Dry-run evidence is provisional. Check the current request and audit Status properties for the final result.",
 				failureNotes: validationNotes.join(" "),
 				compensationPlan:
 					payload?.provider === "Vercel"
