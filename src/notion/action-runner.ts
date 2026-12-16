@@ -1,3 +1,4 @@
+import { localPreviews } from "./preview-receipt.js";
 import { writeManagedActuationPacket } from "./actuation-managed-packet.js";
 import {
 	canonicalRequest,
@@ -620,6 +621,7 @@ export async function runActionRunnerCommand(
 
 	const results: ActionRunnerResult[] = [];
 	let liveProviderAttempts = 0;
+	let rateLimited = false;
 
 	const readPage = async (id: string, expectedSource: string) => {
 		const page = await api.retrievePageState(id);
@@ -812,11 +814,12 @@ export async function runActionRunnerCommand(
 		}
 
 		const validationNotes = evaluateActionRequestReadiness({
-			request,
+			request:
+				mode === "live" ? request : { ...request, executionIntent: "Dry Run" },
 			policies,
 			target,
 			config,
-			latestDryRun,
+			latestDryRun: mode === "live" ? latestDryRun : undefined,
 			actionKey,
 			preflight,
 			today: new Date().toISOString().slice(0, 10),
@@ -837,7 +840,7 @@ export async function runActionRunnerCommand(
 		}
 		if (
 			mode === "live" &&
-			!matchesApprovedDryRun({
+			(!matchesApprovedDryRun({
 				requestId: request.id,
 				requestPolicyIds: request.policyIds,
 				requestLocalProjectIds: request.localProjectIds,
@@ -848,7 +851,11 @@ export async function runActionRunnerCommand(
 				payload,
 				preflight,
 				dryRun: latestDryRun,
-			})
+			}) ||
+				!(await localPreviews.matches(
+					request.id,
+					latestDryRun?.idempotencyKey ?? "",
+				)))
 		) {
 			validationNotes.push(
 				"The successful dry run does not match the current action. Run a new dry run before live execution.",
@@ -910,6 +917,7 @@ export async function runActionRunnerCommand(
 		try {
 			const now = new Date().toISOString();
 			const executionTitle = `${modeLabel} run - ${request.title} - ${now.slice(0, 19)}`;
+			if (mode === "dry-run") await localPreviews.invalidate(request.id);
 			const draftExecution = await api.createPageWithMarkdown({
 				parent: { data_source_id: phase7.executions.dataSourceId },
 				maxAttempts: 1,
@@ -1236,7 +1244,13 @@ export async function runActionRunnerCommand(
 									validationNotes: notes,
 								}).status === "execute";
 						}
-						if (!valid) {
+						if (
+							!valid ||
+							!(await localPreviews.consume(
+								request.id,
+								latestDryRun?.idempotencyKey ?? "",
+							))
+						) {
 							await api.updatePageProperties({
 								pageId: draftExecution.id,
 								maxAttempts: 1,
@@ -1665,6 +1679,25 @@ export async function runActionRunnerCommand(
 					});
 				}
 
+				if (
+					mode === "dry-run" &&
+					finalStatus === "Succeeded" &&
+					postDryRun!.executionIntent === "Ready for Live"
+				) {
+					await requireUnchangedRequest(
+						api,
+						{
+							...request,
+							latestExecutionIds: [draftExecution.id],
+							latestExecutionStatus: postDryRun!.latestExecutionStatus,
+							executionIntent: postDryRun!.executionIntent,
+							providerRequestKey: postDryRun!.providerRequestKey,
+							executionNotes: postDryRun!.notes.join(" "),
+						},
+						config.phase6Governance!.actionRequests.dataSourceId,
+					);
+					await localPreviews.finalize(request.id, terminalKey);
+				}
 				results.push({
 					requestId: request.id,
 					executionId: draftExecution.id,
@@ -1693,6 +1726,11 @@ export async function runActionRunnerCommand(
 					(error instanceof ProviderSetupError ||
 						error instanceof ProviderRejectionError)
 				) {
+					if (
+						error instanceof ProviderRejectionError &&
+						error.classification === "Rate Limited"
+					)
+						rateLimited = true;
 					try {
 						await verifyCurrentStartedAudit({
 							api,
@@ -1925,17 +1963,17 @@ export async function runActionRunnerCommand(
 						return;
 					}
 					try {
-						const recoveryResult: GitHubExecutionResult | undefined =
-							observedProviderResult
-								? {
-										...observedProviderResult,
-										reconcileStatus:
-											currentAudit?.reconcileStatus === "Confirmed" &&
-											observedProviderResult.reconcileStatus === "Pending"
-												? "Confirmed"
-												: observedProviderResult.reconcileStatus,
-									}
-								: undefined;
+						if (currentAudit && currentAudit.status !== "Started") {
+							results.push({
+								requestId: request.id,
+								executionId: draftExecution.id,
+								status: "Failed",
+								notes:
+									"The provider receipt was recorded. Request finalization failed. Preserve the audit and reconcile before retrying.",
+							});
+							return;
+						}
+						const recoveryResult = observedProviderResult;
 						await api.updatePageProperties({
 							pageId: draftExecution.id,
 							maxAttempts: 1,
@@ -2194,7 +2232,11 @@ export async function runActionRunnerCommand(
 		}
 	};
 	for (const candidate of requests) {
-		if (mode === "live" && liveProviderAttempts >= liveAttemptLimit) break;
+		if (
+			mode === "live" &&
+			(rateLimited || liveProviderAttempts >= liveAttemptLimit)
+		)
+			break;
 		try {
 			await processCandidate(candidate);
 		} catch {

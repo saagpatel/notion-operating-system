@@ -52,6 +52,14 @@ const state = vi.hoisted(() => ({
 	packetWritten: false,
 }));
 
+vi.mock("../src/notion/preview-receipt.js", () => ({
+	localPreviews: {
+		matches: async () => state.scenario !== "forged approval",
+		consume: async () => state.scenario !== "forged approval",
+		invalidate: vi.fn(),
+		finalize: vi.fn(),
+	},
+}));
 vi.mock("../src/notion/live-action-claim.js", () => ({
 	claimLiveAction: async (key: string) => {
 		if (state.claims.has(key)) return undefined;
@@ -445,6 +453,11 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				updateInput.properties?.Status
 			) {
 				state.auditStatusWrites += 1;
+				if (
+					state.scenario === "outcome failed twice" &&
+					state.auditStatusWrites > 1
+				)
+					throw new Error("write refused");
 				const previous = state.draftRecords[updateInput.pageId] ?? {};
 				const draftRecord = {
 					...previous,
@@ -861,7 +874,11 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 		};
 	},
 	describeGitHubActionPreflight: () => ["synthetic preflight evidence"],
-	evaluateActionRequestReadiness: () =>
+	evaluateActionRequestReadiness: (input: {
+		request: { executionIntent: string };
+	}) =>
+		(state.scenario.endsWith(" refresh") &&
+			input.request.executionIntent === "Ready for Live") ||
 		state.scenario === "expired dry run timestamp changed"
 			? ["A fresh successful dry run is required before live execution."]
 			: [],
@@ -915,7 +932,10 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 			throw new ProviderRejectionError(Number(state.scenario.slice(-3)));
 		if (state.scenario === "rejection race")
 			throw new ProviderRejectionError(404);
-		if (state.scenario === "rate limited twice")
+		if (
+			state.scenario === "batch rate limit" ||
+			state.scenario === "rate limited twice"
+		)
 			throw new ProviderRejectionError(429);
 		if (state.scenario === "rejection twice")
 			throw new ProviderRejectionError(422);
@@ -1185,6 +1205,10 @@ describe("outer action runner authorization revalidation", () => {
 		],
 		["refresh audit conflict", false, false, false, false, false, false, 0],
 		["rate limited twice", false, false, false, false, false, false, 1],
+		["forged approval", false, false, false, false, false, false, 0],
+		["batch rate limit", false, false, false, false, false, false, 1],
+		["explicit refresh", false, false, false, false, false, false, 0],
+		["standalone refresh", false, false, false, false, false, false, 0],
 		["batch bounded", false, false, false, false, false, false, 1],
 		["rejection race", false, false, false, false, false, false, 1],
 		["copied receipt", false, false, false, false, false, false, 0],
@@ -1523,6 +1547,30 @@ describe("outer action runner authorization revalidation", () => {
 					"dry-2",
 				),
 			};
+			if (_label === "forged approval") {
+				await runActionRunnerCommand({ mode: "live" });
+				expect(state.dispatch).not.toHaveBeenCalled();
+				expect(state.createAudit).not.toHaveBeenCalled();
+				return;
+			}
+			if (_label.endsWith(" refresh")) {
+				if (_label === "standalone refresh")
+					await runActionDryRunCommand({ request: request.id });
+				else
+					await runActionRunnerCommand({
+						mode: "dry-run",
+						request: request.id,
+					});
+				expect(state.request.latestExecutionStatus).toBe("Dry Run Passed");
+				expect(state.request.executionIntent).toBe("Ready for Live");
+				return;
+			}
+			if (_label === "batch rate limit") {
+				await runActionRunnerCommand({ mode: "live" });
+				expect(state.dispatch).toHaveBeenCalledTimes(1);
+				expect(state.claims.size).toBe(0);
+				return;
+			}
 			if (_label === "batch bounded") {
 				await runActionRunnerCommand({ mode: "live", limit: 2 });
 				expect(state.dispatch).toHaveBeenCalledTimes(1);
@@ -2307,6 +2355,9 @@ describe("outer action runner authorization revalidation", () => {
 				);
 			}
 			if (_label === "packet failed") {
+				expect(
+					state.patches.mock.calls.filter(([x]) => x.pageId === "audit"),
+				).toHaveLength(1);
 				expect(state.claims.size).toBe(1);
 				expect(state.auditUpdate).toHaveBeenLastCalledWith(
 					expect.objectContaining({

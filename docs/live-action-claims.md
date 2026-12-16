@@ -25,3 +25,18 @@ operator explicitly removes the matching local claim. Never remove a claim
 based solely on its age or a process ID. Preserve evidence and avoid replaying
 an unresolved action. A host that does not share the claim directory requires
 separate coordination before concurrent live use.
+
+## Preview receipts
+
+Run a fresh preview under the same OS account on the same host as the live
+runner. Both preview commands save a digest in the private sibling directory
+`preview-receipts` after confirming the successful audit and live-ready request.
+A copied or edited Notion page alone cannot supply this evidence. Operators
+and processes with access to the local account are trusted. A missing receipt,
+including one from an older release, requires another dry run.
+
+Starting a replacement audit invalidates the previous local receipt. The
+runner consumes the receipt once at dispatch, including when the provider
+subsequently rejects the request. After a rate limit, wait for the provider
+to allow requests again. Reconcile any unresolved claim before a new preview.
+Do not copy receipt files between hosts or restore an old receipt to retry.
