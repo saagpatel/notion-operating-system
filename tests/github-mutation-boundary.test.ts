@@ -154,3 +154,46 @@ test("blocks a PATCH when the overwritten body changed after approval", async ()
 	});
 	expect(writes).toEqual(["PATCH"]);
 });
+
+test.each([
+	new Response("non-JSON", { status: 429 }),
+	new Response(null, { status: 403, headers: { "retry-after": "15" } }),
+	new Response(null, {
+		status: 403,
+		headers: { "x-ratelimit-remaining": "0" },
+	}),
+	Response.json(
+		{ message: "You have exceeded a secondary rate limit." },
+		{ status: 403 },
+	),
+])("records a definite first-write rate limit", async (response) => {
+	const writes = setupTransport(() => response);
+	await expect(executeGitHubAction({ payload })).rejects.toMatchObject({
+		name: "ProviderRejectionError",
+		classification: "Rate Limited",
+	});
+	expect(writes).toEqual(["POST"]);
+});
+
+test.each([
+	"github.create_issue",
+	"github.add_issue_comment",
+	"github.comment_pull_request",
+] as const)("holds an incomplete %s receipt", async (actionKey) => {
+	const writes = setupTransport(() => Response.json({}, { status: 201 }));
+	await expect(
+		executeGitHubAction({
+			payload: {
+				...payload,
+				actionKey,
+				issueNumber: actionKey === "github.create_issue" ? undefined : 1,
+			},
+		}),
+	).resolves.toMatchObject({
+		executionStatus: "Compensation Needed",
+		responseClassification: "Verification Failure",
+		reconcileStatus: "Pending",
+		providerResultKey: "",
+	});
+	expect(writes).toEqual(["POST"]);
+});

@@ -2819,11 +2819,47 @@ export class ProviderRejectionError extends AppError {
 	}
 }
 
+async function checkFirstGitHubRejection(response: Response): Promise<void> {
+	if (response.ok) return;
+	if (response.status === 403) {
+		const retry = response.headers?.get("retry-after")?.trim();
+		if (retry || response.headers?.get("x-ratelimit-remaining") === "0")
+			throw new ProviderRejectionError(429);
+		// A secondary limit may only be identified by the error message.
+		const body = (await response.json().catch(() => null)) as {
+			message?: unknown;
+		} | null;
+		if (typeof body?.message === "string" && /rate limit/i.test(body.message))
+			throw new ProviderRejectionError(429);
+	}
+	if ([401, 403, 422, 429].includes(response.status))
+		throw new ProviderRejectionError(response.status);
+}
+
+function missingGitHubReceipt(
+	url: unknown,
+	issueNumber = 0,
+): GitHubExecutionResult {
+	return {
+		executionStatus: "Compensation Needed",
+		providerResultKey: "",
+		providerUrl: typeof url === "string" ? url : "",
+		issueNumber,
+		commentId: "",
+		labelDeltaSummary: "",
+		assigneeDeltaSummary: "",
+		responseClassification: "Verification Failure",
+		reconcileStatus: "Pending",
+		responseSummary:
+			"GitHub accepted the mutation without a valid resource identifier. Reconcile before retrying.",
+	};
+}
+
 function throwFirstGitHubMutationFailure(
 	status: number,
 	message?: string,
 ): never {
-	if ([401, 403, 422].includes(status))
+	if ([401, 403, 422, 429].includes(status))
 		throw new ProviderRejectionError(status);
 	return throwGitHubExecutionFailure(status, message);
 }
@@ -2860,9 +2896,7 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
-		if (!response.ok && [401, 403, 422].includes(response.status)) {
-			throw new ProviderRejectionError(response.status);
-		}
+		await checkFirstGitHubRejection(response);
 		const body = (await response.json()) as {
 			number?: number;
 			html_url?: string;
@@ -2871,6 +2905,12 @@ export async function executeGitHubAction(input: {
 		if (!response.ok) {
 			throwFirstGitHubMutationFailure(response.status, body.message);
 		}
+		if (
+			typeof body?.number !== "number" ||
+			!Number.isSafeInteger(body.number) ||
+			body.number <= 0
+		)
+			return missingGitHubReceipt(body?.html_url);
 		return {
 			executionStatus: "Succeeded",
 			providerResultKey: String(body.number ?? ""),
@@ -2951,9 +2991,7 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
-		if (!response.ok && [401, 403, 422].includes(response.status)) {
-			throw new ProviderRejectionError(response.status);
-		}
+		await checkFirstGitHubRejection(response);
 		const body = (await response.json()) as {
 			number?: number;
 			html_url?: string;
@@ -3010,9 +3048,7 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
-		if (!response.ok && [401, 403, 422].includes(response.status)) {
-			throw new ProviderRejectionError(response.status);
-		}
+		await checkFirstGitHubRejection(response);
 		const body = (await response.json()) as
 			Array<{ name?: string }> | { message?: string };
 		if (!response.ok) {
@@ -3078,9 +3114,7 @@ export async function executeGitHubAction(input: {
 				}),
 			},
 		);
-		if (!response.ok && [401, 403, 422].includes(response.status)) {
-			throw new ProviderRejectionError(response.status);
-		}
+		await checkFirstGitHubRejection(response);
 		const body = (await response.json()) as {
 			assignees?: Array<{ login?: string }>;
 			message?: string;
@@ -3115,9 +3149,7 @@ export async function executeGitHubAction(input: {
 			}),
 		},
 	);
-	if (!response.ok && [401, 403, 422].includes(response.status)) {
-		throw new ProviderRejectionError(response.status);
-	}
+	await checkFirstGitHubRejection(response);
 	const body = (await response.json()) as {
 		id?: number;
 		html_url?: string;
@@ -3126,6 +3158,12 @@ export async function executeGitHubAction(input: {
 	if (!response.ok) {
 		throwFirstGitHubMutationFailure(response.status, body.message);
 	}
+	if (
+		typeof body?.id !== "number" ||
+		!Number.isSafeInteger(body.id) ||
+		body.id <= 0
+	)
+		return missingGitHubReceipt(body?.html_url, input.payload.issueNumber);
 	return {
 		executionStatus: "Succeeded",
 		providerResultKey: String(body.id ?? ""),
@@ -3339,7 +3377,7 @@ function throwFirstVercelMutationFailure(
 	status: number,
 	message?: string,
 ): never {
-	if ([401, 403, 422].includes(status))
+	if ([401, 403, 422, 429].includes(status))
 		throw new ProviderRejectionError(status, "Vercel");
 	return throwVercelExecutionFailure(status, message);
 }
@@ -3372,7 +3410,7 @@ export async function executeVercelRedeploy(input: {
 			}),
 		},
 	);
-	if (!response.ok && [401, 403, 422].includes(response.status)) {
+	if (!response.ok && [401, 403, 422, 429].includes(response.status)) {
 		throwFirstVercelMutationFailure(response.status);
 	}
 	const body = (await readVercelJsonResponse(response)) as Record<
@@ -3478,7 +3516,7 @@ export async function executeVercelRollback(input: {
 		},
 	);
 	if (!response.ok) {
-		if ([401, 403, 422].includes(response.status)) {
+		if ([401, 403, 422, 429].includes(response.status)) {
 			throwFirstVercelMutationFailure(response.status);
 		}
 		const body = (await readVercelJsonResponse(response)) as Record<
@@ -3580,7 +3618,7 @@ export async function executeVercelPromote(input: {
 		},
 	);
 	if (!response.ok) {
-		if ([401, 403, 422].includes(response.status)) {
+		if ([401, 403, 422, 429].includes(response.status)) {
 			throwFirstVercelMutationFailure(response.status);
 		}
 		const body = (await readVercelJsonResponse(response)) as Record<
