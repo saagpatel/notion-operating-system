@@ -1,3 +1,4 @@
+import { previewLinkProblem } from "./preview-links.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
 
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
@@ -10,6 +11,7 @@ import {
 } from "./local-portfolio-control-tower.js";
 import {
 	fetchAllPages,
+	selectValue,
 	relationValue,
 	richTextValue,
 	titleValue,
@@ -72,6 +74,7 @@ export interface ActionRunnerResult {
 	executionId?: string;
 	status: "Succeeded" | "Skipped" | "Failed";
 	notes?: string;
+	failureCategory?: "validation_error" | "provider_error";
 }
 
 export interface ActionRunnerDecisionInput {
@@ -229,27 +232,54 @@ export async function runActionRunnerCommand(
 	const executions = executionPages.map((page) =>
 		toExternalActionExecutionRecord(page),
 	);
-	const requests = requestPages
-		.map((page) => toActionRequestRecord(page))
-		.filter((request) =>
-			options.request
-				? request.id === options.request
-				: request.status === "Approved" &&
-					(mode === "live"
-						? request.executionIntent === "Ready for Live"
-						: (request.executionIntent || "Dry Run") === "Dry Run"),
-		)
-		.slice(
-			0,
-			options.limit ??
-				(mode === "live"
-					? phase7.runnerLimits.maxLivePerRun
-					: phase7.runnerLimits.maxDryRunsPerRun),
-		);
-
+	const candidates =
+		mode === "dry-run"
+			? requestPages
+					.filter((page) =>
+						options.request
+							? page.id === options.request
+							: selectValue(page.properties.Status) === "Approved" &&
+								(selectValue(page.properties["Execution Intent"]) ||
+									"Dry Run") === "Dry Run",
+					)
+					.slice(0, options.limit ?? phase7.runnerLimits.maxDryRunsPerRun)
+					.map((page) => ({ page }))
+			: requestPages
+					.map((page) => toActionRequestRecord(page))
+					.filter((request) =>
+						options.request
+							? request.id === options.request
+							: request.status === "Approved" &&
+								request.executionIntent === "Ready for Live",
+					)
+					.slice(0, options.limit ?? phase7.runnerLimits.maxLivePerRun)
+					.map((request) => ({ request }));
 	const results: ActionRunnerResult[] = [];
-
-	for (const request of requests) {
+	for (const candidate of candidates) {
+		let request: ActionRequestRecord;
+		if ("page" in candidate) {
+			const problem = previewLinkProblem(candidate.page, policies, sources);
+			if (problem) {
+				results.push({
+					requestId: candidate.page.id,
+					status: "Failed",
+					failureCategory: "validation_error",
+					notes: problem,
+				});
+				continue;
+			}
+			try {
+				request = toActionRequestRecord(candidate.page);
+			} catch {
+				results.push({
+					requestId: candidate.page.id,
+					status: "Failed",
+					failureCategory: "validation_error",
+					notes: "Preview request contains invalid properties.",
+				});
+				continue;
+			}
+		} else request = candidate.request;
 		const policy = policies.find((entry) =>
 			request.policyIds.includes(entry.id),
 		);
@@ -843,8 +873,10 @@ export function deriveActionRunnerWarningCategories(
 
 export function deriveActionRunnerFailureCategories(
 	results: ActionRunnerResult[],
-): Array<"provider_error"> | undefined {
-	return results.some((result) => result.status === "Failed")
-		? ["provider_error"]
-		: undefined;
+): Array<"validation_error" | "provider_error"> | undefined {
+	const categories = new Set<"validation_error" | "provider_error">();
+	for (const result of results)
+		if (result.status === "Failed")
+			categories.add(result.failureCategory ?? "provider_error");
+	return categories.size ? [...categories] : undefined;
 }
