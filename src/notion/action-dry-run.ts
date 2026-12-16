@@ -98,6 +98,7 @@ async function verifyCurrentDryRunAudit(input: {
 	provider: "GitHub" | "Vercel";
 	actionKey: string;
 	idempotencyKey: string;
+	issueNumber: number;
 	expectedStatus: "Started" | "Succeeded" | "Failed";
 }) {
 	const page = await input.api.retrievePageState(input.executionId);
@@ -145,6 +146,9 @@ async function verifyCurrentDryRunAudit(input: {
 	if (
 		current.id !== input.executionId ||
 		current.mode !== "Dry Run" ||
+		current.issueNumber !== input.issueNumber ||
+		current.commentId !== "" ||
+		current.providerUrl !== "" ||
 		!matchesActionExecutionPostconditions({
 			record: current,
 			status: input.expectedStatus,
@@ -698,14 +702,10 @@ export async function runActionDryRunCommand(
 
 	const created = await api.createPageWithMarkdown({
 		parent: { data_source_id: phase7.executions.dataSourceId },
+		maxAttempts: 1,
+		markdown,
 		properties: {
 			[executionSchema.titlePropertyName]: titleValue(executionTitle),
-		},
-		markdown,
-	});
-	await api.updatePageProperties({
-		pageId: created.id,
-		properties: {
 			"Action Request": relationValue([request.id]),
 			"Local Project": relationValue(request.localProjectIds),
 			Policy: relationValue(request.policyIds),
@@ -718,9 +718,7 @@ export async function runActionDryRunCommand(
 			"Executed At": { date: { start: now } },
 			"Issue Number": {
 				number:
-					target?.source.provider === "GitHub"
-						? request.targetNumber || null
-						: null,
+					payload?.provider === "GitHub" ? request.targetNumber || null : null,
 			},
 			"Comment ID": richTextValue(""),
 			"Label Delta Summary": richTextValue(
@@ -761,6 +759,7 @@ export async function runActionDryRunCommand(
 		},
 	});
 	const auditIdentity = {
+		issueNumber: payload?.provider === "GitHub" ? request.targetNumber || 0 : 0,
 		api,
 		dataSourceId: phase7.executions.dataSourceId,
 		executionId: created.id,

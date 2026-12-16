@@ -197,3 +197,23 @@ test.each([
 	});
 	expect(writes).toEqual(["POST"]);
 });
+
+test.each([404, 410])(
+	"missing comment target %s is a definite rejection",
+	async (status) => {
+		const writes = setupTransport(() => new Response("missing", { status }));
+		await expect(
+			executeGitHubAction({
+				payload: {
+					...payload,
+					actionKey: "github.add_issue_comment",
+					issueNumber: 5,
+				},
+			}),
+		).rejects.toMatchObject({
+			name: "ProviderRejectionError",
+			classification: "Not Found",
+		});
+		expect(writes).toEqual(["POST"]);
+	},
+);

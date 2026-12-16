@@ -13,6 +13,7 @@ import {
 
 const state = vi.hoisted(() => ({
 	createAudit: vi.fn(),
+	patches: vi.fn(),
 	queries: vi.fn(),
 	revoked: false,
 	changedPreflight: false,
@@ -88,7 +89,10 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		async retrieveDataSource() {
 			return { titlePropertyName: "Name" };
 		}
-		async createPageWithMarkdown(input: { markdown: string }) {
+		async createPageWithMarkdown(input: {
+			markdown: string;
+			properties: Record<string, unknown>;
+		}) {
 			state.createAudit(input);
 			state.auditMarkdown = input.markdown;
 			state.auditCount += 1;
@@ -120,6 +124,11 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				state.request = { ...state.request, approvalReason: "edited" };
 			}
 			state.audited = true;
+			if (state.currentAuditId !== "recovery")
+				this.applyRecord({
+					pageId: state.currentAuditId,
+					properties: input.properties,
+				});
 			return { id: state.currentAuditId, url: "synthetic" };
 		}
 		async retrievePageState(id: string) {
@@ -414,6 +423,10 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			}
 		}
 		async updatePageProperties(input: unknown) {
+			state.patches(input);
+			this.applyRecord(input);
+		}
+		applyRecord(input: unknown) {
 			state.auditUpdate(input);
 			const updateInput = input as {
 				pageId?: string;
@@ -542,7 +555,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						reconcileStatus: "Not Needed",
 						providerResultKey: "",
 						providerUrl: "",
-						issueNumber: 1,
+						issueNumber: 0,
 						commentId: "",
 						labelDeltaSummary: "",
 						assigneeDeltaSummary: "",
@@ -780,7 +793,10 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 					maxLivePerRun: state.scenario === "batch stale first" ? 1 : 2,
 					minSecondsBetweenWrites: 0.03,
 				}
-			: { maxLivePerRun: 1, minSecondsBetweenWrites: 0 },
+			: {
+					maxLivePerRun: state.scenario === "fractional config" ? 0.5 : 1,
+					minSecondsBetweenWrites: 0,
+				},
 	}),
 	loadLocalPortfolioActuationTargetConfig: async () => ({
 		removed: state.audited && state.configChanged,
@@ -882,6 +898,8 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 				responseSummary: "Follow-up failed.",
 			};
 		}
+		if (state.scenario.startsWith("missing "))
+			throw new ProviderRejectionError(Number(state.scenario.slice(-3)));
 		if (state.scenario === "rate limited twice")
 			throw new ProviderRejectionError(429);
 		if (state.scenario === "rejection twice")
@@ -1152,6 +1170,12 @@ describe("outer action runner authorization revalidation", () => {
 		],
 		["refresh audit conflict", false, false, false, false, false, false, 0],
 		["rate limited twice", false, false, false, false, false, false, 1],
+		["fractional config", false, false, false, false, false, false, 0],
+		["dry URL", false, false, false, false, false, false, 0],
+		["dry comment", false, false, false, false, false, false, 0],
+		["dry issue", false, false, false, false, false, false, 0],
+		["missing 404", false, false, false, false, false, false, 1],
+		["missing 410", false, false, false, false, false, false, 1],
 		["rejection twice", false, false, false, false, false, false, 1],
 		["partial receipt", false, false, false, false, false, false, 1],
 		["outcome failed twice", false, false, false, false, false, false, 1],
@@ -1194,6 +1218,7 @@ describe("outer action runner authorization revalidation", () => {
 		) => {
 			state.scenario = _label;
 			state.createAudit.mockClear();
+			state.patches.mockClear();
 			state.queries.mockClear();
 			state.outcomeFailed = false;
 			Object.assign(state, {
@@ -1312,6 +1337,9 @@ describe("outer action runner authorization revalidation", () => {
 			state.source = { id: request.targetSourceIds[0] };
 			state.dryRun = {
 				id: "dry-1",
+				issueNumber: 0,
+				providerUrl: "",
+				commentId: "",
 				mode: "Dry Run",
 				status: "Succeeded",
 				executedAt: "2026-01-01T00:00:00Z",
@@ -1465,6 +1493,24 @@ describe("outer action runner authorization revalidation", () => {
 					preflight: preflight as never,
 				}),
 			};
+			if (_label === "fractional config") {
+				await expect(runActionRunnerCommand({ mode: "live" })).rejects.toThrow(
+					"positive safe integer",
+				);
+				expect(state.createAudit).not.toHaveBeenCalled();
+				expect(state.dispatch).not.toHaveBeenCalled();
+				return;
+			}
+			if (["dry URL", "dry comment", "dry issue"].includes(_label)) {
+				if (_label === "dry URL")
+					state.dryRun.providerUrl = "https://changed.invalid";
+				if (_label === "dry comment") state.dryRun.commentId = "99";
+				if (_label === "dry issue") state.dryRun.issueNumber = 13;
+				await runActionRunnerCommand({ mode: "live", request: request.id });
+				expect(state.dispatch).not.toHaveBeenCalled();
+				expect(state.createAudit).not.toHaveBeenCalled();
+				return;
+			}
 			if (_label === "expired dry run timestamp changed") {
 				state.dryRun.executedAt = new Date().toISOString();
 				state.dryRun.createdAt = "2026-01-01T00:00:00Z";
@@ -1563,6 +1609,28 @@ describe("outer action runner authorization revalidation", () => {
 				expect(state.audited).toBe(true);
 			}
 			expect(state.dispatch).toHaveBeenCalledTimes(expected);
+			if (_label.startsWith("missing ")) {
+				expect(state.claims.size).toBe(0);
+				expect(state.draftRecord).toMatchObject({
+					status: "Failed",
+					responseClassification: "Not Found",
+					reconcileStatus: "Not Needed",
+				});
+			}
+			if (_label.startsWith("started ") && _label.includes("edit")) {
+				expect(state.createAudit.mock.calls[0]?.[0]).toMatchObject({
+					maxAttempts: 1,
+					properties: {
+						Status: { select: { name: "Started" } },
+						"Idempotency Key": expect.anything(),
+						"Action Request": expect.anything(),
+					},
+				});
+				expect(
+					state.patches.mock.calls.filter(([x]) => x.pageId === "audit"),
+				).toHaveLength(0);
+			}
+
 			if (_label.startsWith("started ") && _label.includes("edit")) {
 				expect(state.claims.size).toBe(1);
 				expect(
