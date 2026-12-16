@@ -156,6 +156,11 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						"Action Key": richText(record.actionKey),
 						"Idempotency Key": richText(record.idempotencyKey),
 						"Provider Result Key": richText(record.providerResultKey),
+						"Issue Number": {
+							type: "number",
+							number: record.issueNumber || null,
+						},
+						"Comment ID": richText(record.commentId),
 						"Response Classification": select(record.responseClassification),
 						"Reconcile Status": select(record.reconcileStatus),
 					},
@@ -321,6 +326,18 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					state.draftRecords.audit = state.draftRecord;
 				}
 				if (
+					state.scenario === "receipt issue number changed during packet" ||
+					state.scenario === "receipt comment id changed during packet"
+				) {
+					state.draftRecord = {
+						...state.draftRecord,
+						...(state.scenario === "receipt issue number changed during packet"
+							? { issueNumber: 99 }
+							: { commentId: "changed-comment" }),
+					};
+					state.draftRecords.audit = state.draftRecord;
+				}
+				if (
 					state.scenario === "standalone audit project changed during packet"
 				) {
 					state.draftRecord = {
@@ -444,6 +461,21 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 							updateInput.properties["Response Classification"] as
 								{ select?: { name?: string } } | undefined
 						)?.select?.name ?? previous.responseClassification,
+					issueNumber:
+						(
+							updateInput.properties["Issue Number"] as
+								{ number?: number | null } | undefined
+						)?.number ??
+						previous.issueNumber ??
+						0,
+					commentId:
+						(
+							updateInput.properties["Comment ID"] as
+								| { rich_text?: Array<{ text?: { content?: string } }> }
+								| undefined
+						)?.rich_text?.[0]?.text?.content ??
+						previous.commentId ??
+						"",
 					reconcileStatus:
 						(
 							updateInput.properties["Reconcile Status"] as
@@ -629,7 +661,8 @@ vi.mock(
 			if (id === "executions" && state.scenario.startsWith("batch"))
 				return [state.dryRun, state.dryRun2];
 			if (id === "executions")
-				return state.audited && state.scenario === "other success"
+				return (state.audited && state.scenario === "other success") ||
+					state.scenario === "unrelated audit relation read fails"
 					? [state.dryRun, state.otherExecution]
 					: [state.dryRun];
 			throw new Error("unexpected synthetic datasource");
@@ -637,15 +670,21 @@ vi.mock(
 		hydrateCompleteRelationProperties: async (
 			_api: unknown,
 			pages: unknown[],
-		) =>
-			state.scenario.includes("paginated") ||
-			state.scenario.includes("multi-page")
+		) => {
+			if (
+				state.scenario === "unrelated audit relation read fails" &&
+				pages.some((page) => (page as { id?: string }).id === "other")
+			)
+				throw new Error("synthetic unrelated relation read failure");
+			return state.scenario.includes("paginated") ||
+				state.scenario.includes("multi-page")
 				? (
 						await original<
 							typeof import("../src/notion/local-portfolio-control-tower-live.js")
 						>()
 					).hydrateCompleteRelationProperties(_api as never, pages as never)
-				: pages,
+				: pages;
+		},
 	}),
 );
 vi.mock(
@@ -703,6 +742,30 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 		removed: state.audited && state.configChanged,
 	}),
 	resolveActuationTarget: () => ({ source: state.source }),
+	fetchVercelRollbackPreflight: async () => ({
+		rollbackCandidate: { deploymentId: "vercel-deployment" },
+	}),
+	buildVercelRollbackExecutionPayload: () => ({
+		provider: "Vercel",
+		actionKey: "vercel.rollback",
+		projectId: "vercel-project",
+		deploymentId: "vercel-deployment",
+	}),
+	executeVercelRollback: async (...args: unknown[]) => {
+		state.dispatch(...args);
+		return {
+			executionStatus: "Compensation Needed",
+			providerResultKey: "vercel-project:vercel-deployment",
+			providerUrl: "https://deployment.invalid",
+			issueNumber: 0,
+			commentId: "",
+			labelDeltaSummary: "",
+			assigneeDeltaSummary: "",
+			responseClassification: "Verification Failure",
+			reconcileStatus: "Mismatch",
+			responseSummary: "Synthetic rollback mismatch.",
+		};
+	},
 	buildGitHubExecutionPayload: () => ({
 		provider: "GitHub",
 		actionKey: "github.create_issue",
@@ -799,6 +862,8 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 	},
 	renderActuationPacketSection: (...args: unknown[]) => {
 		state.packet(...args);
+		if (state.scenario === "vercel mismatch packet failure")
+			throw new Error("synthetic packet failure after Vercel mismatch");
 		return "<!-- codex:notion-actuation-packet:start -->\nsynthetic packet\n<!-- codex:notion-actuation-packet:end -->";
 	},
 }));
@@ -896,6 +961,46 @@ describe("outer action runner authorization revalidation", () => {
 		],
 		[
 			"webhook confirms during packet",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
+		[
+			"receipt issue number changed during packet",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
+		[
+			"receipt comment id changed during packet",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
+		[
+			"unrelated audit relation read fails",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
+		[
+			"vercel mismatch packet failure",
 			false,
 			false,
 			false,
@@ -1049,6 +1154,7 @@ describe("outer action runner authorization revalidation", () => {
 				title: _label === "whitespace title" ? "Release" : "Synthetic",
 				url: "synthetic",
 				status: "Approved",
+				targetNumber: 0,
 				executionIntent: _label.startsWith("batch dry")
 					? "Dry Run"
 					: "Ready for Live",
@@ -1081,7 +1187,10 @@ describe("outer action runner authorization revalidation", () => {
 					_label === "live multi-page receipt"
 						? "44444444444444448444444444444444"
 						: "policy-1",
-				title: "github.create_issue",
+				title:
+					_label === "vercel mismatch packet failure"
+						? "vercel.rollback"
+						: "github.create_issue",
 				allowedSources: [],
 			};
 			const payload = {
@@ -1113,6 +1222,8 @@ describe("outer action runner authorization revalidation", () => {
 					payload: payload as never,
 				}),
 			};
+			if (_label === "unrelated audit relation read fails")
+				state.otherExecution.idempotencyKey = "unrelated-live-key";
 			state.request = request;
 			state.policy = policy;
 			state.source = { id: request.targetSourceIds[0] };
@@ -1140,6 +1251,30 @@ describe("outer action runner authorization revalidation", () => {
 					preflight: preflight as never,
 				}),
 			};
+			if (_label === "vercel mismatch packet failure") {
+				const vercelPayload = {
+					provider: "Vercel",
+					actionKey: "vercel.rollback",
+					projectId: "vercel-project",
+					deploymentId: "vercel-deployment",
+				};
+				const vercelPreflight = {
+					rollbackCandidate: { deploymentId: "vercel-deployment" },
+				};
+				state.dryRun = {
+					...state.dryRun,
+					provider: "Vercel",
+					actionKey: "vercel.rollback",
+					idempotencyKey: computeDryRunApprovalKey({
+						requestId: request.id,
+						actionKey: "vercel.rollback",
+						targetSourceId: "source-1",
+						policy: policy as never,
+						payload: vercelPayload as never,
+						preflight: vercelPreflight as never,
+					}),
+				};
+			}
 			if (_label === "live multi-page receipt") {
 				request.id = "33333333333343338333333333333333";
 				state.policy = policy;
@@ -1569,6 +1704,33 @@ describe("outer action runner authorization revalidation", () => {
 					),
 				).toHaveLength(0);
 			}
+			if (
+				_label === "receipt issue number changed during packet" ||
+				_label === "receipt comment id changed during packet"
+			) {
+				expect(state.claims.size).toBe(1);
+				expect(state.request.latestExecutionStatus).toBe("Dry Run Passed");
+				expect(state.summary.mock.calls.at(-1)?.[0]).toEqual(
+					expect.objectContaining({
+						results: [expect.objectContaining({ status: "Failed" })],
+					}),
+				);
+			}
+			if (_label === "vercel mismatch packet failure") {
+				expect(state.draftRecord.reconcileStatus).toBe("Mismatch");
+				expect(state.draftRecord.status).toBe("Compensation Needed");
+				const reconcileWrites = state.auditUpdate.mock.calls
+					.filter(([input]) => input.pageId === "audit")
+					.map(
+						([input]) =>
+							(
+								input.properties as {
+									"Reconcile Status"?: { select?: { name?: string } };
+								}
+							)["Reconcile Status"]?.select?.name,
+					);
+				expect(reconcileWrites.slice(1)).not.toContain("Pending");
+			}
 			if (_label === "batch stale first") {
 				expect(state.summary).toHaveBeenCalledWith(
 					expect.objectContaining({
@@ -1836,7 +1998,7 @@ describe("outer action runner authorization revalidation", () => {
 					expect.objectContaining({
 						pageId: "audit",
 						properties: expect.objectContaining({
-							"Reconcile Status": { select: { name: "Pending" } },
+							"Reconcile Status": { select: { name: "Not Needed" } },
 						}),
 					}),
 				);
