@@ -355,6 +355,12 @@ export function matchesApprovedDryRun(input: {
 		run.mode === "Dry Run" &&
 		run.status === "Succeeded" &&
 		run.providerResultKey === "" &&
+		run.issueNumber ===
+			(input.payload.provider === "GitHub"
+				? (input.payload.issueNumber ?? 0)
+				: 0) &&
+		run.providerUrl === "" &&
+		run.commentId === "" &&
 		exactRelationSet(run.actionRequestIds, [input.requestId]) &&
 		input.requestPolicyIds.length === 1 &&
 		input.requestTargetSourceIds.length === 1 &&
@@ -527,6 +533,14 @@ export async function runActionRunnerCommand(
 		options.config ?? DEFAULT_LOCAL_PORTFOLIO_CONTROL_TOWER_PATH,
 	);
 	const phase7 = requirePhase7Actuation(config);
+	if (
+		mode === "live" &&
+		(!Number.isSafeInteger(phase7.runnerLimits.maxLivePerRun) ||
+			phase7.runnerLimits.maxLivePerRun <= 0)
+	)
+		throw new AppError(
+			"Configured maxLivePerRun must be a positive safe integer.",
+		);
 	if (!config.phase6Governance || !config.phase5ExternalSignals) {
 		throw new AppError(
 			"Phase 7 action runner requires phase6Governance and phase5ExternalSignals",
@@ -890,15 +904,10 @@ export async function runActionRunnerCommand(
 			const executionTitle = `${modeLabel} run - ${request.title} - ${now.slice(0, 19)}`;
 			const draftExecution = await api.createPageWithMarkdown({
 				parent: { data_source_id: phase7.executions.dataSourceId },
+				maxAttempts: 1,
+				markdown: `# ${executionTitle}\n\n- Status: Started\n- Request: [${request.title}](${request.url})`,
 				properties: {
 					[executionSchema.titlePropertyName]: titleValue(executionTitle),
-				},
-				markdown: `# ${executionTitle}\n\n- Status: Started\n- Request: [${request.title}](${request.url})`,
-			});
-			await api.updatePageProperties({
-				pageId: draftExecution.id,
-				maxAttempts: 1,
-				properties: {
 					"Action Request": relationValue([request.id]),
 					"Local Project": relationValue(request.localProjectIds),
 					Policy: relationValue(request.policyIds),

@@ -2832,7 +2832,7 @@ async function checkFirstGitHubRejection(response: Response): Promise<void> {
 		if (typeof body?.message === "string" && /rate limit/i.test(body.message))
 			throw new ProviderRejectionError(429);
 	}
-	if ([401, 403, 422, 429].includes(response.status))
+	if ([401, 403, 404, 410, 422, 429].includes(response.status))
 		throw new ProviderRejectionError(response.status);
 }
 
@@ -3785,7 +3785,7 @@ export function classifyGitHubResponse(
 	if (status === 403) {
 		return "Permission Failure";
 	}
-	if (status === 404) {
+	if (status === 404 || status === 410) {
 		return "Not Found";
 	}
 	if (status === 429) {
