@@ -656,6 +656,7 @@ export async function runActionDryRunCommand(
 		target && payload
 			? computeDryRunApprovalKey({
 					requestId: request.id,
+					requestLocalProjectIds: request.localProjectIds,
 					actionKey,
 					targetSourceId: target.source.id,
 					policy,
@@ -700,7 +701,7 @@ export async function runActionDryRunCommand(
 		executedAt: now,
 	});
 
-	await localPreviews.invalidate(request.id);
+	const generation = await localPreviews.invalidate(request.id);
 	const created = await api.createPageWithMarkdown({
 		parent: { data_source_id: phase7.executions.dataSourceId },
 		maxAttempts: 1,
@@ -950,7 +951,7 @@ export async function runActionDryRunCommand(
 			config.phase6Governance!.actionRequests.dataSourceId,
 		);
 		if (finalAuditStatus === "Succeeded" && readiness.readyForLive)
-			await localPreviews.finalize(request.id, terminalKey);
+			await localPreviews.finalize(request.id, terminalKey, generation);
 	} catch (error) {
 		if (error instanceof DryRunAuditOwnershipLostError) {
 			const output = {

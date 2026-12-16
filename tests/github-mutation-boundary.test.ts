@@ -217,3 +217,14 @@ test.each([404, 410])(
 		expect(writes).toEqual(["POST"]);
 	},
 );
+
+test("propagates setup throttling before any mutation", async () => {
+	setupTransport(() => Response.json({}));
+	const fetcher = vi.fn(async () => new Response(null, { status: 429 }));
+	vi.stubGlobal("fetch", fetcher);
+	await expect(executeGitHubAction({ payload })).rejects.toMatchObject({
+		name: "ProviderRejectionError",
+		classification: "Rate Limited",
+	});
+	expect(fetcher).toHaveBeenCalledTimes(1);
+});

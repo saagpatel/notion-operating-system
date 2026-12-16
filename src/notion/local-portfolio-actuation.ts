@@ -2666,6 +2666,7 @@ async function mintGitHubInstallationAccess(input: {
 		},
 	);
 	if (!installationResponse.ok) {
+		await checkFirstGitHubRejection(installationResponse, true);
 		if ([401, 403].includes(installationResponse.status)) {
 			throw new GitHubInstallationAuthError(
 				"GitHub App authentication was rejected.",
@@ -2695,6 +2696,7 @@ async function mintGitHubInstallationAccess(input: {
 		},
 	);
 	if (!tokenResponse.ok) {
+		await checkFirstGitHubRejection(tokenResponse, true);
 		if ([401, 403].includes(tokenResponse.status)) {
 			throw new GitHubInstallationAuthError(
 				"GitHub App authentication was rejected.",
@@ -2773,6 +2775,7 @@ export async function fetchGitHubActionPreflight(input: {
 					headers: baseHeaders,
 				},
 			);
+			await checkFirstGitHubRejection(response, true);
 			if (response.status === 204) {
 				assignableAssignees.push(assignee);
 				continue;
@@ -2819,20 +2822,28 @@ export class ProviderRejectionError extends AppError {
 	}
 }
 
-async function checkFirstGitHubRejection(response: Response): Promise<void> {
+async function checkFirstGitHubRejection(
+	response: Response,
+	preflight = false,
+): Promise<void> {
 	if (response.ok) return;
 	if (response.status === 403) {
 		const retry = response.headers?.get("retry-after")?.trim();
 		if (retry || response.headers?.get("x-ratelimit-remaining") === "0")
 			throw new ProviderRejectionError(429);
 		// A secondary limit may only be identified by the error message.
-		const body = (await response.json().catch(() => null)) as {
+		const body = (await (preflight ? response.clone() : response)
+			.json()
+			.catch(() => null)) as {
 			message?: unknown;
 		} | null;
 		if (typeof body?.message === "string" && /rate limit/i.test(body.message))
 			throw new ProviderRejectionError(429);
 	}
-	if ([401, 403, 404, 410, 422, 429].includes(response.status))
+	if (
+		response.status === 429 ||
+		(!preflight && [401, 403, 404, 410, 422].includes(response.status))
+	)
 		throw new ProviderRejectionError(response.status);
 }
 
@@ -2875,6 +2886,7 @@ export async function executeGitHubAction(input: {
 			repo: input.payload.repo,
 		});
 	} catch (error) {
+		if (error instanceof ProviderRejectionError) throw error;
 		throw new ProviderSetupError(
 			error instanceof GitHubInstallationAuthError
 				? "Auth Failure: GitHub authentication failed before the mutation."
@@ -2949,7 +2961,8 @@ export async function executeGitHubAction(input: {
 		let fresh: GitHubActionPreflight | undefined;
 		try {
 			fresh = await fetchGitHubActionPreflight({ payload: input.payload });
-		} catch {
+		} catch (error) {
+			if (error instanceof ProviderRejectionError) throw error;
 			throw new ProviderSetupError(
 				"Validation Failure: GitHub preflight could not be refreshed.",
 			);
@@ -3701,6 +3714,7 @@ async function fetchGitHubIssueSnapshot(input: {
 			headers: input.headers,
 		},
 	);
+	await checkFirstGitHubRejection(response, true);
 	const body = (await response.json()) as {
 		number?: number;
 		title?: string;
@@ -3937,6 +3951,7 @@ async function fetchVercelDeployments(input: {
 }
 
 async function readVercelJsonResponse(response: Response): Promise<unknown> {
+	if (response.status === 429) throw new ProviderRejectionError(429, "Vercel");
 	const raw = await response.text();
 	if (!raw.trim()) {
 		return {};

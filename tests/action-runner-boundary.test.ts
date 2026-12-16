@@ -56,7 +56,7 @@ vi.mock("../src/notion/preview-receipt.js", () => ({
 	localPreviews: {
 		matches: async () => state.scenario !== "forged approval",
 		consume: async () => state.scenario !== "forged approval",
-		invalidate: vi.fn(),
+		invalidate: async () => "generation",
 		finalize: vi.fn(),
 	},
 }));
@@ -864,6 +864,11 @@ vi.mock("../src/notion/local-portfolio-actuation.js", async (original) => ({
 	}),
 	fetchGitHubActionPreflight: async () => {
 		state.preflight();
+		if (
+			state.scenario === "batch preflight limit" ||
+			(state.scenario === "batch late limit" && state.audited)
+		)
+			throw new ProviderRejectionError(429);
 		if (state.scenario === "standalone withdrawn")
 			state.request = { ...state.request, executionIntent: "Dry Run" };
 		return {
@@ -1206,6 +1211,9 @@ describe("outer action runner authorization revalidation", () => {
 		["refresh audit conflict", false, false, false, false, false, false, 0],
 		["rate limited twice", false, false, false, false, false, false, 1],
 		["forged approval", false, false, false, false, false, false, 0],
+		["batch preflight limit", false, false, false, false, false, false, 0],
+		["batch late limit", false, false, false, false, false, false, 0],
+		["edited projects", false, false, false, false, false, false, 0],
 		["batch rate limit", false, false, false, false, false, false, 1],
 		["explicit refresh", false, false, false, false, false, false, 0],
 		["standalone refresh", false, false, false, false, false, false, 0],
@@ -1398,6 +1406,7 @@ describe("outer action runner authorization revalidation", () => {
 				idempotencyKey: bindDryRunReceipt(
 					computeDryRunApprovalKey({
 						requestId: request.id,
+						requestLocalProjectIds: request.localProjectIds,
 						actionKey: "github.create_issue",
 						targetSourceId: request.targetSourceIds[0]!,
 						policy: policy as never,
@@ -1424,6 +1433,7 @@ describe("outer action runner authorization revalidation", () => {
 					idempotencyKey: bindDryRunReceipt(
 						computeDryRunApprovalKey({
 							requestId: request.id,
+							requestLocalProjectIds: request.localProjectIds,
 							actionKey: "vercel.rollback",
 							targetSourceId: "source-1",
 							policy: policy as never,
@@ -1448,6 +1458,7 @@ describe("outer action runner authorization revalidation", () => {
 				state.dryRun.idempotencyKey = bindDryRunReceipt(
 					computeDryRunApprovalKey({
 						requestId: request.id,
+						requestLocalProjectIds: request.localProjectIds,
 						actionKey: "github.create_issue",
 						targetSourceId: state.source.id as string,
 						policy: policy as never,
@@ -1538,6 +1549,7 @@ describe("outer action runner authorization revalidation", () => {
 				idempotencyKey: bindDryRunReceipt(
 					computeDryRunApprovalKey({
 						requestId: "request-2",
+						requestLocalProjectIds: request.localProjectIds,
 						actionKey: "github.create_issue",
 						targetSourceId: "source-1",
 						policy: policy as never,
@@ -1565,6 +1577,22 @@ describe("outer action runner authorization revalidation", () => {
 				expect(state.request.executionIntent).toBe("Ready for Live");
 				return;
 			}
+			if (_label === "edited projects") {
+				state.request.localProjectIds = ["other"];
+				state.dryRun.localProjectIds = ["other"];
+				await runActionRunnerCommand({ mode: "live" });
+				expect(state.dispatch).not.toHaveBeenCalled();
+				expect(state.createAudit).not.toHaveBeenCalled();
+				return;
+			}
+			if (_label === "batch preflight limit" || _label === "batch late limit") {
+				await runActionRunnerCommand({ mode: "live" });
+				expect(state.dispatch).not.toHaveBeenCalled();
+				expect(state.preflight).toHaveBeenCalledTimes(
+					_label === "batch preflight limit" ? 1 : 2,
+				);
+				return;
+			}
 			if (_label === "batch rate limit") {
 				await runActionRunnerCommand({ mode: "live" });
 				expect(state.dispatch).toHaveBeenCalledTimes(1);
@@ -1587,6 +1615,7 @@ describe("outer action runner authorization revalidation", () => {
 				state.dryRun.idempotencyKey = bindDryRunReceipt(
 					computeDryRunApprovalKey({
 						requestId: request.id,
+						requestLocalProjectIds: request.localProjectIds,
 						actionKey: "github.create_issue",
 						targetSourceId: "source-1",
 						policy: policy as never,

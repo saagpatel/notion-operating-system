@@ -5,6 +5,7 @@ import {
 	readFile,
 	rename,
 	unlink,
+	rmdir,
 	writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -57,39 +58,52 @@ export function previewReceipts(
 			return false;
 		}
 	}
-	async function invalidate(id: string) {
+
+	// The lock covers the entire compare-and-change operation. An interrupted
+	// owner leaves the lock for explicit reconciliation, never a timed takeover.
+	async function exclusive<T>(id: string, fn: (file: string) => Promise<T>) {
 		const file = await pathFor(id);
+		const lock = file + ".lock";
+		await mkdir(lock, { mode: 0o700 });
 		try {
-			await unlink(file);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			return await fn(file);
+		} finally {
+			await rmdir(lock);
 		}
+	}
+	async function replace(file: string, value: string) {
+		const tmp = file + "." + randomUUID();
+		await writeFile(tmp, digest(value), {
+			mode: 0o600,
+			flag: "wx",
+			flush: true,
+		});
+		await rename(tmp, file);
 	}
 	return {
 		matches,
-		invalidate,
-		async finalize(id: string, key: string) {
-			if (!key) throw new Error("Missing successful preview.");
-			const file = await pathFor(id);
-			const tmp = file + "." + randomUUID();
-			await writeFile(tmp, digest(key), {
-				mode: 0o600,
-				flag: "wx",
-				flush: true,
+		async invalidate(id: string) {
+			return exclusive(id, async (file) => {
+				const generation = randomUUID();
+				await replace(file, "draft:" + generation);
+				return generation;
 			});
-			await rename(tmp, file);
+		},
+		async finalize(id: string, key: string, generation: string) {
+			if (!key || !generation) throw new Error("Missing successful preview.");
+			await exclusive(id, async (file) => {
+				if (!(await matches(id, "draft:" + generation)))
+					throw new Error("Another preview superseded this dry run.");
+				await replace(file, key);
+			});
 		},
 		async consume(id: string, key: string) {
-			if (!(await matches(id, key))) return false;
-			const file = await pathFor(id);
 			try {
-				const consumed = file + ".used." + randomUUID();
-				await rename(file, consumed);
-				try {
-					return (await readFile(consumed, "utf8")) === digest(key);
-				} finally {
-					await unlink(consumed);
-				}
+				return await exclusive(id, async (file) => {
+					if (!(await matches(id, key))) return false;
+					await unlink(file);
+					return true;
+				});
 			} catch {
 				return false;
 			}

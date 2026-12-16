@@ -10,6 +10,7 @@ import {
 
 export function computeDryRunApprovalKey(input: {
 	requestId: string;
+	requestLocalProjectIds: string[];
 	actionKey: string;
 	targetSourceId: string;
 	policy: ActionPolicyRecord;
@@ -42,7 +43,14 @@ export function computeDryRunApprovalKey(input: {
 	return createHash("sha256")
 		.update(
 			JSON.stringify({
-				version: 1,
+				version: 2,
+				projects: [
+					...new Set(
+						input.requestLocalProjectIds.map((id) =>
+							id.replace(/-/g, "").toLowerCase(),
+						),
+					),
+				].sort(),
 				action: computeActuationExecutionKey({ ...input, mode: "Dry Run" }),
 				policy: {
 					id: policy.id,

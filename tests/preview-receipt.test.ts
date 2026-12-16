@@ -9,11 +9,18 @@ test("only the current runner-recorded preview is valid and it can be used once"
 	try {
 		const store = previewReceipts(root);
 		expect(await store.matches("a", "forged")).toBe(false);
-		await store.finalize("a", "original");
+		const a = await store.invalidate("a");
+		await store.finalize("a", "original", a);
 		expect(await store.matches("b", "original")).toBe(false);
-		await store.invalidate("a");
+		const b = await store.invalidate("a");
+		await expect(store.finalize("a", "original", a)).rejects.toThrow(
+			"superseded",
+		);
 		expect(await store.matches("a", "original")).toBe(false);
-		await store.finalize("a", "new");
+		await store.finalize("a", "new", b);
+		await expect(store.finalize("a", "original", a)).rejects.toThrow(
+			"superseded",
+		);
 		expect(await store.consume("a", "original")).toBe(false);
 		expect(
 			(
@@ -24,7 +31,9 @@ test("only the current runner-recorded preview is valid and it can be used once"
 			).filter(Boolean),
 		).toHaveLength(1);
 		expect(await store.matches("a", "new")).toBe(false);
-		await store.finalize("a", "next");
+		await store.finalize("a", "next", await store.invalidate("a"));
+		expect(await store.consume("a", "new")).toBe(false);
+		expect(await store.matches("a", "next")).toBe(true);
 		await chmod(root, 0o755);
 		expect(await store.matches("a", "next")).toBe(false);
 	} finally {
