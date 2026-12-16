@@ -1,3 +1,4 @@
+import { previewLinkProblem } from "./preview-links.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
 
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
@@ -484,12 +485,12 @@ export async function runActionDryRunCommand(
 			),
 		]);
 
-	const request = requestPages
-		.map((page) => toActionRequestRecord(page))
-		.find((entry) => entry.id === options.request);
-	if (!request) {
+	const selected = requestPages.find((page) => page.id === options.request);
+	if (!selected)
 		throw new AppError(`Could not find action request "${options.request}"`);
-	}
+	const problem = previewLinkProblem(selected, policyPages, sourcePages);
+	if (problem) throw new AppError(problem);
+	const request = toActionRequestRecord(selected);
 	const policies = policyPages.map((page) => toActionPolicyRecord(page));
 	const sources = sourcePages.map((page) => toExternalSignalSourceRecord(page));
 	const executions = executionPages.map((page) =>
