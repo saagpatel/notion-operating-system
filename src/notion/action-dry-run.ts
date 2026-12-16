@@ -1,3 +1,4 @@
+import { localPreviews } from "./preview-receipt.js";
 import { writeManagedActuationPacket } from "./actuation-managed-packet.js";
 import {
 	requireUnchangedRequest,
@@ -309,14 +310,10 @@ export function evaluateActionDryRunReadiness(input: {
 	readyForLive: boolean;
 } {
 	const validationNotes = evaluateActionRequestReadiness({
-		request: input.request,
+		request: { ...input.request, executionIntent: "Dry Run" },
 		policies: input.policies,
 		target: input.preparation.target ?? undefined,
 		config: input.config,
-		latestDryRun:
-			input.latestExecution && input.latestExecution.mode === "Dry Run"
-				? input.latestExecution
-				: undefined,
 		actionKey: input.actionKey,
 		preflight: input.preparation.preflight,
 		today: input.today,
@@ -703,6 +700,7 @@ export async function runActionDryRunCommand(
 		executedAt: now,
 	});
 
+	await localPreviews.invalidate(request.id);
 	const created = await api.createPageWithMarkdown({
 		parent: { data_source_id: phase7.executions.dataSourceId },
 		maxAttempts: 1,
@@ -951,6 +949,8 @@ export async function runActionDryRunCommand(
 			finalRequest,
 			config.phase6Governance!.actionRequests.dataSourceId,
 		);
+		if (finalAuditStatus === "Succeeded" && readiness.readyForLive)
+			await localPreviews.finalize(request.id, terminalKey);
 	} catch (error) {
 		if (error instanceof DryRunAuditOwnershipLostError) {
 			const output = {
