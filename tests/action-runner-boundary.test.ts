@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
 	draftRecords: {} as Record<string, Record<string, unknown>>,
 	currentAuditId: "audit",
 	auditCount: 0,
+	auditStatusWrites: 0,
 	packetWritten: false,
 }));
 
@@ -156,6 +157,11 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						? { status: "Failed" }
 						: {}),
 					...(state.scenario === "batch dry audit changed" && state.audited
+						? { status: "Failed" }
+						: {}),
+					...(state.scenario === "batch dry terminal audit changed" &&
+					id === "audit-1" &&
+					state.auditStatusWrites > 1
 						? { status: "Failed" }
 						: {}),
 					...(state.scenario === "completed draft" && state.audited
@@ -286,6 +292,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				updateInput.pageId?.startsWith("audit") &&
 				updateInput.properties?.Status
 			) {
+				state.auditStatusWrites += 1;
 				const previous = state.draftRecords[updateInput.pageId] ?? {};
 				const draftRecord = {
 					...previous,
@@ -692,6 +699,16 @@ describe("outer action runner authorization revalidation", () => {
 		["approval reason changed", false, false, false, false, false, false, 0],
 		["batch dry incomplete", false, false, false, false, false, false, 0],
 		["batch dry audit changed", false, false, false, false, false, false, 0],
+		[
+			"batch dry terminal audit changed",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			0,
+		],
 		["standalone withdrawn", false, false, false, false, false, false, 0],
 		["standalone audit changed", false, false, false, false, false, false, 0],
 		["standalone approved", false, false, false, false, false, false, 0],
@@ -767,6 +784,7 @@ describe("outer action runner authorization revalidation", () => {
 				readError,
 			});
 			state.audited = false;
+			state.auditStatusWrites = 0;
 			state.packetWritten = false;
 			state.draftRecords = {};
 			state.auditCount = 0;
@@ -985,6 +1003,16 @@ describe("outer action runner authorization revalidation", () => {
 				expect(state.markdown).toContain("synthetic packet");
 				expect(state.markdown).toContain("Original paragraph");
 				expect(state.markdown).not.toContain("Historical evidence only.");
+				const rendered = state.packet.mock.calls.at(-1)?.[0] as {
+					request: { executionIntent: string; latestExecutionStatus: string };
+					latestExecution: { status: string; responseSummary: string };
+				};
+				expect(rendered.request.executionIntent).toBe("Dry Run");
+				expect(rendered.request.latestExecutionStatus).toBe("Problem");
+				expect(rendered.latestExecution.status).toBe("Started");
+				expect(rendered.latestExecution.responseSummary).toContain(
+					"provisional",
+				);
 				return;
 			}
 			if (_label === "ambiguous packet") {
@@ -1011,10 +1039,14 @@ describe("outer action runner authorization revalidation", () => {
 			}
 			if (_label === "standalone approved") {
 				const rendered = state.packet.mock.calls.at(-1)?.[0] as {
-					request: { executionIntent: string };
+					request: { executionIntent: string; latestExecutionStatus: string };
+					latestExecution: { status: string; responseSummary: string };
 				};
-				expect(rendered.request.executionIntent).toBe(
-					state.request.executionIntent,
+				expect(rendered.request.executionIntent).toBe("Dry Run");
+				expect(rendered.request.latestExecutionStatus).toBe("Problem");
+				expect(rendered.latestExecution.status).toBe("Started");
+				expect(rendered.latestExecution.responseSummary).toContain(
+					"provisional",
 				);
 			}
 			if (_label.startsWith("batch dry")) {
@@ -1035,6 +1067,21 @@ describe("outer action runner authorization revalidation", () => {
 					}),
 					expect.anything(),
 				);
+				return;
+			}
+			if (_label === "batch dry terminal audit changed") {
+				expect(
+					state.auditUpdate.mock.calls
+						.filter(([input]) => input.pageId === "audit")
+						.map(
+							([input]) =>
+								(
+									input.properties as {
+										Status?: { select?: { name?: string } };
+									}
+								)?.Status?.select?.name,
+						),
+				).toEqual(["Started", "Succeeded"]);
 				return;
 			}
 			if (_label === "standalone withdrawn") {

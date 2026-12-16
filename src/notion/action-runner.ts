@@ -250,6 +250,7 @@ export interface ActionRunnerDecisionInput {
 // A successful dry run must describe the exact action about to be dispatched.
 export function matchesApprovedDryRun(input: {
 	requestId: string;
+	requestPolicyIds: string[];
 	policy: ActionPolicyRecord;
 	targetSourceId: string;
 	actionKey: string;
@@ -262,12 +263,17 @@ export function matchesApprovedDryRun(input: {
 	dryRun?: ExternalActionExecutionRecord;
 }): boolean {
 	const run = input.dryRun;
+	const normalize = (ids: string[]) =>
+		JSON.stringify(ids.map((id) => id.replace(/-/g, "").toLowerCase()).sort());
 	return Boolean(
 		run &&
 		run.mode === "Dry Run" &&
 		run.status === "Succeeded" &&
 		run.actionRequestIds.includes(input.requestId) &&
-		run.policyIds.includes(input.policy.id) &&
+		input.requestPolicyIds.length === 1 &&
+		run.policyIds.length === 1 &&
+		normalize(run.policyIds) === normalize(input.requestPolicyIds) &&
+		normalize(input.requestPolicyIds) === normalize([input.policy.id]) &&
 		run.targetSourceIds.includes(input.targetSourceId) &&
 		run.actionKey === input.actionKey &&
 		run.provider === input.payload.provider &&
@@ -635,6 +641,7 @@ export async function runActionRunnerCommand(
 			mode === "live" &&
 			!matchesApprovedDryRun({
 				requestId: request.id,
+				requestPolicyIds: request.policyIds,
 				policy: policy!,
 				targetSourceId: target.source.id,
 				actionKey,
@@ -767,6 +774,7 @@ export async function runActionRunnerCommand(
 			};
 
 			let observedProviderResult: GitHubExecutionResult | undefined;
+			let auditOutcomeRecorded = false;
 			try {
 				try {
 					if (mode === "live") {
@@ -982,6 +990,7 @@ export async function runActionRunnerCommand(
 								notes.length === 0 &&
 								matchesApprovedDryRun({
 									requestId: current.id,
+									requestPolicyIds: current.policyIds,
 									policy: currentPolicy,
 									targetSourceId: currentTarget.source.id,
 									actionKey,
@@ -1235,6 +1244,7 @@ export async function runActionRunnerCommand(
 						validationNotes.join(" "),
 					),
 				});
+				auditOutcomeRecorded = true;
 				await verifyCurrentTerminalAudit({
 					api,
 					dataSourceId: phase7.executions.dataSourceId,
@@ -1284,8 +1294,8 @@ export async function runActionRunnerCommand(
 									}
 								: {
 										...request,
-										executionIntent: postDryRun!.executionIntent,
-										latestExecutionStatus: postDryRun!.latestExecutionStatus,
+										executionIntent: "Dry Run",
+										latestExecutionStatus: "Problem",
 										providerRequestKey: postDryRun!.providerRequestKey,
 										executionNotes: postDryRun!.notes.join(" "),
 									},
@@ -1303,7 +1313,7 @@ export async function runActionRunnerCommand(
 						provider: payload.provider,
 						actionKey,
 						mode: modeLabel,
-						status: finalStatus,
+						status: mode === "dry-run" ? "Started" : finalStatus,
 						idempotencyKey,
 						executedAt: now.slice(0, 10),
 						providerResultKey: providerResult.providerResultKey,
@@ -1313,9 +1323,16 @@ export async function runActionRunnerCommand(
 						commentId: providerResult.commentId,
 						labelDeltaSummary: providerResult.labelDeltaSummary,
 						assigneeDeltaSummary: providerResult.assigneeDeltaSummary,
-						responseClassification: providerResult.responseClassification,
-						reconcileStatus: providerResult.reconcileStatus,
-						responseSummary: providerResult.responseSummary,
+						responseClassification:
+							mode === "dry-run"
+								? "Transient Failure"
+								: providerResult.responseClassification,
+						reconcileStatus:
+							mode === "dry-run" ? "Pending" : providerResult.reconcileStatus,
+						responseSummary:
+							mode === "dry-run"
+								? "Dry-run packet is provisional. Check the current request and audit Status properties for the final result."
+								: providerResult.responseSummary,
 						failureNotes: validationNotes.join(" "),
 						compensationPlan:
 							payload.provider === "Vercel"
@@ -1689,6 +1706,68 @@ export async function runActionRunnerCommand(
 				}
 				const { failureNotes, failureClassification } =
 					classifyActionRunnerFailure(error);
+				if (
+					mode === "dry-run" &&
+					error instanceof LiveAuditOwnershipLostError
+				) {
+					results.push({
+						requestId: request.id,
+						executionId: draftExecution.id,
+						status: "Failed",
+						notes:
+							"The dry-run audit changed and was left untouched. Reconcile before retrying.",
+					});
+					return;
+				}
+				if (mode === "dry-run" && auditOutcomeRecorded) {
+					try {
+						await requireUnchangedRequest(
+							api,
+							request,
+							config.phase6Governance!.actionRequests.dataSourceId,
+						);
+						await api.updatePageProperties({
+							pageId: request.id,
+							maxAttempts: 1,
+							properties: {
+								"Latest Execution": relationValue([draftExecution.id]),
+								"Latest Execution Status": { select: { name: "Problem" } },
+								"Execution Intent": { select: { name: "Dry Run" } },
+								"Execution Notes": richTextValue(
+									"Dry-run finalization is incomplete. Reconcile before retrying.",
+								),
+							},
+						});
+					} catch {
+						// Preserve a request changed by another writer.
+					}
+					results.push({
+						requestId: request.id,
+						executionId: draftExecution.id,
+						status: "Failed",
+						notes:
+							"Dry-run audit outcome is preserved. Request or packet finalization needs reconciliation.",
+					});
+					return;
+				}
+				if (mode === "dry-run") {
+					try {
+						await verifyCurrentStartedAudit({
+							api,
+							dataSourceId: phase7.executions.dataSourceId,
+							expected: startedAuditIdentity,
+						});
+					} catch {
+						results.push({
+							requestId: request.id,
+							executionId: draftExecution.id,
+							status: "Failed",
+							notes:
+								"The dry-run audit changed before failure recording and was left untouched.",
+						});
+						return;
+					}
+				}
 				if (mode === "live") {
 					try {
 						await verifyCurrentStartedAudit({

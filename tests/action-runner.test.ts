@@ -118,6 +118,7 @@ describe("approved dry run binding", () => {
 	};
 	const input = {
 		requestId: "request-1",
+		requestPolicyIds: ["policy-1"],
 		policy: basePolicy(),
 		targetSourceId: "source-1",
 		actionKey: "github.create_issue",
@@ -180,6 +181,19 @@ describe("approved dry run binding", () => {
 
 	test("accepts the matching successful dry run", () => {
 		expect(matchesApprovedDryRun({ ...input, dryRun })).toBe(true);
+	});
+
+	test("rejects an approval after a second governing policy is added", () => {
+		expect(
+			matchesApprovedDryRun({
+				...input,
+				requestPolicyIds: ["policy-1", "no-write-policy"],
+				dryRun: {
+					...dryRun,
+					policyIds: ["policy-1", "no-write-policy"],
+				},
+			}),
+		).toBe(false);
 	});
 
 	test("rejects changed payloads, destinations and missing evidence", () => {
