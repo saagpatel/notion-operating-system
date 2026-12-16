@@ -44,6 +44,7 @@ import {
 	classifyGitHubFailureMessage,
 	computePostDryRunReadiness,
 	computeActuationExecutionKey,
+	matchesActionExecutionPostconditions,
 	describeGitHubActionPreflight,
 	evaluateActionRequestReadiness,
 	executeVercelRedeploy,
@@ -167,14 +168,20 @@ async function verifyCurrentTerminalAudit(input: {
 	api: DirectNotionClient;
 	dataSourceId: string;
 	expected: StartedAuditIdentity;
-	status: string;
+	status: ExternalActionExecutionRecord["status"];
+	responseClassification: ExternalActionExecutionRecord["responseClassification"];
+	reconcileStatus: ExternalActionExecutionRecord["reconcileStatus"];
 	providerResultKey?: string;
 }) {
 	const current = await readCurrentOwnedAudit(input);
 	if (
-		current.status !== input.status ||
-		(input.providerResultKey !== undefined &&
-			current.providerResultKey !== input.providerResultKey)
+		!matchesActionExecutionPostconditions({
+			record: current,
+			status: input.status,
+			responseClassification: input.responseClassification,
+			reconcileStatus: input.reconcileStatus,
+			providerResultKey: input.providerResultKey,
+		})
 	) {
 		throw new LiveAuditOwnershipLostError(
 			"The execution audit changed before request finalization.",
@@ -489,7 +496,11 @@ export async function runActionRunnerCommand(
 	const initialSources = sourcePages.map((page) =>
 		toExternalSignalSourceRecord(page),
 	);
-	const initialExecutions = executionPages.map((page) =>
+	const completeInitialExecutionPages = await hydrateCompleteRelationProperties(
+		api,
+		executionPages,
+	);
+	const initialExecutions = completeInitialExecutionPages.map((page) =>
 		toExternalActionExecutionRecord(page),
 	);
 	const requests = requestPages
@@ -565,8 +576,13 @@ export async function runActionRunnerCommand(
 		const sources = refreshed
 			? refreshed[2].map((page) => toExternalSignalSourceRecord(page))
 			: initialSources;
-		const executions = refreshed
-			? refreshed[3].map((page) => toExternalActionExecutionRecord(page))
+		const completeCurrentExecutionPages = refreshed
+			? await hydrateCompleteRelationProperties(api, refreshed[3])
+			: undefined;
+		const executions = completeCurrentExecutionPages
+			? completeCurrentExecutionPages.map((page) =>
+					toExternalActionExecutionRecord(page),
+				)
 			: initialExecutions;
 		const policy = policies.find((entry) =>
 			request.policyIds.includes(entry.id),
@@ -790,6 +806,25 @@ export async function runActionRunnerCommand(
 
 			let observedProviderResult: GitHubExecutionResult | undefined;
 			let auditOutcomeRecorded = false;
+			const disableRequestForReconciliation = async () => {
+				await requireUnchangedRequest(
+					api,
+					request,
+					config.phase6Governance!.actionRequests.dataSourceId,
+				);
+				await api.updatePageProperties({
+					pageId: request.id,
+					maxAttempts: 1,
+					properties: {
+						"Latest Execution": relationValue([draftExecution.id]),
+						"Latest Execution Status": { select: { name: "Problem" } },
+						"Execution Intent": { select: { name: "Dry Run" } },
+						"Execution Notes": richTextValue(
+							"Dry-run finalization is incomplete. Reconcile before retrying.",
+						),
+					},
+				});
+			};
 			try {
 				try {
 					if (mode === "live") {
@@ -1251,23 +1286,27 @@ export async function runActionRunnerCommand(
 					});
 					return;
 				}
-				await api.updatePageProperties({
-					pageId: draftExecution.id,
-					maxAttempts: 1,
-					properties: outcomeProperties(
-						providerResult,
-						finalStatus,
-						validationNotes.join(" "),
-					),
-				});
-				auditOutcomeRecorded = true;
-				await verifyCurrentTerminalAudit({
-					api,
-					dataSourceId: phase7.executions.dataSourceId,
-					expected: startedAuditIdentity,
-					status: finalStatus,
-					providerResultKey: providerResult.providerResultKey,
-				});
+				if (mode === "live") {
+					await api.updatePageProperties({
+						pageId: draftExecution.id,
+						maxAttempts: 1,
+						properties: outcomeProperties(
+							providerResult,
+							finalStatus,
+							validationNotes.join(" "),
+						),
+					});
+					auditOutcomeRecorded = true;
+					await verifyCurrentTerminalAudit({
+						api,
+						dataSourceId: phase7.executions.dataSourceId,
+						expected: startedAuditIdentity,
+						status: finalStatus,
+						responseClassification: providerResult.responseClassification,
+						reconcileStatus: providerResult.reconcileStatus,
+						providerResultKey: providerResult.providerResultKey,
+					});
+				}
 				await requireUnchangedRequest(
 					api,
 					request,
@@ -1361,17 +1400,36 @@ export async function runActionRunnerCommand(
 							? providerResult.executionStatus === "Succeeded"
 								? []
 								: [providerResult.responseSummary]
-							: postDryRun!.notes,
+							: [
+									"Dry-run packet is provisional. Confirm the linked audit's current Status property before relying on readiness.",
+								],
 				});
-				if (mode === "live") {
-					await verifyCurrentTerminalAudit({
+				if (mode === "dry-run") {
+					await verifyCurrentStartedAudit({
 						api,
 						dataSourceId: phase7.executions.dataSourceId,
 						expected: startedAuditIdentity,
-						status: finalStatus,
-						providerResultKey: providerResult.providerResultKey,
 					});
+					await api.updatePageProperties({
+						pageId: draftExecution.id,
+						maxAttempts: 1,
+						properties: outcomeProperties(
+							providerResult,
+							finalStatus,
+							validationNotes.join(" "),
+						),
+					});
+					auditOutcomeRecorded = true;
 				}
+				await verifyCurrentTerminalAudit({
+					api,
+					dataSourceId: phase7.executions.dataSourceId,
+					expected: startedAuditIdentity,
+					status: finalStatus,
+					responseClassification: providerResult.responseClassification,
+					reconcileStatus: providerResult.reconcileStatus,
+					providerResultKey: providerResult.providerResultKey,
+				});
 				await requireUnchangedRequest(
 					api,
 					request,
@@ -1623,10 +1681,14 @@ export async function runActionRunnerCommand(
 						});
 						const stillOwned = observedProviderResult
 							? currentAudit.status === "Started" ||
-								(currentAudit.status ===
-									observedProviderResult.executionStatus &&
-									currentAudit.providerResultKey ===
-										observedProviderResult.providerResultKey)
+								matchesActionExecutionPostconditions({
+									record: currentAudit,
+									status: observedProviderResult.executionStatus,
+									responseClassification:
+										observedProviderResult.responseClassification,
+									reconcileStatus: observedProviderResult.reconcileStatus,
+									providerResultKey: observedProviderResult.providerResultKey,
+								})
 							: currentAudit.status === "Started";
 						if (!stillOwned) throw new LiveAuditOwnershipLostError();
 					} catch {
@@ -1735,6 +1797,11 @@ export async function runActionRunnerCommand(
 					mode === "dry-run" &&
 					error instanceof LiveAuditOwnershipLostError
 				) {
+					try {
+						await disableRequestForReconciliation();
+					} catch {
+						// Preserve a request changed by another writer.
+					}
 					results.push({
 						requestId: request.id,
 						executionId: draftExecution.id,
@@ -1746,23 +1813,7 @@ export async function runActionRunnerCommand(
 				}
 				if (mode === "dry-run" && auditOutcomeRecorded) {
 					try {
-						await requireUnchangedRequest(
-							api,
-							request,
-							config.phase6Governance!.actionRequests.dataSourceId,
-						);
-						await api.updatePageProperties({
-							pageId: request.id,
-							maxAttempts: 1,
-							properties: {
-								"Latest Execution": relationValue([draftExecution.id]),
-								"Latest Execution Status": { select: { name: "Problem" } },
-								"Execution Intent": { select: { name: "Dry Run" } },
-								"Execution Notes": richTextValue(
-									"Dry-run finalization is incomplete. Reconcile before retrying.",
-								),
-							},
-						});
+						await disableRequestForReconciliation();
 					} catch {
 						// Preserve a request changed by another writer.
 					}
