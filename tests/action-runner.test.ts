@@ -119,6 +119,7 @@ describe("approved dry run binding", () => {
 	const input = {
 		requestId: "request-1",
 		requestPolicyIds: ["policy-1"],
+		requestLocalProjectIds: ["project-1"],
 		policy: basePolicy(),
 		targetSourceId: "source-1",
 		actionKey: "github.create_issue",
@@ -127,6 +128,8 @@ describe("approved dry run binding", () => {
 	};
 	const dryRun = baseExecution({
 		mode: "Dry Run",
+		responseClassification: "Success",
+		reconcileStatus: "Not Needed",
 		idempotencyKey: computeDryRunApprovalKey(input),
 	});
 
@@ -192,6 +195,25 @@ describe("approved dry run binding", () => {
 					...dryRun,
 					policyIds: ["policy-1", "no-write-policy"],
 				},
+			}),
+		).toBe(false);
+	});
+
+	test.each<[string, Partial<ExternalActionExecutionRecord>]>([
+		["extra request relation", { actionRequestIds: ["request-1", "other"] }],
+		["extra target relation", { targetSourceIds: ["source-1", "other"] }],
+		["extra project relation", { localProjectIds: ["project-1", "other"] }],
+		["pending reconciliation", { reconcileStatus: "Pending" }],
+		["mismatched reconciliation", { reconcileStatus: "Mismatch" }],
+		[
+			"verification failure",
+			{ responseClassification: "Verification Failure" },
+		],
+	])("rejects dry-run receipt with %s", (_name, change) => {
+		expect(
+			matchesApprovedDryRun({
+				...input,
+				dryRun: { ...dryRun, ...change },
 			}),
 		).toBe(false);
 	});
@@ -320,6 +342,7 @@ describe("approved dry run binding", () => {
 			mode: "Dry Run",
 			provider: "Vercel",
 			actionKey: "vercel.redeploy",
+			reconcileStatus: "Not Needed",
 			idempotencyKey: computeDryRunApprovalKey(original),
 		});
 		expect(matchesApprovedDryRun({ ...original, dryRun: run })).toBe(true);

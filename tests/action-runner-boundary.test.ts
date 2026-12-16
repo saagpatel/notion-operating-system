@@ -87,7 +87,8 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			state.auditMarkdown = input.markdown;
 			state.auditCount += 1;
 			state.currentAuditId =
-				state.scenario === "audit changed during dispatch" &&
+				(state.scenario === "audit changed during dispatch" ||
+					state.scenario === "audit changed during packet") &&
 				state.auditCount > 1
 					? "recovery"
 					: state.scenario.startsWith("batch")
@@ -174,7 +175,8 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					...(state.scenario === "target changed draft" && state.audited
 						? { targetSourceIds: ["other-source"] }
 						: {}),
-					...(state.scenario === "audit changed during dispatch" &&
+					...((state.scenario === "audit changed during dispatch" ||
+						state.scenario === "audit changed during packet") &&
 					state.dispatch.mock.calls.length > 0
 						? { status: "Compensation Needed" }
 						: {}),
@@ -257,6 +259,13 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			state.patch(input);
 			if (input.pageId === "request-1" && input.command === "update_content") {
 				state.packetWritten = true;
+				if (state.scenario === "audit changed during packet") {
+					state.draftRecord = {
+						...state.draftRecord,
+						status: "Compensation Needed",
+					};
+					state.draftRecords.audit = state.draftRecord;
+				}
 			}
 			if (input.pageId === "audit" && input.command === "insert_content") {
 				state.auditMarkdown = input.newMarkdown + "\n\n" + state.auditMarkdown;
@@ -695,6 +704,16 @@ describe("outer action runner authorization revalidation", () => {
 			false,
 			1,
 		],
+		[
+			"audit changed during packet",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			1,
+		],
 		["whitespace title", false, false, false, false, false, false, 1],
 		["approval reason changed", false, false, false, false, false, false, 0],
 		["batch dry incomplete", false, false, false, false, false, false, 0],
@@ -869,7 +888,10 @@ describe("outer action runner authorization revalidation", () => {
 				executedAt: "2026-01-01T00:00:00Z",
 				actionRequestIds: ["request-1"],
 				policyIds: ["policy-1"],
+				localProjectIds: ["project-1"],
 				targetSourceIds: ["source-1"],
+				responseClassification: "Success",
+				reconcileStatus: "Not Needed",
 				provider: "GitHub",
 				actionKey: "github.create_issue",
 				idempotencyKey: computeDryRunApprovalKey({
@@ -990,6 +1012,36 @@ describe("outer action runner authorization revalidation", () => {
 						}),
 					}),
 				);
+			}
+			if (_label === "audit changed during packet") {
+				expect(state.claims.size).toBe(1);
+				expect(state.auditUpdate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						pageId: "recovery",
+						maxAttempts: 1,
+						properties: expect.objectContaining({
+							Status: { select: { name: "Compensation Needed" } },
+							"Provider Result Key": {
+								rich_text: [
+									expect.objectContaining({
+										text: { content: "synthetic" },
+									}),
+								],
+							},
+						}),
+					}),
+				);
+				expect(
+					state.auditUpdate.mock.calls.some(
+						([input]) =>
+							input.pageId === "request-1" &&
+							(
+								input.properties as {
+									"Latest Execution Status"?: { select?: { name?: string } };
+								}
+							)?.["Latest Execution Status"]?.select?.name === "Executed",
+					),
+				).toBe(false);
 			}
 			if (_label.includes("packet interleave")) {
 				expect(state.markdown).toContain("Edited paragraph");

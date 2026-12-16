@@ -1776,6 +1776,9 @@ export function renderActuationPacketSection(input: {
 		input.payload?.provider === "Vercel" ||
 		input.target?.provider === "Vercel"
 	) {
+		const provisionalDryRun =
+			input.latestExecution?.mode === "Dry Run" &&
+			input.latestExecution.status === "Started";
 		const payload = input.payload?.provider === "Vercel" ? input.payload : null;
 		const vercelActionFamily =
 			payload?.actionKey ??
@@ -1812,6 +1815,11 @@ export function renderActuationPacketSection(input: {
 			"",
 			`- Action family: ${vercelActionFamily}`,
 			`- Execution intent: ${input.request.executionIntent || "Dry Run"}`,
+			...(provisionalDryRun
+				? [
+						"- Dry-run evidence: Provisional. Confirm the linked audit's current Status property before relying on readiness.",
+					]
+				: []),
 			`- Target source: ${input.target ? `[${input.target.source.title}](${input.target.source.url})` : "Not resolved"}`,
 			`- Vercel project: ${payload?.projectName || input.target?.projectName || "Not resolved"}`,
 			`- Project id: ${payload?.projectId || input.target?.projectId || "Not resolved"}`,
@@ -1909,6 +1917,9 @@ export function renderActuationPacketSection(input: {
 		].join("\n");
 	}
 	const githubPreflight = input.preflight as GitHubActionPreflight | undefined;
+	const provisionalDryRun =
+		input.latestExecution?.mode === "Dry Run" &&
+		input.latestExecution.status === "Started";
 	const preflightNotes =
 		input.payload?.provider === "GitHub" && githubPreflight
 			? describeGitHubActionPreflight({
@@ -1922,6 +1933,11 @@ export function renderActuationPacketSection(input: {
 		"",
 		`- Action family: ${input.payload?.actionKey || "Not resolved"}`,
 		`- Execution intent: ${input.request.executionIntent || "Dry Run"}`,
+		...(provisionalDryRun
+			? [
+					"- Dry-run evidence: Provisional. Confirm the linked audit's current Status property before relying on readiness.",
+				]
+			: []),
 		`- Target source: ${input.target ? `[${input.target.source.title}](${input.target.source.url})` : "Not resolved"}`,
 		`- GitHub repo: ${input.target ? `${input.target.owner}/${input.target.repo}` : "Not resolved"}`,
 		`- Target issue or PR: ${input.payload?.issueNumber ? `#${input.payload.issueNumber}` : "New issue"}`,
@@ -2455,10 +2471,16 @@ export function computePostDryRunReadiness(input: {
 	latestExecutionStatus: ActionRequestRecord["latestExecutionStatus"];
 	providerRequestKey: string;
 } {
-	if (input.preflightNotes.length > 0) {
+	const validationNotes = [...input.preflightNotes];
+	if (input.request.policyIds.length !== 1) {
+		validationNotes.push(
+			"Exactly one governing action policy must be linked for a dry run.",
+		);
+	}
+	if (validationNotes.length > 0) {
 		return {
 			executionIntent: "Dry Run",
-			notes: input.preflightNotes,
+			notes: validationNotes,
 			latestExecutionStatus: "Problem",
 			providerRequestKey: input.request.providerRequestKey,
 		};

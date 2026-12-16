@@ -251,6 +251,7 @@ export interface ActionRunnerDecisionInput {
 export function matchesApprovedDryRun(input: {
 	requestId: string;
 	requestPolicyIds: string[];
+	requestLocalProjectIds: string[];
 	policy: ActionPolicyRecord;
 	targetSourceId: string;
 	actionKey: string;
@@ -263,20 +264,27 @@ export function matchesApprovedDryRun(input: {
 	dryRun?: ExternalActionExecutionRecord;
 }): boolean {
 	const run = input.dryRun;
-	const normalize = (ids: string[]) =>
-		JSON.stringify(ids.map((id) => id.replace(/-/g, "").toLowerCase()).sort());
+	const normalizedSet = (ids: string[]) =>
+		JSON.stringify(
+			[...new Set(ids.map((id) => id.replace(/-/g, "").toLowerCase()))].sort(),
+		);
+	const exactRelationSet = (actual: string[], expected: string[]) =>
+		normalizedSet(actual) === normalizedSet(expected);
 	return Boolean(
 		run &&
 		run.mode === "Dry Run" &&
 		run.status === "Succeeded" &&
-		run.actionRequestIds.includes(input.requestId) &&
+		exactRelationSet(run.actionRequestIds, [input.requestId]) &&
 		input.requestPolicyIds.length === 1 &&
 		run.policyIds.length === 1 &&
-		normalize(run.policyIds) === normalize(input.requestPolicyIds) &&
-		normalize(input.requestPolicyIds) === normalize([input.policy.id]) &&
-		run.targetSourceIds.includes(input.targetSourceId) &&
+		exactRelationSet(run.policyIds, input.requestPolicyIds) &&
+		exactRelationSet(input.requestPolicyIds, [input.policy.id]) &&
+		exactRelationSet(run.localProjectIds, input.requestLocalProjectIds) &&
+		exactRelationSet(run.targetSourceIds, [input.targetSourceId]) &&
 		run.actionKey === input.actionKey &&
 		run.provider === input.payload.provider &&
+		run.responseClassification === "Success" &&
+		run.reconcileStatus === "Not Needed" &&
 		run.idempotencyKey === computeDryRunApprovalKey(input),
 	);
 }
@@ -352,6 +360,12 @@ export function evaluateActionRunnerDecision(
 	}
 
 	const validationNotes = input.validationNotes ?? [];
+	if (input.request.policyIds.length !== 1) {
+		return {
+			status: "Skipped",
+			notes: "Exactly one governing action policy must be linked.",
+		};
+	}
 	if (
 		input.mode === "live" &&
 		input.request.executionIntent !== "Ready for Live"
@@ -642,6 +656,7 @@ export async function runActionRunnerCommand(
 			!matchesApprovedDryRun({
 				requestId: request.id,
 				requestPolicyIds: request.policyIds,
+				requestLocalProjectIds: request.localProjectIds,
 				policy: policy!,
 				targetSourceId: target.source.id,
 				actionKey,
@@ -991,6 +1006,7 @@ export async function runActionRunnerCommand(
 								matchesApprovedDryRun({
 									requestId: current.id,
 									requestPolicyIds: current.policyIds,
+									requestLocalProjectIds: current.localProjectIds,
 									policy: currentPolicy,
 									targetSourceId: currentTarget.source.id,
 									actionKey,
@@ -1347,6 +1363,15 @@ export async function runActionRunnerCommand(
 								: [providerResult.responseSummary]
 							: postDryRun!.notes,
 				});
+				if (mode === "live") {
+					await verifyCurrentTerminalAudit({
+						api,
+						dataSourceId: phase7.executions.dataSourceId,
+						expected: startedAuditIdentity,
+						status: finalStatus,
+						providerResultKey: providerResult.providerResultKey,
+					});
+				}
 				await requireUnchangedRequest(
 					api,
 					request,
