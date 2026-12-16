@@ -93,8 +93,10 @@ type StartedAuditIdentity = Pick<
 >;
 
 function sameRelationIds(actual: string[], expected: string[]) {
+	const normalize = (id: string) => id.replace(/-/g, "").toLowerCase();
 	return (
-		JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort())
+		JSON.stringify(actual.map(normalize).sort()) ===
+		JSON.stringify(expected.map(normalize).sort())
 	);
 }
 
@@ -142,7 +144,7 @@ async function readCurrentOwnedAudit(input: {
 	const current = toExternalActionExecutionRecord(hydrated);
 	if (!matchesAuditIdentity(current, input.expected)) {
 		throw new LiveAuditOwnershipLostError(
-			"The live audit changed. Reconcile before retrying.",
+			"The execution audit changed. Reconcile before retrying.",
 		);
 	}
 	return current;
@@ -154,9 +156,28 @@ async function verifyCurrentStartedAudit(input: {
 	expected: StartedAuditIdentity;
 }) {
 	const current = await readCurrentOwnedAudit(input);
-	if (current.mode !== "Live" || current.status !== "Started") {
+	if (current.mode !== input.expected.mode || current.status !== "Started") {
 		throw new LiveAuditOwnershipLostError(
 			"The live audit changed before dispatch. Reconcile before retrying.",
+		);
+	}
+}
+
+async function verifyCurrentTerminalAudit(input: {
+	api: DirectNotionClient;
+	dataSourceId: string;
+	expected: StartedAuditIdentity;
+	status: string;
+	providerResultKey?: string;
+}) {
+	const current = await readCurrentOwnedAudit(input);
+	if (
+		current.status !== input.status ||
+		(input.providerResultKey !== undefined &&
+			current.providerResultKey !== input.providerResultKey)
+	) {
+		throw new LiveAuditOwnershipLostError(
+			"The execution audit changed before request finalization.",
 		);
 	}
 }
@@ -686,6 +707,7 @@ export async function runActionRunnerCommand(
 			});
 			await api.updatePageProperties({
 				pageId: draftExecution.id,
+				maxAttempts: 1,
 				properties: {
 					"Action Request": relationValue([request.id]),
 					"Local Project": relationValue(request.localProjectIds),
@@ -733,7 +755,7 @@ export async function runActionRunnerCommand(
 			});
 			const startedAuditIdentity: StartedAuditIdentity = {
 				id: draftExecution.id,
-				mode: "Live",
+				mode: mode === "live" ? "Live" : "Dry Run",
 				status: "Started",
 				idempotencyKey,
 				actionRequestIds: [request.id],
@@ -996,6 +1018,7 @@ export async function runActionRunnerCommand(
 						if (!valid) {
 							await api.updatePageProperties({
 								pageId: draftExecution.id,
+								maxAttempts: 1,
 								properties: {
 									Status: { select: { name: "Failed" } },
 									"Response Classification": {
@@ -1072,6 +1095,7 @@ export async function runActionRunnerCommand(
 					}
 					await api.updatePageProperties({
 						pageId: draftExecution.id,
+						maxAttempts: 1,
 						properties: {
 							Status: { select: { name: "Failed" } },
 							"Response Classification": {
@@ -1162,14 +1186,14 @@ export async function runActionRunnerCommand(
 						: validationNotes.length > 0
 							? "Failed"
 							: "Succeeded";
-				if (mode === "live") {
-					try {
-						await verifyCurrentStartedAudit({
-							api,
-							dataSourceId: phase7.executions.dataSourceId,
-							expected: startedAuditIdentity,
-						});
-					} catch {
+				try {
+					await verifyCurrentStartedAudit({
+						api,
+						dataSourceId: phase7.executions.dataSourceId,
+						expected: startedAuditIdentity,
+					});
+				} catch {
+					if (mode === "live") {
 						retainClaim = true;
 						let recoveryId = "";
 						try {
@@ -1193,14 +1217,30 @@ export async function runActionRunnerCommand(
 						});
 						return;
 					}
+					results.push({
+						requestId: request.id,
+						executionId: draftExecution.id,
+						status: "Failed",
+						notes:
+							"Dry-run audit changed before outcome recording. No audit write was made.",
+					});
+					return;
 				}
 				await api.updatePageProperties({
 					pageId: draftExecution.id,
+					maxAttempts: 1,
 					properties: outcomeProperties(
 						providerResult,
 						finalStatus,
 						validationNotes.join(" "),
 					),
+				});
+				await verifyCurrentTerminalAudit({
+					api,
+					dataSourceId: phase7.executions.dataSourceId,
+					expected: startedAuditIdentity,
+					status: finalStatus,
+					providerResultKey: providerResult.providerResultKey,
 				});
 				await requireUnchangedRequest(
 					api,
@@ -1402,6 +1442,7 @@ export async function runActionRunnerCommand(
 					}
 					await api.updatePageProperties({
 						pageId: draftExecution.id,
+						maxAttempts: 1,
 						properties: {
 							Status: { select: { name: "Failed" } },
 							"Response Classification": {
@@ -1583,25 +1624,36 @@ export async function runActionRunnerCommand(
 						}
 						return;
 					}
-					await api.updatePageProperties({
-						pageId: draftExecution.id,
-						properties: observedProviderResult
-							? outcomeProperties(
-									{ ...observedProviderResult, reconcileStatus: "Pending" },
-									observedProviderResult.executionStatus,
-									"Provider outcome or subsequent recording requires reconciliation.",
-								)
-							: {
-									Status: { select: { name: "Compensation Needed" } },
-									"Response Classification": {
-										select: { name: "Transient Failure" },
+					try {
+						await api.updatePageProperties({
+							pageId: draftExecution.id,
+							maxAttempts: 1,
+							properties: observedProviderResult
+								? outcomeProperties(
+										{ ...observedProviderResult, reconcileStatus: "Pending" },
+										observedProviderResult.executionStatus,
+										"Provider outcome or subsequent recording requires reconciliation.",
+									)
+								: {
+										Status: { select: { name: "Compensation Needed" } },
+										"Response Classification": {
+											select: { name: "Transient Failure" },
+										},
+										"Reconcile Status": { select: { name: "Pending" } },
+										"Failure Notes": richTextValue(
+											"Provider outcome requires reconciliation.",
+										),
 									},
-									"Reconcile Status": { select: { name: "Pending" } },
-									"Failure Notes": richTextValue(
-										"Provider outcome requires reconciliation.",
-									),
-								},
-					});
+						});
+					} catch {
+						results.push({
+							requestId: request.id,
+							executionId: draftExecution.id,
+							status: "Failed",
+							notes: `Provider receipt persistence failed. Audit ${draftExecution.id}; provider result key ${observedProviderResult?.providerResultKey || "unknown"}. Reconcile before retrying.`,
+						});
+						return;
+					}
 					if (!observedProviderResult) {
 						try {
 							await requireUnchangedRequest(
@@ -1658,6 +1710,7 @@ export async function runActionRunnerCommand(
 				}
 				await api.updatePageProperties({
 					pageId: draftExecution.id,
+					maxAttempts: 1,
 					properties: {
 						Status: { select: { name: "Failed" } },
 						"Response Classification": {
