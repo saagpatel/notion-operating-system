@@ -177,6 +177,7 @@ export interface ExternalActionExecutionRecord {
 	status: ActuationStatus;
 	idempotencyKey: string;
 	executedAt: string;
+	createdAt?: string;
 	providerResultKey: string;
 	providerUrl: string;
 	issueNumber: number;
@@ -2432,6 +2433,7 @@ export function evaluateActionRequestReadiness(input: {
 			input.latestDryRun.status !== "Succeeded" ||
 			!isFreshDryRun(
 				input.latestDryRun.executedAt,
+				input.latestDryRun.createdAt ?? "",
 				input.now ?? `${input.today}T00:00:00Z`,
 				phase7.liveGating.freshDryRunMaxAgeHours,
 			))
@@ -2535,6 +2537,9 @@ export function computePostDryRunReadiness(input: {
 		config: input.config,
 		latestDryRun: {
 			id: "fresh-dry-run",
+			// This is prospective evidence used only for preview evaluation. Persisted
+			// execution records still require their actual Notion created_time.
+			createdAt: input.executedAt,
 			url: "",
 			title: "Fresh dry run",
 			actionRequestIds: [input.request.id],
@@ -4773,14 +4778,19 @@ function parseStringEnum<TValue extends string>(
 
 export function isFreshDryRun(
 	executedAt: string,
+	createdAt: string,
 	now: string,
 	maxHours: number,
 ): boolean {
 	const elapsed = Date.parse(now) - Date.parse(executedAt);
+	const pageAge = Date.parse(now) - Date.parse(createdAt);
 	return (
 		Number.isFinite(elapsed) &&
+		Number.isFinite(pageAge) &&
 		elapsed >= 0 &&
-		elapsed <= maxHours * 60 * 60 * 1000
+		pageAge >= 0 &&
+		elapsed <= maxHours * 60 * 60 * 1000 &&
+		pageAge <= maxHours * 60 * 60 * 1000
 	);
 }
 

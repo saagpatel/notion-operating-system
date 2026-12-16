@@ -167,6 +167,36 @@ function matchesUnchangedStartedAudit(
 	);
 }
 
+function matchesProviderReceipt(
+	record: ExternalActionExecutionRecord,
+	input: {
+		status: ExternalActionExecutionRecord["status"];
+		responseClassification: ExternalActionExecutionRecord["responseClassification"];
+		reconcileStatus: ExternalActionExecutionRecord["reconcileStatus"];
+		providerResultKey: string;
+	},
+	provider: string,
+): boolean {
+	const matches = (
+		reconcileStatus: ExternalActionExecutionRecord["reconcileStatus"],
+	) =>
+		matchesActionExecutionPostconditions({
+			record,
+			status: input.status,
+			responseClassification: input.responseClassification,
+			reconcileStatus,
+			providerResultKey: input.providerResultKey,
+		});
+	return (
+		matches(input.reconcileStatus) ||
+		(provider === "GitHub" &&
+			input.status === "Succeeded" &&
+			input.responseClassification === "Success" &&
+			input.reconcileStatus === "Pending" &&
+			matches("Confirmed"))
+	);
+}
+
 async function verifyCurrentStartedAudit(input: {
 	api: DirectNotionClient;
 	dataSourceId: string;
@@ -191,13 +221,16 @@ async function verifyCurrentTerminalAudit(input: {
 }) {
 	const current = await readCurrentOwnedAudit(input);
 	if (
-		!matchesActionExecutionPostconditions({
-			record: current,
-			status: input.status,
-			responseClassification: input.responseClassification,
-			reconcileStatus: input.reconcileStatus,
-			providerResultKey: input.providerResultKey,
-		})
+		!matchesProviderReceipt(
+			current,
+			{
+				status: input.status,
+				responseClassification: input.responseClassification,
+				reconcileStatus: input.reconcileStatus,
+				providerResultKey: input.providerResultKey ?? "",
+			},
+			input.expected.provider,
+		)
 	) {
 		throw new LiveAuditOwnershipLostError(
 			"The execution audit changed before request finalization.",
@@ -523,7 +556,7 @@ export async function runActionRunnerCommand(
 	const initialExecutions = completeInitialExecutionPages.map((page) =>
 		toExternalActionExecutionRecord(page),
 	);
-	const requests = requestPages
+	const eligibleRequests = requestPages
 		.map((page) => toActionRequestRecord(page))
 		.filter((request) =>
 			options.request
@@ -532,16 +565,18 @@ export async function runActionRunnerCommand(
 					(mode === "live"
 						? request.executionIntent === "Ready for Live"
 						: (request.executionIntent || "Dry Run") === "Dry Run"),
-		)
-		.slice(
-			0,
-			options.limit ??
-				(mode === "live"
-					? phase7.runnerLimits.maxLivePerRun
-					: phase7.runnerLimits.maxDryRunsPerRun),
 		);
+	const liveAttemptLimit = options.limit ?? phase7.runnerLimits.maxLivePerRun;
+	const requests =
+		mode === "live"
+			? eligibleRequests
+			: eligibleRequests.slice(
+					0,
+					options.limit ?? phase7.runnerLimits.maxDryRunsPerRun,
+				);
 
 	const results: ActionRunnerResult[] = [];
+	let liveProviderAttempts = 0;
 
 	const processCandidate = async (candidate: ActionRequestRecord) => {
 		// Refresh authorization inputs for each live action after any earlier batch work.
@@ -1226,6 +1261,7 @@ export async function runActionRunnerCommand(
 				if (mode === "live") {
 					retainClaim = true;
 					attemptedProvider = true;
+					liveProviderAttempts += 1;
 				}
 				const providerResult: GitHubExecutionResult =
 					mode === "live"
@@ -1708,8 +1744,9 @@ export async function runActionRunnerCommand(
 				if (mode === "live" && retainClaim) {
 					// Preserve the provider outcome even if recording it failed. Keep the
 					// claim until the operator reconciles any incomplete writes.
+					let currentAudit: ExternalActionExecutionRecord | undefined;
 					try {
-						const currentAudit = await readCurrentOwnedAudit({
+						currentAudit = await readCurrentOwnedAudit({
 							api,
 							dataSourceId: phase7.executions.dataSourceId,
 							expected: startedAuditIdentity,
@@ -1719,14 +1756,17 @@ export async function runActionRunnerCommand(
 									currentAudit,
 									startedAuditIdentity,
 								) ||
-								matchesActionExecutionPostconditions({
-									record: currentAudit,
-									status: observedProviderResult.executionStatus,
-									responseClassification:
-										observedProviderResult.responseClassification,
-									reconcileStatus: observedProviderResult.reconcileStatus,
-									providerResultKey: observedProviderResult.providerResultKey,
-								})
+								matchesProviderReceipt(
+									currentAudit,
+									{
+										status: observedProviderResult.executionStatus,
+										responseClassification:
+											observedProviderResult.responseClassification,
+										reconcileStatus: observedProviderResult.reconcileStatus,
+										providerResultKey: observedProviderResult.providerResultKey,
+									},
+									startedAuditIdentity.provider,
+								)
 							: matchesUnchangedStartedAudit(
 									currentAudit,
 									startedAuditIdentity,
@@ -1770,13 +1810,23 @@ export async function runActionRunnerCommand(
 						return;
 					}
 					try {
+						const recoveryResult: GitHubExecutionResult | undefined =
+							observedProviderResult
+								? {
+										...observedProviderResult,
+										reconcileStatus:
+											currentAudit?.reconcileStatus === "Confirmed"
+												? "Confirmed"
+												: "Pending",
+									}
+								: undefined;
 						await api.updatePageProperties({
 							pageId: draftExecution.id,
 							maxAttempts: 1,
-							properties: observedProviderResult
+							properties: recoveryResult
 								? outcomeProperties(
-										{ ...observedProviderResult, reconcileStatus: "Pending" },
-										observedProviderResult.executionStatus,
+										recoveryResult,
+										recoveryResult.executionStatus,
 										"Provider outcome or subsequent recording requires reconciliation.",
 									)
 								: {
@@ -2029,6 +2079,7 @@ export async function runActionRunnerCommand(
 		}
 	};
 	for (const candidate of requests) {
+		if (mode === "live" && liveProviderAttempts >= liveAttemptLimit) break;
 		try {
 			await processCandidate(candidate);
 		} catch {

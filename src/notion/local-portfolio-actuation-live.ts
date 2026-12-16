@@ -193,6 +193,7 @@ export function toExternalActionExecutionRecord(
 		) as ExternalActionExecutionRecord["status"],
 		idempotencyKey: textValue(page.properties["Idempotency Key"]),
 		executedAt: page.properties["Executed At"]?.date?.start ?? "",
+		createdAt: page.createdTime ?? "",
 		providerResultKey: textValue(page.properties["Provider Result Key"]),
 		providerUrl: page.properties["Provider URL"]?.url?.trim() ?? "",
 		issueNumber: Number(page.properties["Issue Number"]?.number ?? 0),
