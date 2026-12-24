@@ -157,16 +157,16 @@
 		"bridge-db:status": "tsx src/cli.ts bridge-db status"
 	},
 	"dependencies": {
-		"@modelcontextprotocol/sdk": "1.32.2",
-		"@notionhq/client": "^5.30.0",
-		"dayjs": "1.11.21",
-		"dotenv": "^18.0.9",
-		"fast-csv": "4.3.6",
+		"@modelcontextprotocol/sdk": "1.32.3",
+		"@notionhq/client": "^5.35.2",
+		"dayjs": "1.11.23",
+		"dotenv": "^18.0.10",
+		"fast-csv": "6.2.3",
 		"gray-matter": "^4.0.3",
-		"jszip": "3.10.1",
-		"readable-stream": "3.6.2",
-		"saxes": "5.0.1",
-		"uuid": "11.1.1",
+		"jszip": "3.10.2",
+		"readable-stream": "4.8.0",
+		"saxes": "6.0.0",
+		"uuid": "14.0.3",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
@@ -184,7 +184,7 @@
 		"vitest": "5.0.5"
 	},
 	"overrides": {
-		"uuid": "11.1.1",
+		"uuid": "14.0.3",
 		"js-yaml": "3.15.2",
 		"minimatch": "11.0.10",
 		"exceljs": {
