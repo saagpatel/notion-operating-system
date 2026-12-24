@@ -19,7 +19,7 @@
   - `OrbitForge (staging)`: retained `reference/orbitforge-base-runtime-safety` as reference-only because the active dirty tree already carries the overlapping hardening/docs/test surfaces, so forcing a merge would add stale-lane conflict without unblocking the next finish slice.
   - `SmartClipboard`: defined the first explicit finish slice as menu-bar invocation and history-interaction reliability, passed `npm run test -- --run`, launched the release app, and proved the global shortcut path by exposing the `SmartClipboard` window.
   - `TicketDashboard`: defined the first explicit finish slice as desktop identity plus settings-first sync-safe startup, replaced the starter Tauri desktop identity with `TicketDash`, rebuilt the current frontend dist, passed `npm run test`, and launched the release app with a live `TicketDash` window.
-  - Evidence files from this pass were captured under `docs/batch-06-evidence/`.
+  - Evidence for this pass is the set of verification commands and window checks listed per project in section 2.
 - Remaining open item after this pass:
   - `SlackIncidentBot`: runtime happy-path proof with real Slack and PostgreSQL configuration is still blocked by missing live environment inputs in this workspace.
 
