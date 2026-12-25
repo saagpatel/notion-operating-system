@@ -602,7 +602,7 @@ body {
   cursor: pointer;
 }
 
-.prediction-button:disabled {
+.prediction-button[aria-disabled="true"] {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -687,3 +687,8 @@ body {
 .button, .toggle, .prediction-button, .field-line, .field-chip, .act-tab { min-height: 44px; }
 .toggle-controls input[type="range"] { min-height: 44px; }
 .act-tab span { font-size: 0.8rem; }
+.field-chip[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
+.field-chip.manual { border-style: dashed; cursor: default; }
+
+/* Without scripts these parts stay hidden, whatever display their own rules ask for. */
+[data-needs-script][hidden] { display: none; }

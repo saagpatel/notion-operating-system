@@ -387,7 +387,11 @@ export function setBurstSize(state: SimState, value: number): SimState {
   return { ...state, burstSize };
 }
 
+/** Hands a field to the other bot. A person's field never moves, and nothing moves while a writer
+ * still has a patch queued: that patch would land from a writer that no longer owns the field. */
 export function moveFieldOwnership(state: SimState, fieldName: FieldName, owner: Exclude<WriterId, "manual">): SimState {
+  if (state.fields.some((field) => field.name === fieldName && field.owner === "manual")) return event(state, `${fieldName} belongs to a person; no bot can take it`);
+  if (!isIdle(state)) return event(state, `writers are running: ${fieldName} can move once they finish`);
   const fields: FieldState[] = state.fields.map((field) => field.name === fieldName ? { ...field, owner, status: (field.local === field.remote ? "clean" : "drift") as FieldStatus } : field);
   return event({ ...state, fields, specialReady: false }, `${fieldName} ownership moved to ${owner}`);
 }
@@ -639,6 +643,19 @@ export function isIdle(state: SimState): boolean {
   return state.operations.length === 0 && state.packets.length === 0;
 }
 
+/** The answer to a prediction shows once the pass it started has settled. Nothing the reader changes
+ * afterwards can take it away. In Acts 1 and 3 that pass must also bring the receipt home. */
+export function answerReady(state: SimState, picked: string | undefined): boolean {
+  if (!picked || !isIdle(state)) return false;
+  return state.act === 1 || state.act === 3 ? state.outbox[0]?.receipt !== undefined : true;
+}
+
+/** What a writer's badge says, read from the fields themselves. */
+export function ownedBy(state: SimState, writer: WriterId): string {
+  const names = state.fields.filter((field) => field.owner === writer).map((field) => field.name);
+  return names.length > 0 ? `owns ${names.join(" + ")}` : "owns nothing now";
+}
+
 export function duplicateRemoteIds(state: SimState): Set<string> {
   const seen = new Map<string, string[]>();
   for (const row of state.remote) {
@@ -697,10 +714,16 @@ if (typeof document !== "undefined") {
     return state.remote.length === 1 && !state.outbox[0]?.receipt && isIdle(state);
   }
 
-  function revealReady(): boolean {
-    if (!selectedPrediction || !isIdle(state)) return false;
-    if (activeAct === 1 || activeAct === 3) return state.outbox[0]?.receipt !== undefined;
-    return state.specialReady;
+  const revealReady = (): boolean => answerReady(state, selectedPrediction);
+
+  // Every render writes its parts again. Leaving a part alone when nothing in it changed keeps
+  // keyboard focus, and keeps a screen reader from hearing the same words on every tick.
+  const written = new WeakMap<HTMLElement, string>();
+  function fill(element: HTMLElement, html: string): boolean {
+    if (written.get(element) === html) return false;
+    written.set(element, html);
+    element.innerHTML = html;
+    return true;
   }
 
   function readyForNext(): boolean {
@@ -836,17 +859,37 @@ function renderProjects(): void {
   }
 
   function renderSpecialPanels(): void {
-    specialLocal.replaceChildren();
-    specialRemote.replaceChildren();
+    let local = "";
+    let remote = "";
     if (activeAct === 2) {
-      specialLocal.innerHTML = `<div class="writer-grid"><div class="writer-lane" data-writer="control-tower" draggable="false"><strong>control-tower</strong><span class="writer-badge local-badge">owns Queue + Review Date</span></div><div class="writer-lane" data-writer="signal-sync" draggable="false"><strong>signal-sync</strong><span class="writer-badge remote-badge">owns Freshness</span></div><div class="writer-lane manual-lane" data-writer="manual" draggable="false"><strong>manual</strong><span class="writer-badge">✍ Notes</span></div></div><p class="drag-hint">drag a field chip, or tap it, to move ownership</p>${state.fields.map((field) => `<div class="field-chip" draggable="true" tabindex="0" role="button" data-field="${field.name}" aria-label="${field.name}, owned by ${field.owner}. Press Enter to give it to the other writer."><strong>${field.name}</strong><span>${field.owner}</span></div>`).join("")}`;
-      specialRemote.innerHTML = `<div class="remote-field-groups"><strong>REMOTE fields</strong>${PROJECTS.map((project) => `<div class="remote-field-group"><b>${project}</b>${state.fields.map((field) => `<span class="field-line ${field.status}"><span>${field.name}</span><span>${field.remote}</span><em>${field.status}</em></span>`).join("")}</div>`).join("")}</div>`;
-      specialLocal.querySelectorAll<HTMLElement>(".field-chip").forEach((chip) => {
+      const busy = !isIdle(state);
+      const lane = (writer: WriterId, badge: string): string => `<div class="writer-lane${writer === "manual" ? " manual-lane" : ""}" data-writer="${writer}"><strong>${writer}</strong><span class="writer-badge ${badge}">${writer === "manual" ? "✍ " : ""}${ownedBy(state, writer)}</span></div>`;
+      const chip = (field: FieldState): string => field.owner === "manual"
+        ? `<div class="field-chip manual"><strong>${field.name}</strong><span>a person's field; it stays put</span></div>`
+        : `<div class="field-chip" draggable="${!busy}" tabindex="0" role="button" data-field="${field.name}" aria-disabled="${busy}" aria-label="${field.name}, owned by ${field.owner}. ${busy ? "It can move once the writers finish." : "Press Enter to give it to the other writer."}"><strong>${field.name}</strong><span>${field.owner}</span></div>`;
+      local = `<div class="writer-grid">${lane("control-tower", "local-badge")}${lane("signal-sync", "remote-badge")}${lane("manual", "")}</div><p class="drag-hint">drag a field chip, or tap it, to move ownership</p>${state.fields.map(chip).join("")}`;
+      remote = `<div class="remote-field-groups"><strong>REMOTE fields</strong>${PROJECTS.map((project) => `<div class="remote-field-group"><b>${project}</b>${state.fields.map((field) => `<span class="field-line ${field.status}"><span>${field.name}</span><span>${field.remote}</span><em>${field.status}</em></span>`).join("")}</div>`).join("")}</div>`;
+    }
+    if (activeAct === 4) {
+      const ladder = ["no-op", "swap", "replace", "insert", "read-back"];
+      remote = `<div class="ladder"><strong>fallback ladder</strong>${ladder.map((rung, index) => `<div class="ladder-rung ${state.ladder.active === index + 1 ? "active" : ""} ${state.ladder.resolved === index + 1 ? "resolved" : ""} ${state.ladder.failed.includes(index + 1) ? "failed" : ""}"><span>${index + 1}</span>${rung}</div>`).join("")}</div>`;
+    }
+    if (activeAct === 5) {
+      local = `<p class="hand-edit-hint">hand-edit any REMOTE field; Notes is unowned</p>`;
+      remote = `<div class="field-table editable-fields"><strong>REMOTE fields · click to hand-edit</strong>${state.fields.map((field) => `<button class="field-line ${field.status}" type="button" data-edit-field="${field.name}"><span>${field.name}</span><span>${field.remote}</span><em>${field.owner === "manual" ? "unowned" : field.status}</em></button>`).join("")}</div><div class="dry-status">${state.dryRun.complete ? `${state.dryRun.clean} clean · ${state.dryRun.drifted.length} drift${state.dryRun.failures ? " · 1 read failed" : ""}` : "dry run not started"}</div>`;
+    }
+    if (activeAct === 6) {
+      const duplicates = duplicateCount(state);
+      local = `<div class="hud"><strong>HUD</strong><span>pages: ${state.pagesCreated}</span><span>duplicates: ${duplicates}</span><span>recovered: ${state.recovered}</span><span>drift: ${state.driftCount}</span><span>unrouted: ${state.unrouted}</span></div>${state.unrouted ? `<p class="purgatory">unrouted, retrying forever, nagging you</p>` : ""}`;
+      remote = `<p class="rename-note">${state.toggles.renameRemote ? "key-carrying rows still route" : "key routing is ready"}</p>`;
+    }
+    if (fill(specialLocal, local)) {
+      specialLocal.querySelectorAll<HTMLElement>("[data-field]").forEach((chip) => {
         chip.addEventListener("dragstart", () => { draggedField = chip.dataset.field as FieldName; });
         // Phones cannot drag and keyboards cannot either: a tap or Enter hands the field to the other writer.
         const handOver = (): void => {
           const field = state.fields.find((candidate) => candidate.name === chip.dataset.field);
-          if (!field || field.owner === "manual") return;
+          if (!field) return;
           state = moveFieldOwnership(state, field.name, field.owner === "control-tower" ? "signal-sync" : "control-tower");
           render();
         };
@@ -866,19 +909,8 @@ function renderProjects(): void {
         });
       });
     }
-    if (activeAct === 4) {
-      const ladder = ["no-op", "swap", "replace", "insert", "read-back"];
-      specialRemote.innerHTML = `<div class="ladder"><strong>fallback ladder</strong>${ladder.map((rung, index) => `<div class="ladder-rung ${state.ladder.active === index + 1 ? "active" : ""} ${state.ladder.resolved === index + 1 ? "resolved" : ""} ${state.ladder.failed.includes(index + 1) ? "failed" : ""}"><span>${index + 1}</span>${rung}</div>`).join("")}</div>`;
-    }
-    if (activeAct === 5) {
-      specialLocal.innerHTML = `<p class="hand-edit-hint">hand-edit any REMOTE field; Notes is unowned</p>`;
-      specialRemote.innerHTML = `<div class="field-table editable-fields"><strong>REMOTE fields · click to hand-edit</strong>${state.fields.map((field) => `<button class="field-line ${field.status}" type="button" data-edit-field="${field.name}"><span>${field.name}</span><span>${field.remote}</span><em>${field.owner === "manual" ? "unowned" : field.status}</em></button>`).join("")}</div><div class="dry-status">${state.dryRun.complete ? `${state.dryRun.clean} clean · ${state.dryRun.drifted.length} drift${state.dryRun.failures ? " · 1 read failed" : ""}` : "dry run not started"}</div>`;
+    if (fill(specialRemote, remote)) {
       specialRemote.querySelectorAll<HTMLButtonElement>("[data-edit-field]").forEach((button) => button.addEventListener("click", () => { state = handEditField(state, button.dataset.editField as FieldName); render(); }));
-    }
-    if (activeAct === 6) {
-      const duplicates = duplicateCount(state);
-      specialLocal.innerHTML = `<div class="hud"><strong>HUD</strong><span>pages: ${state.pagesCreated}</span><span>duplicates: ${duplicates}</span><span>recovered: ${state.recovered}</span><span>drift: ${state.driftCount}</span><span>unrouted: ${state.unrouted}</span></div>${state.unrouted ? `<p class="purgatory">unrouted, retrying forever, nagging you</p>` : ""}`;
-      specialRemote.innerHTML = `<p class="rename-note">${state.toggles.renameRemote ? "key-carrying rows still route" : "key routing is ready"}</p>`;
     }
   }
 
@@ -901,7 +933,7 @@ function renderProjects(): void {
       controls.push(`<button class="toggle" type="button" data-toggle="chaos" aria-pressed="${state.toggles.chaos}">CHAOS</button>`);
       controls.push(`<label class="burst-control">event burst <input type="range" min="1" max="20" value="${state.burstSize}" data-burst /></label>`);
     }
-    toggleControls.innerHTML = controls.join("");
+    if (!fill(toggleControls, controls.join(""))) return;
     toggleControls.querySelectorAll<HTMLButtonElement>("button[data-toggle]").forEach((button) => {
       button.addEventListener("click", () => {
         const toggle = button.dataset.toggle;
@@ -958,19 +990,20 @@ function renderProjects(): void {
     prediction.hidden = !isPredictionBeat;
     if (isPredictionBeat) {
       const options = predictionOptions();
-      prediction.innerHTML = `<p>WHAT HAPPENS NEXT?</p><div class="prediction-options">${options.map((option) => `<button class="prediction-button" type="button" data-answer="${option}" ${selectedPrediction ? "disabled" : ""}>${option}</button>`).join("")}</div>${selectedPrediction ? `<p class="guess-note">your guess: ${selectedPrediction}</p>` : ""}`;
-      prediction.querySelectorAll<HTMLButtonElement>("button").forEach((button) => button.addEventListener("click", () => choosePrediction(button.dataset.answer ?? "")));
+      // The answers stay focusable after a choice, so the keyboard keeps its place.
+      const rebuilt = fill(prediction, `<p>WHAT HAPPENS NEXT?</p><div class="prediction-options">${options.map((option) => `<button class="prediction-button" type="button" data-answer="${option}" aria-pressed="${option === selectedPrediction}" aria-disabled="${Boolean(selectedPrediction)}">${option}</button>`).join("")}</div>${selectedPrediction ? `<p class="guess-note">your guess: ${selectedPrediction}</p>` : ""}`);
+      if (rebuilt) prediction.querySelectorAll<HTMLButtonElement>("button").forEach((button) => button.addEventListener("click", () => choosePrediction(button.dataset.answer ?? "")));
     }
     const showReveal = isPredictionBeat && revealReady();
     reveal.hidden = !showReveal;
     if (showReveal) {
       const correct = selectedPrediction === correctPrediction();
-      if (activeAct === 1) reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "The record says two pages."}</strong> ${duplicateCount(state) > 0 ? "⚠ duplicate remains flagged on REMOTE." : ""}</p><p>"The write succeeded. Only the <em>receipt</em> was lost. The tool couldn't tell the difference, so it lied by repetition."</p>`;
-      else if (activeAct === 3) reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "The key check converges to one page."}</strong> The retry queried the key, found the existing page, and returned only a receipt. ✓ recovered</p><p>"You don't prevent the duplicate delivery. You make it converge."</p><p>"The receipt is the queue's proof it was drained — provenance pointing both directions."</p><p>"The real system shipped for months with rung 3 missing its key check. Here's the run that found it."</p>`;
-      else if (activeAct === 2) reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the owner badge decides."}</strong></p><p>"Concurrency control by org chart. Conflicts aren't resolved here. They're unemployable."</p>`;
-      else if (activeAct === 4) reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the ladder keeps descending."}</strong> The request wasn't wrong. It was <em>unpalatable</em>. Rung four exists because arguing with a firewall is not a strategy.</p><p>"Five ways to write one paragraph, tried politest-first. The ladder is what 'robust' actually looks like: not one perfect write, but a stack of acceptable ones."</p>`;
-      else if (activeAct === 5) reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the dry run names the drift."}</strong></p><p>"Run the whole thing dry and you get the most useful report infrastructure can produce: a map of everywhere the view has stopped telling the truth."</p>`;
-      else reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the HUD keeps the count honest."}</strong></p><p>"Rent the view. Own the truth."</p>`;
+      if (activeAct === 1) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "The record says two pages."}</strong> ${duplicateCount(state) > 0 ? "⚠ duplicate remains flagged on REMOTE." : ""}</p><p>"The write succeeded. Only the <em>receipt</em> was lost. The tool couldn't tell the difference, so it lied by repetition."</p>`);
+      else if (activeAct === 3) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "The key check converges to one page."}</strong> The retry queried the key, found the existing page, and returned only a receipt. ✓ recovered</p><p>"You don't prevent the duplicate delivery. You make it converge."</p><p>"The receipt is the queue's proof it was drained — provenance pointing both directions."</p><p>"The real system shipped for months with rung 3 missing its key check. Here's the run that found it."</p>`);
+      else if (activeAct === 2) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the owner badge decides."}</strong></p><p>"Concurrency control by org chart. Conflicts aren't resolved here. They're unemployable."</p>`);
+      else if (activeAct === 4) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the ladder keeps descending."}</strong> The request wasn't wrong. It was <em>unpalatable</em>. Rung four exists because arguing with a firewall is not a strategy.</p><p>"Five ways to write one paragraph, tried politest-first. The ladder is what 'robust' actually looks like: not one perfect write, but a stack of acceptable ones."</p>`);
+      else if (activeAct === 5) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the dry run names the drift."}</strong></p><p>"Run the whole thing dry and you get the most useful report infrastructure can produce: a map of everywhere the view has stopped telling the truth."</p>`);
+      else fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the HUD keeps the count honest."}</strong></p><p>"Rent the view. Own the truth."</p>`);
     }
     if (activeAct === 1 || activeAct === 3) {
       if (beat === 0) { nextButton.textContent = "set up a lost receipt →"; nextButton.disabled = false; }
@@ -985,8 +1018,7 @@ function renderProjects(): void {
     }
   }
 
-  // Every render rebuilds the controls, which would drop keyboard focus each time. Remember
-  // which control had it and hand it back to the rebuilt copy.
+  // A rebuilt control loses keyboard focus. Remember which one had it and hand it to the new copy.
   const FOCUS_KEYS: ReadonlyArray<readonly [string, string]> = [["toggle", "data-toggle"], ["editField", "data-edit-field"], ["answer", "data-answer"], ["field", "data-field"]];
   function focusSelector(element: Element | null): string | undefined {
     if (!(element instanceof HTMLElement)) return undefined;
@@ -1000,7 +1032,7 @@ function renderProjects(): void {
   function render(): void {
     const selector = focusSelector(document.activeElement);
     paint();
-    if (selector) document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+    if (selector && !document.activeElement?.matches(selector)) document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   }
 
   function paint(): void {
@@ -1014,13 +1046,16 @@ function renderProjects(): void {
     renderPackets();
     renderToggles();
     renderNarrative();
-    eventLog.innerHTML = state.events.map((entry) => `<li>t${entry.tick} · ${entry.text}</li>`).join("") || "<li>ready: choose a sync pass</li>";
+    fill(eventLog, state.events.map((entry) => `<li>t${entry.tick} · ${entry.text}</li>`).join("") || "<li>ready: choose a sync pass</li>");
     const inFlight = !isIdle(state);
     const dryBlocked = activeAct === 5 && state.dryRun.complete && state.dryRun.failures > 0;
     syncButton.textContent = activeAct === 5 ? (state.dryRun.complete ? "▶ live run" : "▶ dry run") : activeAct === 2 ? "▶ run both writers" : activeAct === 4 ? "▶ run fallback ladder" : activeAct === 6 ? "▶ run burst" : "▶ run one sync pass";
     againButton.textContent = activeAct === 5 ? "⟳ dry run again" : "⟳ run again";
-    syncButton.disabled = inFlight || dryBlocked || (beat === 2 && Boolean(selectedPrediction));
-    againButton.disabled = inFlight || (beat === 2 && Boolean(selectedPrediction));
+    // After a guess the reader can still run again until the answer shows, for example when an
+    // injector ate the receipt it was waiting for.
+    const answered = beat === 2 && revealReady();
+    syncButton.disabled = inFlight || dryBlocked || answered;
+    againButton.disabled = inFlight || answered;
   }
 
   tabs.forEach((tab, index) => tab.addEventListener("click", () => setAct((index + 1) as ActId)));
