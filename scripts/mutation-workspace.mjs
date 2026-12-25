@@ -149,7 +149,7 @@ export function startRun() {
 		}
 		if (run.folder) removeCopy(run.folder);
 	});
-	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]) {
 		process.on(signal, () => process.exit(1));
 	}
 	run.folder = mkdtempSync(
@@ -242,8 +242,8 @@ export function applyOnce(patch, dir) {
 		.filter((line) => /^[ -]/.test(line))
 		.map((line) => line.slice(1))
 		.join("\n");
-	const places =
-		readFileSync(path.join(dir, file), "utf8").split(before).length - 1;
+	const source = readFileSync(path.join(dir, file), "utf8");
+	const places = source.split(before).length - 1;
 	if (places !== 1) return `the patch matches ${places} places, not one`;
 	const applied = spawnSync("git", ["apply", patch], {
 		cwd: dir,
@@ -251,5 +251,9 @@ export function applyOnce(patch, dir) {
 		env: gitEnv({ GIT_CEILING_DIRECTORIES: path.dirname(realpathSync(dir)) }),
 		encoding: "utf8",
 	});
-	return applied.status === 0 ? undefined : applied.stderr.trim();
+	if (applied.status !== 0) return applied.stderr.trim() || "git apply failed";
+	// Git reports success for a patch it has skipped.
+	return readFileSync(path.join(dir, file), "utf8") === source
+		? "git skipped the patch"
+		: undefined;
 }
