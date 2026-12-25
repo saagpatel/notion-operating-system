@@ -62,11 +62,10 @@ This repo is a working “Notion Operating System” in `~/Projects/Notion`. The
 - Current `governance:health-report` may still warn in active runtime about missing `VERCEL_TOKEN` and `VERCEL_WEBHOOK_SECRET`; treat that as an operational-env follow-up, not a code bug
 - ApplyKit is now a good example of the signal-risk loop: Notion surfaced workflow failures, the repo-level pnpm and Trivy blockers were fixed, and the remaining GitHub failure is a build-time performance threshold regression. Work it through the existing `Signal risk repair - ApplyKit workflow failures` packet and its follow-up task rather than creating another packet.
 - The next meaningful work should start from one explicit Phase 10 delivery slice, not from another repo cleanup pass
-- `notification-hub` and `repo-auditor` are implemented, sandbox-proven, and now exercise primary-profile source rows in dry-run mode
+- `notification-hub` and `repo-auditor` are retired: both providers are switched off in the config, and their historical events stay readable
 
 ## Open Loops
 - Advance active Phase 10 work rather than reopening generic cleanup:
-  - clean up signal quality for `notification_hub` unmatched/null project events and refresh or document the `repo_auditor` audit input date
   - keep morning-brief, packet follow-through, orphan classification, and trend-analysis lanes coherent
   - prefer the new approval-backed orphan path for live use when human signoff is desirable
   - preserve script-surface discipline as new commands are added
@@ -81,7 +80,7 @@ This repo is a working “Notion Operating System” in `~/Projects/Notion`. The
    The best current candidate is no longer `notification-hub` or `GithubRepoAuditor`; those are already proven in sandbox live mode.
    Choose either `bridge-db` completion or the next packet follow-through cleanup batch on top of the proven adapters.
 3. Treat the sandbox GitHub lane, orphan packet structure, and approval-backed orphan flow as already-proven foundations unless a new bug appears.
-4. Treat the `notification-hub` and `repo-auditor` adapters as already-proven foundations too:
+4. The `notification-hub` and `repo-auditor` adapters are retired. Their code still reads historical events:
    - both use global local-provider source rows
    - `notification-hub` is project-only in v1
    - `repo-auditor` resolves through GitHub source identifiers first

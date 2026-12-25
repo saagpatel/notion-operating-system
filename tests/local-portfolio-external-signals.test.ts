@@ -66,6 +66,11 @@ describe("local portfolio external signals", () => {
 				(provider) => provider.key === "repo_auditor",
 			)?.enabled,
 		).toBe(false);
+		expect(
+			providerConfig.providers.find(
+				(provider) => provider.key === "notification_hub",
+			)?.enabled,
+		).toBe(false);
 		expect(viewPlan.collections).toHaveLength(4);
 	});
 
@@ -249,6 +254,40 @@ describe("local portfolio external signals", () => {
 		expect(sourceConfig.manualSeeds[0]?.providerScopeId).toBeUndefined();
 		expect(sourceConfig.manualSeeds[0]?.providerScopeSlug).toBeUndefined();
 	});
+
+	test.each([
+		[
+			"main",
+			"../config/local-portfolio-external-signal-providers.json",
+			"../config/local-portfolio-external-signal-sources.json",
+		],
+		[
+			"sandbox",
+			"../config/profiles/sandbox/local-portfolio-external-signal-providers.json",
+			"../config/profiles/sandbox/local-portfolio-external-signal-sources.json",
+		],
+	])(
+		"keeps the retired notification_hub provider off with a paused source in the %s profile",
+		async (_profile, providersPath, sourcesPath) => {
+			const providerConfig = parseLocalPortfolioExternalSignalProviderConfig(
+				await readConfig(providersPath),
+			);
+			const sourceConfig = parseLocalPortfolioExternalSignalSourceConfig(
+				await readConfig(sourcesPath),
+			);
+
+			expect(
+				providerConfig.providers.find(
+					(provider) => provider.key === "notification_hub",
+				)?.enabled,
+			).toBe(false);
+			expect(
+				sourceConfig.manualSeeds.find(
+					(seed) => seed.identifier === "notification-hub",
+				)?.status,
+			).toBe("Paused");
+		},
+	);
 
 	test("allows global local-provider manual seeds without localProjectId", async () => {
 		const sourceConfig = parseLocalPortfolioExternalSignalSourceConfig(
