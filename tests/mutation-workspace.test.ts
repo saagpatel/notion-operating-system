@@ -21,8 +21,10 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
 	applyOnce,
 	childEnv,
-	listRepoFiles,
-	makeCopy,
+	copyCommit,
+	endGroup,
+	gitEnv,
+	lastCommit,
 	newReportPath,
 	removeCopy,
 	statusOf,
@@ -34,71 +36,62 @@ afterEach(() => {
 	for (const dir of made.splice(0)) rmSync(dir, { recursive: true });
 });
 
+function folder(name: string): string {
+	const dir = mkdtempSync(
+		path.join(realpathSync(os.tmpdir()), `mutation-${name}-`),
+	);
+	made.push(dir);
+	return dir;
+}
+
+/** Git for the fixtures, deaf to the caller's own Git settings. */
+function git(cwd: string, ...args: string[]): void {
+	execFileSync("git", args, { cwd, env: gitEnv() });
+}
+
 describe("mutation workspace", () => {
-	test("copies code and tracked files, never env files, keys or links", () => {
-		const root = mkdtempSync(path.join(os.tmpdir(), "mutation-source-"));
-		made.push(root);
-		const files = {
-			".gitignore": ".env\n",
-			".env": "PLANTED=ignored\n",
-			".env.sandbox": "PLANTED=untracked\n",
-			".env.example": "NOTION_TOKEN=\n",
-			"packages/a/.env.local": "PLANTED=nested\n",
-			"signing/release.p8": "planted\n",
-			"src/id_ed25519": "planted\n",
-			"src/.envrc": "planted\n",
-			"src/.env-local": "planted\n",
-			"src/prod.env": "planted\n",
-			"src/credentials.json": "planted\n",
-			"src/.git-credentials": "planted\n",
-			"src/.pypirc": "planted\n",
-			"notes/new.txt": "not tracked, and outside the code folders\n",
-			"config/settings.json": "{}\n",
-			"linked/settings.json": "{}\n",
-			"src/new.ts": "export {};\n",
-			"src/keyboard.ts": "export {};\n",
-			"src/env.ts": "export {};\n",
-		};
-		for (const [file, text] of Object.entries(files)) {
+	test("a copy holds one commit and nothing else", () => {
+		const root = folder("source");
+		const write = (file: string, text: string) => {
 			mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
 			writeFileSync(path.join(root, file), text);
+		};
+		for (const name of ["zod", "@types/node", ".cache", ".bin"]) {
+			mkdirSync(path.join(root, "node_modules", name), { recursive: true });
 		}
-		for (const folder of ["zod", "@types/node", ".cache", ".bin"]) {
-			mkdirSync(path.join(root, "node_modules", folder), { recursive: true });
-		}
-		const outside = path.join(root, "..", `${path.basename(root)}-key`);
-		writeFileSync(outside, "planted\n");
-		made.push(outside);
-		symlinkSync(path.join(root, ".env"), path.join(root, "src/settings.ts"));
-		symlinkSync(outside, path.join(root, "notes.md"));
-		execFileSync("git", ["init", "-q"], { cwd: root });
-		execFileSync(
-			"git",
-			["add", "-f", ".gitignore", ".env.example", ".env.sandbox", "signing"],
-			{ cwd: root },
-		);
-		execFileSync(
-			"git",
-			["add", "-f", "config", "linked", "src/env.ts", "src/keyboard.ts"],
-			{ cwd: root },
-		);
-		// A tracked folder that has become a link to somewhere else.
-		const elsewhere = `${root}-elsewhere`;
-		mkdirSync(elsewhere);
-		made.push(elsewhere);
-		writeFileSync(path.join(elsewhere, "settings.json"), "planted\n");
-		rmSync(path.join(root, "linked"), { recursive: true });
-		symlinkSync(elsewhere, path.join(root, "linked"));
+		write(".gitignore", ".env\nnode_modules\n");
+		write("src/a.ts", "committed\n");
+		write("src/deep/b.ts", "committed\n");
+		git(root, "init", "-q");
+		git(root, "add", ".");
+		const author = [
+			"-c",
+			"user.name=Test",
+			"-c",
+			"user.email=test@example.com",
+		];
+		git(root, ...author, "commit", "-qm", "first");
+		const { commit, clean } = lastCommit(root);
+		expect(clean).toBe(true);
 
-		const copy = makeCopy(root, listRepoFiles(root));
-		made.push(copy);
+		// Everything that happens in the folder afterwards stays out.
+		write(".env", "PLANTED=ignored\n");
+		write("src/new.ts", "planted\n");
+		write("src/a.ts", "planted\n");
+		const elsewhere = folder("elsewhere");
+		writeFileSync(path.join(elsewhere, "b.ts"), "planted\n");
+		rmSync(path.join(root, "src/deep"), { recursive: true });
+		symlinkSync(elsewhere, path.join(root, "src/deep"));
+		expect(lastCommit(root)).toEqual({ commit, clean: false });
 
+		// The caller's Git settings point elsewhere and are not listened to.
+		vi.stubEnv("GIT_INDEX_FILE", path.join(root, "no-such-index"));
+		vi.stubEnv("GIT_DIR", path.join(root, "no-such-repo"));
+		const within = folder("within");
+		const copy = copyCommit(root, commit, within);
 		const copied = readdirSync(copy, { recursive: true, encoding: "utf8" });
 		expect(copied.sort()).toEqual([
-			".env.example",
 			".gitignore",
-			"config",
-			"config/settings.json",
 			"logs",
 			"node_modules",
 			"node_modules/.bin",
@@ -106,49 +99,46 @@ describe("mutation workspace", () => {
 			"node_modules/@types/node",
 			"node_modules/zod",
 			"src",
-			"src/env.ts",
-			"src/keyboard.ts",
-			"src/new.ts",
+			"src/a.ts",
+			"src/deep",
+			"src/deep/b.ts",
 		]);
+		for (const file of ["src/a.ts", "src/deep/b.ts"]) {
+			expect(readFileSync(path.join(copy, file), "utf8")).toBe("committed\n");
+		}
 		// Packages are links, their folder is not: a cache written there stays in the copy.
 		mkdirSync(path.join(copy, "node_modules", ".vitest-cache"));
 		expect(existsSync(path.join(root, "node_modules/.vitest-cache"))).toBe(
 			false,
 		);
-	});
 
-	test("a folder that becomes a link after the listing is never copied", () => {
-		const root = mkdtempSync(path.join(os.tmpdir(), "mutation-race-"));
-		const elsewhere = mkdtempSync(path.join(os.tmpdir(), "mutation-other-"));
-		const temp = mkdtempSync(path.join(os.tmpdir(), "mutation-temp-"));
-		made.push(root, elsewhere, temp);
-		mkdirSync(path.join(root, "node_modules"));
-		mkdirSync(path.join(root, "src"));
-		writeFileSync(path.join(root, "src/a.ts"), "export {};\n");
-		writeFileSync(path.join(elsewhere, "a.ts"), "planted\n");
-		execFileSync("git", ["init", "-q"], { cwd: root });
-		const files = listRepoFiles(root);
-		expect(files).toEqual(["src/a.ts"]);
-
-		vi.stubEnv("TMPDIR", temp);
-		rmSync(path.join(root, "src"), { recursive: true });
-		symlinkSync(elsewhere, path.join(root, "src"));
-		expect(() => makeCopy(root, files)).toThrow("changed while it was copied");
-		symlinkSync(path.join(elsewhere, "a.ts"), path.join(root, "b.ts"));
-		expect(() => makeCopy(root, ["b.ts"])).toThrow("ELOOP");
 		// Nothing half built stays behind.
-		expect(readdirSync(temp)).toEqual([]);
+		removeCopy(copy);
+		expect(() => copyCommit(root, "no-such-commit", within)).toThrow("git");
+		rmSync(path.join(root, "node_modules"), { recursive: true });
+		expect(() => copyCommit(root, commit, within)).toThrow("ENOENT");
+		expect(readdirSync(within)).toEqual([]);
 	});
 
-	test("git never listens to the caller's index or settings", () => {
-		const root = mkdtempSync(path.join(os.tmpdir(), "mutation-git-"));
-		made.push(root);
-		writeFileSync(path.join(root, "own.txt"), "own\n");
-		execFileSync("git", ["init", "-q"], { cwd: root });
-		execFileSync("git", ["add", "own.txt"], { cwd: root });
-		vi.stubEnv("GIT_INDEX_FILE", path.join(root, "no-such-index"));
-		vi.stubEnv("GIT_DIR", path.join(root, "no-such-repo"));
-		expect(listRepoFiles(root)).toEqual(["own.txt"]);
+	test("what outlives the leader of a group is ended too", async () => {
+		const program = `
+			const { spawn } = require("node:child_process");
+			const left = spawn("sleep", ["20"], { stdio: "ignore" });
+			console.log(left.pid);
+			left.unref();
+		`;
+		const leader = spawn(process.execPath, ["--eval", program], {
+			detached: true,
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		let out = "";
+		leader.stdout.on("data", (text) => (out += text));
+		await new Promise((resolve) => leader.on("close", resolve));
+		const alive = () => spawnSync("kill", ["-0", out.trim()]).status === 0;
+		expect(alive()).toBe(true);
+		endGroup(leader);
+		await vi.waitUntil(() => !alive());
+		endGroup(leader); // and once more, when nothing is left
 	});
 
 	test("only the exact test in its own file counts", () => {
@@ -290,6 +280,9 @@ describe("mutation workspace", () => {
 		chmodSync(path.join(dir, "a"), 0o500);
 		removeCopy(dir);
 		expect(existsSync(dir)).toBe(false);
+		symlinkSync(outside, dir);
+		removeCopy(dir); // now itself a link
+		expect(existsSync(dir)).toBe(false);
 		expect(readdirSync(outside)).toEqual(["keep.txt"]);
 		expect(statSync(outside).mode & 0o777).toBe(0o500);
 		chmodSync(outside, 0o700);
@@ -298,7 +291,7 @@ describe("mutation workspace", () => {
 	test("a patch applies inside another repo too", () => {
 		const outer = mkdtempSync(path.join(os.tmpdir(), "mutation-outer-"));
 		made.push(outer);
-		execFileSync("git", ["init", "-q"], { cwd: outer });
+		git(outer, "init", "-q");
 		// Git splits its list of ceilings at colons, so there it skips the patch.
 		const skipped = path.join(outer, "a:b", "copy");
 		const dir = path.join(outer, "copy");

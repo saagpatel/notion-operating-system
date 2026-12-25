@@ -1,4 +1,4 @@
-// A copy of the repo for running tests with a check removed, and a child environment
+// Copies of one commit for running tests with a check removed, and a child environment
 // without the caller's settings. Notion code reads a `.env` from its working folder, and
 // Node can preload one through NODE_OPTIONS, so stripping token variables is not enough.
 
@@ -6,52 +6,20 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
 	chmodSync,
-	closeSync,
-	constants,
-	fstatSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
-	openSync,
 	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
-	statSync,
 	symlinkSync,
-	writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-/** Names under which env files, sign-ins and private keys are usually kept. */
-const KEY_FILE = new RegExp(
-	[
-		"\\.env.*",
-		".+\\.env",
-		"[._](npmrc|pypirc|netrc|pgpass)",
-		"\\.git-credentials",
-		"(credentials?|secrets?)(\\.(json|ya?ml|toml|ini|txt))?",
-		"id_(rsa|dsa|ecdsa|ed25519)(_sk)?",
-		".+\\.(pem|key|p8|p12|pfx|jks|keystore|kdbx|ppk|mobileprovision)",
-	]
-		.map((name) => `^${name}$`)
-		.join("|"),
-	"i",
-);
-
-/** A plain file at its own place, without a key's name. */
-function mayCopy(root, realRoot, file) {
-	const name = path.basename(file);
-	if (name !== ".env.example" && KEY_FILE.test(name)) return false;
-	const entry = path.join(root, file);
-	if (!lstatSync(entry, { throwIfNoEntry: false })?.isFile()) return false;
-	// A link anywhere above it would bring in what lies behind that link.
-	return realpathSync(entry) === path.join(realRoot, file);
-}
-
 /** Git without the caller's settings: GIT_INDEX_FILE and the like would mislead it. */
-function gitEnv(more = {}) {
+export function gitEnv(more = {}) {
 	const env = {
 		...more,
 		HOME: os.tmpdir(),
@@ -64,61 +32,25 @@ function gitEnv(more = {}) {
 	return env;
 }
 
-function gitFiles(root, ...args) {
-	const listed = spawnSync("git", ["ls-files", "-z", ...args], {
-		cwd: root,
+function command(name, args, options) {
+	const done = spawnSync(name, args, {
 		env: gitEnv(),
-		encoding: "utf8",
-		maxBuffer: 64 * 1024 * 1024,
+		maxBuffer: 1024 * 1024 * 1024,
+		...options,
 	});
-	if (listed.status !== 0) {
-		throw new Error(`cannot list the repo's files: ${listed.stderr}`);
+	if (done.status !== 0) {
+		throw done.error ?? new Error(`${name} ${args[0]}: ${done.stderr}`);
 	}
-	return listed.stdout.split("\0").filter(Boolean);
+	return done.stdout;
 }
 
-/** Tracked files, and new ones only where code and tests live. */
-export function listRepoFiles(root) {
-	const realRoot = realpathSync(root);
-	const files = [
-		...gitFiles(root, "--cached"),
-		...gitFiles(
-			root,
-			"--others",
-			"--exclude-standard",
-			"--",
-			"src",
-			"tests",
-			"scripts",
-		),
-	];
-	return [...new Set(files)].filter((file) => mayCopy(root, realRoot, file));
-}
-
-/** Copies one file through one handle, after checking what that handle is open on. */
-function copyChecked(root, realRoot, file, target) {
-	const fd = openSync(
-		path.join(root, file),
-		constants.O_RDONLY | constants.O_NOFOLLOW,
-	);
-	try {
-		const opened = fstatSync(fd);
-		const own = path.join(realRoot, file);
-		// Looked up again after opening: a folder above the file may have become a link.
-		const now = statSync(own);
-		if (
-			realpathSync(path.join(root, file)) !== own ||
-			!opened.isFile() ||
-			opened.dev !== now.dev ||
-			opened.ino !== now.ino
-		) {
-			throw new Error(`changed while it was copied: ${file}`);
-		}
-		mkdirSync(path.dirname(target), { recursive: true });
-		writeFileSync(target, readFileSync(fd), { mode: opened.mode });
-	} finally {
-		closeSync(fd);
-	}
+/** The id of the last commit, and whether the working folder holds anything beyond it. */
+export function lastCommit(root) {
+	const commit = String(
+		command("git", ["rev-parse", "--verify", "HEAD^{commit}"], { cwd: root }),
+	).trim();
+	const more = command("git", ["status", "--porcelain"], { cwd: root });
+	return { commit, clean: more.length === 0 };
 }
 
 /** Deletes a copy, also what a test has sealed read-only in it. Links are not followed. */
@@ -129,8 +61,17 @@ export function removeCopy(dir) {
 			if (entry.isDirectory()) unseal(path.join(folder, entry.name));
 		}
 	};
-	if (lstatSync(dir, { throwIfNoEntry: false })) unseal(dir);
+	if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) unseal(dir);
 	rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+}
+
+/** Ends what is left of a process group, also when its leader has already ended. */
+export function endGroup(child) {
+	try {
+		process.kill(-child.pid, "SIGKILL");
+	} catch {
+		// Nothing is left of it.
+	}
 }
 
 /**
@@ -140,13 +81,7 @@ export function removeCopy(dir) {
 export function startRun() {
 	const run = { folder: "", children: new Set() };
 	process.on("exit", () => {
-		for (const child of run.children) {
-			try {
-				process.kill(-child.pid, "SIGKILL"); // its whole process group
-			} catch {
-				// It has ended by itself.
-			}
-		}
+		for (const child of run.children) endGroup(child);
 		if (run.folder) removeCopy(run.folder);
 	});
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]) {
@@ -158,14 +93,18 @@ export function startRun() {
 	return run;
 }
 
-/** Returns the new folder in `within`. The caller deletes it. On an error nothing is left. */
-export function makeCopy(root, files, within = realpathSync(os.tmpdir())) {
-	const realRoot = realpathSync(root);
+/**
+ * Returns a new folder in `within` with the files of one commit, read from Git's own
+ * objects. So nothing uncommitted or ignored gets in, and no edit made meanwhile.
+ * The caller deletes it. On an error nothing is left.
+ */
+export function copyCommit(root, commit, within) {
 	const dir = mkdtempSync(path.join(within, "mutation-"));
 	try {
-		for (const file of files) {
-			copyChecked(root, realRoot, file, path.join(dir, file));
-		}
+		const files = command("git", ["archive", "--format=tar", commit], {
+			cwd: root,
+		});
+		command("tar", ["-xf", "-", "-C", dir], { input: files });
 		mkdirSync(path.join(dir, "logs"), { recursive: true });
 		linkPackages(
 			path.join(root, "node_modules"),
