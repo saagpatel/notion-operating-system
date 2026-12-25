@@ -10,6 +10,8 @@ import {
   setBurstSize,
   setAct6Toggle,
   beginSync,
+  beginDryRun,
+  beginLiveRun,
   runTicks,
   isIdle,
   duplicateRemoteIds,
@@ -147,10 +149,10 @@ function droppedAckThenRetry(act) {
 {
   const start = createInitialState(2);
   const owner = (state, name) => state.fields.find((field) => field.name === name)?.owner;
-  const running = moveFieldOwnership(beginSync(start), "Freshness", "control-tower");
-  const wrote = settle(running).events.filter((entry) => entry.text.includes("patched Freshness")).map((entry) => entry.text);
-  assert(owner(running, "Freshness") === "signal-sync", "Act 2 let a field move while its patch was queued");
-  assert(wrote.length === 1 && wrote[0].startsWith("signal-sync"), `Act 2 expected the owner to write Freshness, got ${wrote}`);
+  const running = moveFieldOwnership(beginSync(start), "PR Status", "control-tower");
+  const wrote = settle(running).events.filter((entry) => entry.text.includes("patched PR Status")).map((entry) => entry.text);
+  assert(owner(running, "PR Status") === "signal-sync", "Act 2 let a field move while its patch was queued");
+  assert(wrote.length === 1 && wrote[0].startsWith("signal-sync"), `Act 2 expected the owner to write PR Status, got ${wrote}`);
   const moved = moveFieldOwnership(start, "Queue", "signal-sync");
   assert(ownedBy(moved, "signal-sync").includes("Queue") && !ownedBy(moved, "control-tower").includes("Queue"), "Act 2 badges do not follow the owners");
   assert(owner(moveFieldOwnership(start, "Notes", "signal-sync"), "Notes") === "manual", "Act 2 let a bot take Notes");
@@ -184,7 +186,7 @@ function droppedAckThenRetry(act) {
     if (act === "1") assert(settled.remote.length === 2, "Act 1 says two pages but REMOTE disagrees");
     if (act === "5") {
       const wrote = settled.fields.filter((field) => field.remote !== scene.fields.find((before) => before.name === field.name).remote).map((field) => field.name);
-      assert(wrote.join() === "Queue,Freshness", `Act 5 says two fields were written, the pass wrote ${wrote}`);
+      assert(wrote.join() === "Queue,PR Status", `Act 5 says two fields were written, the pass wrote ${wrote}`);
     }
   }
   // The verdict follows the record, not the script.
@@ -194,6 +196,60 @@ function droppedAckThenRetry(act) {
   const blocked = settle(beginSync(settle(beginSync(setReadFailure(handEditField(createInitialState(5), "Queue"), true)))));
   assert(outcomeOf(blocked) === "nothing", `Act 5 graded a blocked live pass as "${outcomeOf(blocked)}"`);
   if (!process.exitCode) console.log("PASS: every question has its own scene, and its answer comes from the record");
+}
+
+// --- Act 4: the log names what stopped a rung, and only a refused rung is struck out. ---
+{
+  const kinds = ["markersCorrupted", "firewallBlocks", "transportError"];
+  for (let mask = 0; mask < 8; mask += 1) {
+    const on = kinds.filter((_, index) => mask & (1 << index));
+    const { ladder, events } = settle(beginSync(on.reduce((state, kind) => setAct4Obstacle(state, kind, true), createInitialState(4))));
+    const log = events.filter((entry) => entry.tick > 0).map((entry) => entry.text).join(" | ");
+    const markers = on.includes("markersCorrupted");
+    const firewall = on.includes("firewallBlocks");
+    const struck = firewall ? "2,3" : markers ? "2" : "";
+    assert(ladder.failed.join() === struck, `Act 4 with [${on}] struck out rungs [${ladder.failed}], expected [${struck}]`);
+    assert(ladder.failed.every((rung) => rung < ladder.resolved), `Act 4 with [${on}] struck out the rung that worked`);
+    if (firewall && !markers) assert(log.includes("swap: blocked by the firewall") && !log.includes("trustworthy"), `Act 4 with [${on}] blames the markers: ${log}`);
+  }
+  if (!process.exitCode) console.log("PASS: Act 4 strikes out only refused rungs, under every mix of obstacles");
+}
+
+// --- Act 5: a dry run never writes. A live run says so, and needs a clean dry run that found work. ---
+{
+  const remote = (state) => JSON.stringify(state.fields.map((field) => field.remote));
+  const newest = (state) => state.events[0].text;
+  const start = createInitialState(5);
+  const drift = handEditField(start, "Queue");
+  const dry = settle(beginDryRun(drift));
+  const failed = settle(beginDryRun(setReadFailure(drift, true)));
+  const live = settle(beginLiveRun(dry));
+  const states = { start, drift, dry, "dry with no drift": settle(beginDryRun(start)), failed, "failure cleared": setReadFailure(failed, false), live, "edited after live": handEditField(live, "Queue") };
+  for (const [name, state] of Object.entries(states)) {
+    const after = settle(beginDryRun(state));
+    assert(remote(after) === remote(state), `Act 5: a dry run after "${name}" wrote to REMOTE`);
+    assert(newest(after).startsWith("dry run"), `Act 5: a dry run after "${name}" logged "${newest(after)}"`);
+    const tried = settle(beginLiveRun(state));
+    if (name === "dry") assert(newest(tried).startsWith("live run: patched 1") && remote(tried) !== remote(state), "Act 5: a ready live run did not write and say so");
+    else assert(remote(tried) === remote(state) && tried.pass === state.pass, `Act 5: a live run started after "${name}"`);
+  }
+  const cleared = settle(beginLiveRun(settle(beginDryRun(states["failure cleared"]))));
+  assert(newest(cleared).startsWith("live run: patched 1"), "Act 5: a cleared failure still blocks the live run after a new dry run");
+  if (!process.exitCode) console.log("PASS: Act 5 a dry run never writes, and a live run needs work and says so");
+}
+
+// --- Act 6: the counts come from rows that really were sent again. ---
+{
+  let state = setAct6Toggle(createInitialState(6), "chaos", true);
+  const seen = [];
+  for (let run = 0; run < 3; run += 1) {
+    state = settle(beginSync(state));
+    seen.push(state.events[0].text);
+  }
+  assert(seen[0].endsWith("recovered 3") && seen[1].endsWith("bounced 1"), `Act 6 lines do not count the key hits: ${seen}`);
+  assert(state.remote.length === 9 && duplicateRemoteIds(state).size === 0, `Act 6 expected 9 pages and no duplicates, got ${state.remote.length}`);
+  assert(predictionScene(6).toggles.chaos, "Act 6 asks its question with no failure on");
+  if (!process.exitCode) console.log("PASS: Act 6 sends rows again, and the key check catches each one");
 }
 
 if (process.exitCode) console.error("one or more checks failed");

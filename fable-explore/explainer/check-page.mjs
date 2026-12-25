@@ -110,12 +110,12 @@ try {
     } else {
       for (const toggle of await page.locator("#toggle-controls button").all()) await toggle.click();
       if (act === "2") {
-        await page.locator('[data-field="Freshness"]').tap();
+        await page.locator('[data-field="PR Status"]').tap();
         const badge = (writer) => page.locator(`[data-writer="${writer}"]`).textContent();
-        const moved = (await badge("control-tower")).includes("Freshness") && !(await badge("signal-sync")).includes("Freshness");
-        check(moved && (await page.locator('[data-field="Freshness"]').getAttribute("aria-label")).includes("control-tower"), "Act 2: a tap moves a field to the other writer");
+        const moved = (await badge("control-tower")).includes("PR Status") && !(await badge("signal-sync")).includes("PR Status");
+        check(moved && (await page.locator('[data-field="PR Status"]').getAttribute("aria-label")).includes("control-tower"), "Act 2: a tap moves a field to the other writer");
         await page.locator("#act-2-tab").click();
-        check((await badge("control-tower")).includes("Freshness"), "Act 2: pressing the act you are in keeps your changes");
+        check((await badge("control-tower")).includes("PR Status"), "Act 2: pressing the act you are in keeps your changes");
       }
       if (act === "5") for (const field of ["Review Date", "Notes"]) await page.locator(`[data-edit-field="${field}"]`).click();
     }
@@ -158,6 +158,39 @@ try {
   await page.locator("#sync-button:enabled").waitFor({ timeout: 15000 });
   check((await page.locator("#remote-count").textContent()) === `${Number(shown) + 7} pages`, "Act 6: a moved slider is what the next run uses");
 
+  // Act 5's buttons do what they say: "dry run again" only reads, and only "live run" writes.
+  await page.locator("#act-1-tab").click();
+  await page.locator("#act-5-tab").click();
+  const main = page.locator("#sync-button");
+  const again = page.locator("#again-button");
+  const remoteNow = () => page.locator("[data-edit-field] span:nth-child(2)").allTextContents().then(String);
+  const run = async (button, kind) => {
+    const [label, before] = [await button.textContent(), await remoteNow()];
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await page.locator("#again-button:enabled").waitFor({ timeout: 15000 });
+    await page.waitForTimeout(300);
+    const newest = await page.locator("#event-log li").first().textContent();
+    const wrote = (await remoteNow()) !== before;
+    const kept = await page.evaluate(() => ["sync-button", "again-button"].includes(document.activeElement?.id));
+    check(label.includes(kind) && newest.includes(`· ${kind}:`) && wrote === (kind === "live run") && kept, `Act 5: "${label}" is a ${kind}${wrote ? " and writes" : " and writes nothing"} (${newest})`);
+  };
+  await run(main, "dry run");
+  check(await main.isDisabled(), "Act 5: no live run when the dry run found no drift");
+  await page.locator('[data-edit-field="Queue"]').click();
+  check(await main.isDisabled(), "Act 5: no live run on a dry run older than the drift");
+  await run(again, "dry run");
+  await run(again, "dry run");
+  await run(main, "live run");
+  check(await main.isDisabled(), "Act 5: a live run uses up its dry run");
+  await page.locator('[data-edit-field="Queue"]').click();
+  await page.locator('[data-toggle="read"]').click();
+  await run(again, "dry run");
+  check(await main.isDisabled(), "Act 5: a failed read blocks the live run");
+  await page.locator('[data-toggle="read"]').click();
+  await run(again, "dry run");
+  await run(main, "live run");
+
   // The whole of act 2 by Tab, Shift+Tab and Enter alone, from the top of a fresh page.
   await page.reload();
   const seek = async (what, key = "Tab") => {
@@ -182,10 +215,10 @@ try {
   await page.keyboard.press("Enter");
   await page.locator("#reveal").waitFor({ state: "visible", timeout: 20000 });
   route.push((await page.locator("#reveal").textContent()).includes("Correct."));
-  route.push(await seek('[data-field="Freshness"]', "Shift+Tab"));
+  route.push(await seek('[data-field="PR Status"]', "Shift+Tab"));
   await page.keyboard.press("Enter");
-  route.push(await page.evaluate(() => document.activeElement?.matches('[data-field="Freshness"]')));
-  route.push((await page.locator('[data-writer="control-tower"]').textContent()).includes("Freshness"));
+  route.push(await page.evaluate(() => document.activeElement?.matches('[data-field="PR Status"]')));
+  route.push((await page.locator('[data-writer="control-tower"]').textContent()).includes("PR Status"));
   check(route.every(Boolean), `Act 2 from start to end by Tab, Shift+Tab and Enter (${route.map((ok) => (ok ? "ok" : "LOST")).join(", ")})`);
 
   check(errors.length === 0, `no page errors ${errors.join("; ")}`);
