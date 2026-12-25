@@ -63,7 +63,11 @@ copy_node_modules() {
   rm -rf "$partial_path"
   if ! cp -c -R -H "$source_path" "$partial_path" 2>/dev/null; then
     rm -rf "$partial_path"
-    cp -R -H "$source_path" "$partial_path"
+    if ! cp -R -H "$source_path" "$partial_path"; then
+      rm -rf "$partial_path"
+      echo "bootstrap-worktree-runtime: could not copy $source_path" >&2
+      return 1
+    fi
   fi
   mv "$partial_path" "$target_path"
 }

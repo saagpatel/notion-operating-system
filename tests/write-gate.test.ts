@@ -21,8 +21,8 @@ import {
 } from "./write-gate-analysis.js";
 
 // README "Safety Defaults" promises that a command writes only with --live.
-// These may write without it, and only what is named here: the write and the
-// function it stands in. Prefer a --live gate over a new line.
+// These may write without it, and only what is named here: how many places,
+// which write, and the function they stand in. Prefer a --live gate over a new line.
 const EXCEPTIONS: Record<
 	string,
 	{ reason: string; writes: string[]; modeIsGate?: boolean }
@@ -31,10 +31,10 @@ const EXCEPTIONS: Record<
 		reason:
 			"Records the dry run in Notion; a live run is refused without that record.",
 		writes: [
-			'"POST" request in mintGitHubInstallationAccess', // a short-lived token
-			"createPageWithMarkdown in runActionDryRunCommand",
-			"patchPageMarkdown in runActionDryRunCommand",
-			"updatePageProperties in runActionDryRunCommand",
+			'1 x "POST" request in mintGitHubInstallationAccess', // a short-lived token
+			"1 x createPageWithMarkdown in runActionDryRunCommand",
+			"1 x patchPageMarkdown in runActionDryRunCommand",
+			"2 x updatePageProperties in runActionDryRunCommand",
 		],
 	},
 	"governance action-runner": {
@@ -42,29 +42,29 @@ const EXCEPTIONS: Record<
 			"Records its dry runs the same way; changes GitHub or Vercel only with --mode live.",
 		modeIsGate: true,
 		writes: [
-			'"POST" request in mintGitHubInstallationAccess', // a short-lived token
-			"createPageWithMarkdown in runActionRunnerCommand",
-			"patchPageMarkdown in updateActuationPacket",
-			"updatePageProperties in runActionRunnerCommand",
+			'1 x "POST" request in mintGitHubInstallationAccess', // a short-lived token
+			"1 x createPageWithMarkdown in runActionRunnerCommand",
+			"1 x patchPageMarkdown in updateActuationPacket",
+			"5 x updatePageProperties in runActionRunnerCommand",
 		],
 	},
 	"control-tower phase-closeout": {
 		reason: "Its whole job is to record the closed phase; it has no preview.",
 		writes: [
-			"createPageWithMarkdown in upsertPageByTitle",
-			"patchPageMarkdown in upsertPageByTitle",
-			"updatePageProperties in upsertPageByTitle",
+			"1 x createPageWithMarkdown in upsertPageByTitle",
+			"1 x patchPageMarkdown in upsertPageByTitle",
+			"2 x updatePageProperties in upsertPageByTitle",
 		],
 	},
 	"control-tower repo-mapping-audit": {
 		reason:
 			"Changes Local Path values only with its own --live-normalize-local-paths.",
-		writes: ["updatePageProperties in runRepoMappingAuditCommand"],
+		writes: ["1 x updatePageProperties in runRepoMappingAuditCommand"],
 	},
 	"scripts/sandbox-smoke.mjs": {
 		reason:
 			"Live syncs against the sandbox profile, after doctor proves it is separate.",
-		writes: ['"--live" added to a command in run'],
+		writes: ['4 x "--live" added to a command in run'],
 	},
 };
 
@@ -124,12 +124,23 @@ describe("writes need --live", () => {
 		];
 		const found: Record<string, string[]> = {};
 		for (const [name, entry] of entries) {
-			const writes = findUngatedWrites(
-				program,
-				entry,
-				EXCEPTIONS[name]?.modeIsGate,
-			).map(({ write, via }) => `${write.split(" at ")[0]} in ${via.at(-1)}`);
-			if (writes.length > 0) found[name] = [...new Set(writes)].sort();
+			const places = new Map(
+				findUngatedWrites(program, entry, EXCEPTIONS[name]?.modeIsGate).map(
+					({ write, via }) => [
+						write,
+						`${write.split(" at ")[0]} in ${via.at(-1)}`,
+					],
+				),
+			);
+			const counts = new Map<string, number>();
+			for (const place of places.values()) {
+				counts.set(place, (counts.get(place) ?? 0) + 1);
+			}
+			if (counts.size > 0) {
+				found[name] = [...counts]
+					.map(([place, count]) => `${count} x ${place}`)
+					.sort();
+			}
 		}
 
 		// Both ways: an exception that no longer writes must leave the list.

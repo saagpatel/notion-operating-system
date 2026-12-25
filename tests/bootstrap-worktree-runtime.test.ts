@@ -102,6 +102,22 @@ test("makes a plain copy where cp has no -c", () => {
 	expectOwnCopy();
 });
 
+test("leaves nothing behind when the copy fails", () => {
+	const bin = path.join(directory, "bin");
+	mkdirSync(bin);
+	writeFileSync(
+		path.join(bin, "cp"),
+		'#!/bin/sh\nfor target; do :; done\nmkdir -p "$target"\nexit 1\n',
+	);
+	chmodSync(path.join(bin, "cp"), 0o755);
+
+	const failed = bootstrap(`${bin}:${env.PATH}`);
+	expect(failed.status).toBe(1);
+	expect(failed.stderr).toContain("could not copy");
+	expect(existsSync(path.join(worktree, "node_modules"))).toBe(false);
+	expect(existsSync(path.join(worktree, "node_modules.partial"))).toBe(false);
+});
+
 test("refuses an existing link and says how to replace it", () => {
 	const link = path.join(worktree, "node_modules");
 	symlinkSync(path.join(main, "node_modules"), link);
