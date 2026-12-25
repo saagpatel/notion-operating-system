@@ -3,7 +3,6 @@ import { resolveRequiredNotionToken } from "../cli/context.js";
 import { isDirectExecution, runLegacyCliPath } from "../cli/legacy.js";
 import { losAngelesToday } from "../utils/date.js";
 import { toErrorMessage } from "../utils/errors.js";
-import { postNotificationHubEvent } from "../utils/notification-hub.js";
 import {
 	BridgeDbMcpSession,
 	type ShippedEvent,
@@ -470,18 +469,6 @@ export async function runBridgeDbSyncCommand(
 		}
 	}
 	console.log(summary.join("\n"));
-	// Unrouted rows = events whose project_name matched no Notion page/alias. They are
-	// never written to the Build Log and never marked processed, so they retry every
-	// run and silently accumulate. Surface them explicitly and request warn-level
-	// handling; notification-hub stores that as normal/Slack-routed instead of
-	// info/log-only, so they don't stay invisible (F9).
-	const unrouted = result.rowsSkipped + result.opsRowsSkipped;
-	postNotificationHubEvent({
-		source: "notion-os",
-		level: result.failures > 0 || unrouted > 0 ? "warn" : "info",
-		title: "bridge-db-sync complete",
-		body: `${live ? "Live" : "Dry-run"}: SHIPPED ${result.rowsFound}→${live ? result.rowsWritten : result.rowsWouldWrite}, Ops ${result.opsRowsFound}→${live ? result.opsRowsWritten : result.opsRowsWouldWrite}, ${unrouted} unrouted, ${result.failures} failed`,
-	});
 	return result;
 }
 

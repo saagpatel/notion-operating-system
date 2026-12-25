@@ -71,10 +71,6 @@ vi.mock("../src/notion/bridge-db-mcp-client.js", () => ({
 	},
 }));
 
-vi.mock("../src/utils/notification-hub.js", () => ({
-	postNotificationHubEvent: vi.fn(),
-}));
-
 import {
 	assertDataSourceSchemaProperties,
 	type BridgeDbRow,
@@ -84,7 +80,6 @@ import {
 	buildTagProperty,
 	runBridgeDbSyncCommand,
 } from "../src/notion/bridge-db-sync.js";
-import { postNotificationHubEvent } from "../src/utils/notification-hub.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -655,7 +650,8 @@ describe("runBridgeDbSyncCommand receipt-backed shipped rows", () => {
 		expect(bridgeSyncMocks.createPageWithMarkdown).not.toHaveBeenCalled();
 	});
 
-	test("escalates to warn and reports the unrouted count when a row matches no project (F9)", async () => {
+	test("does not post an event to the retired notification service", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
 		bridgeSyncMocks.session.getShippedEvents.mockResolvedValue([
 			baseRow({
 				id: 99,
@@ -666,13 +662,11 @@ describe("runBridgeDbSyncCommand receipt-backed shipped rows", () => {
 
 		await runBridgeDbSyncCommand({ live: false });
 
-		expect(vi.mocked(postNotificationHubEvent)).toHaveBeenCalledWith(
-			expect.objectContaining({
-				source: "notion-os",
-				level: "warn",
-				body: expect.stringContaining("1 unrouted"),
-			}),
+		expect(fetchSpy).not.toHaveBeenCalledWith(
+			expect.stringContaining("127.0.0.1:9199"),
+			expect.anything(),
 		);
+		fetchSpy.mockRestore();
 	});
 });
 

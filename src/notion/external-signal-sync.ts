@@ -17,7 +17,6 @@ import {
 	normalizeMarkdown,
 	normalizePageBodyMarkdown,
 } from "../utils/markdown.js";
-import { postNotificationHubEvent } from "../utils/notification-hub.js";
 import { normalizeNotionId } from "../utils/notion-id.js";
 import {
 	isMarkdownPatchTransportError,
@@ -1176,12 +1175,6 @@ export async function runExternalSignalSyncCommand(
 			providerRunCount: providerResults.length,
 			evaluatedProjectCount,
 		},
-	});
-	postNotificationHubEvent({
-		source: "notion-os",
-		level: contract.status === "failed" ? "warn" : "info",
-		title: "external-signal-sync complete",
-		body: `${live ? "Live" : "Dry-run"} [${provider}]: ${contract.summaryCounts.createdEventCount ?? 0} events, ${contract.summaryCounts.syncedSourceCount ?? 0} sources synced, ${contract.summaryCounts.targetProjectCount ?? 0} projects`,
 	});
 	console.log(JSON.stringify(output, null, 2));
 }
