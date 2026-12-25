@@ -333,7 +333,9 @@ credentials, call Notion, or provide scheduler proof.
   - `control-tower repo-mapping-audit` changes Local Path values only with its own `--live-normalize-local-paths` flag.
   - `sandbox:smoke` runs live syncs against the sandbox profile, after the doctor has confirmed that its token and targets are separate.
 
-  `tests/write-gate.test.ts` checks this list against the code. `destinations:resolve` writes IDs to a local file only.
+  `tests/write-gate.test.ts` compares this list with the code. It is a safety net, not a proof: it does not see a check on another thing's `live` (`project.live`), a request whose method is not written out (`fetch(url, { method })`), a call by computed name (`sdk.pages["update"]()`), a flag put together from pieces (`"--" + "live"`), a value changed after it was declared, programs other than `gh` that write, or code loaded while running.
+
+  `destinations:resolve` writes IDs to a local file only.
 
 - **Governed writes only.** GitHub and Vercel mutations require: approved action request, non-expired request, active target, and a successful dry run that passes the configured freshness gate (24 hours measured against the current UTC day's midnight).
 - **No hardcoded tokens.** Configure credentials through the environment or the active profile's env file. GitHub signal polling can also use an authenticated `gh` CLI.

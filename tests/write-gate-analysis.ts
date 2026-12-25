@@ -9,6 +9,14 @@ import ts from "typescript";
 // `if (live)`, `live && ...`, `live ? ... : ...` or an early exit such as
 // `if (!live) return`. A call that passes `live: true` itself opens every such
 // check behind it, so the checks there no longer count.
+//
+// It is a safety net, not a proof. It does not see:
+// - a check on another thing's `live`, such as `project.live`
+// - a request whose method is not written out, as in fetch(url, { method })
+// - a call by computed name, as in sdk.pages["update"]()
+// - a flag put together from pieces, as in "--" + "live"
+// - a value changed after it was declared, as in `options.live = true`
+// - programs other than gh that write, and code loaded while running
 
 export interface UngatedWrite {
 	/** What writes, with file and line. */
@@ -33,6 +41,7 @@ export const CLIENT_WRITES = new Set([
 	"updatePageProperties",
 ]);
 const WRITE_METHODS = /^(post|patch|put|delete)$/i;
+const GH_READS = new Set(["auth token", "repo list"]);
 // POST requests that only read.
 const READ_ENDPOINT = /\/query\b|["'`/]search\b|\/v1\/messages\b/;
 
@@ -60,6 +69,8 @@ export function createAnalysisProgram(rootNames: string[]): ts.Program {
 export function findUngatedWrites(
 	program: ts.Program,
 	entry: ts.Node,
+	/** For a command whose own word for live is `--mode live`. */
+	modeIsGate = false,
 ): UngatedWrite[] {
 	const checker = program.getTypeChecker();
 	const writes: UngatedWrite[] = [];
@@ -176,7 +187,10 @@ export function findUngatedWrites(
 		}
 
 		if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-			const opened = forced || (node.arguments ?? []).some(opensLive);
+			if (ts.isCallExpression(node) && isGhWrite(node)) {
+				report(node, "gh call", via);
+			}
+			const opened = forced || callOpensLive(node);
 			follow(node.expression, opened, via);
 			for (const argument of node.arguments ?? []) {
 				visit(argument, forced, via);
@@ -289,6 +303,10 @@ export function findUngatedWrites(
 				case ts.SyntaxKind.QuestionQuestionToken:
 					// The fallback must not be the value that means live.
 					return meansLive(left, value) && isLiteral(right, !value);
+				case ts.SyntaxKind.EqualsEqualsEqualsToken:
+					return value && isLiveMode(left, right);
+				case ts.SyntaxKind.ExclamationEqualsEqualsToken:
+					return !value && isLiveMode(left, right);
 				default:
 					return false;
 			}
@@ -335,7 +353,7 @@ export function findUngatedWrites(
 			!declaration ||
 			!ts.isFunctionDeclaration(declaration) ||
 			declaration.body?.statements.length !== 1 ||
-			call.arguments.some(opensLive)
+			callOpensLive(call)
 		) {
 			return false;
 		}
@@ -348,23 +366,78 @@ export function findUngatedWrites(
 		);
 	}
 
-	/** An argument that turns live on without passing on the user's --live. */
-	function opensLive(argument: ts.Expression): boolean {
-		const node = unwrap(argument);
+	/** `mode === "live"`, where that is the command's own gate. */
+	function isLiveMode(left: ts.Expression, right: ts.Expression): boolean {
+		if (!modeIsGate || !ts.isStringLiteral(right) || right.text !== "live") {
+			return false;
+		}
+		const name = ts.isPropertyAccessExpression(left) ? left.name : left;
+		if (!ts.isIdentifier(name) || name.text !== "mode") return false;
+		const start = initializerOf(left);
+		return !start || !/"live"/.test(start.getText());
+	}
+
+	function initializerOf(node: ts.Expression): ts.Expression | undefined {
+		if (!ts.isIdentifier(node)) return undefined;
+		const [declaration] = declarationsOf(node);
+		return declaration && ts.isVariableDeclaration(declaration)
+			? declaration.initializer
+			: undefined;
+	}
+
+	/** A call that turns live on without passing on the user's --live. */
+	function callOpensLive(call: ts.CallExpression | ts.NewExpression): boolean {
+		const parameters = checker.getResolvedSignature(call)?.parameters ?? [];
+		return (call.arguments ?? []).some(
+			(argument, index) =>
+				setsLive(parameters[index]?.name, argument) || objectSetsLive(argument),
+		);
+	}
+
+	function setsLive(name: string | undefined, given: ts.Expression): boolean {
+		if (name !== "live" && name !== "isLive" && name !== "dryRun") return false;
+		const liveValue = name !== "dryRun";
+		return !isLiteral(given, !liveValue) && !meansLive(given, liveValue);
+	}
+
+	function objectSetsLive(argument: ts.Expression): boolean {
+		const given = unwrap(argument);
+		const node = unwrap(initializerOf(given) ?? given);
 		if (!ts.isObjectLiteralExpression(node)) return false;
 		return node.properties.some((property) => {
-			const name = property.name?.getText();
-			if (name !== "live" && name !== "dryRun") return false;
-			const liveValue = name === "live";
-			if (ts.isShorthandPropertyAssignment(property)) {
-				return !meansLive(property.name, liveValue);
+			if (ts.isSpreadAssignment(property)) {
+				return objectSetsLive(property.expression);
 			}
-			if (!ts.isPropertyAssignment(property)) return true;
+			if (ts.isShorthandPropertyAssignment(property)) {
+				return setsLive(property.name.text, property.name);
+			}
 			return (
-				!isLiteral(property.initializer, !liveValue) &&
-				!meansLive(property.initializer, liveValue)
+				ts.isPropertyAssignment(property) &&
+				setsLive(property.name.getText(), property.initializer)
 			);
 		});
+	}
+
+	/** Starts gh with anything that is not known to only read. */
+	function isGhWrite(call: ts.CallExpression): boolean {
+		const [program, given] = call.arguments;
+		if (!program || !ts.isStringLiteral(program) || program.text !== "gh") {
+			return false;
+		}
+		const list = given && unwrap(initializerOf(given) ?? given);
+		if (!list || !ts.isArrayLiteralExpression(list)) return true;
+		const words = list.elements.map((element) =>
+			ts.isStringLiteral(element) ? element.text : "",
+		);
+		if (GH_READS.has(words.slice(0, 2).join(" "))) return false;
+		// `gh api` reads unless a method or a field is given.
+		return (
+			words[0] !== "api" ||
+			list.elements.some(ts.isSpreadElement) ||
+			words.some((word) =>
+				/^(-[XfF]|--(method|field|raw-field|input))/.test(word),
+			)
+		);
 	}
 }
 
@@ -444,7 +517,7 @@ function addsLiveFlag(node: ts.StringLiteral): boolean {
 	} else if (
 		ts.isCallExpression(node.parent) &&
 		ts.isPropertyAccessExpression(node.parent.expression) &&
-		node.parent.expression.name.text === "push"
+		/^(push|unshift)$/.test(node.parent.expression.name.text)
 	) {
 		list = node.parent.arguments;
 	} else {

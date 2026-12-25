@@ -21,18 +21,51 @@ import {
 } from "./write-gate-analysis.js";
 
 // README "Safety Defaults" promises that a command writes only with --live.
-// These may write without it. Prefer a --live gate over a new line here.
-const EXCEPTIONS: Record<string, string> = {
-	"governance action-dry-run":
-		"Records the dry run in Notion; a live run is refused without that record.",
-	"governance action-runner":
-		"Records its dry runs the same way; changes GitHub or Vercel only with --mode live.",
-	"control-tower phase-closeout":
-		"Its whole job is to record the closed phase; it has no preview.",
-	"control-tower repo-mapping-audit":
-		"Changes Local Path values only with its own --live-normalize-local-paths.",
-	"scripts/sandbox-smoke.mjs":
-		"Live syncs against the sandbox profile, after doctor proves it is separate.",
+// These may write without it, and only what is named here: the write and the
+// function it stands in. Prefer a --live gate over a new line.
+const EXCEPTIONS: Record<
+	string,
+	{ reason: string; writes: string[]; modeIsGate?: boolean }
+> = {
+	"governance action-dry-run": {
+		reason:
+			"Records the dry run in Notion; a live run is refused without that record.",
+		writes: [
+			'"POST" request in mintGitHubInstallationAccess', // a short-lived token
+			"createPageWithMarkdown in runActionDryRunCommand",
+			"patchPageMarkdown in runActionDryRunCommand",
+			"updatePageProperties in runActionDryRunCommand",
+		],
+	},
+	"governance action-runner": {
+		reason:
+			"Records its dry runs the same way; changes GitHub or Vercel only with --mode live.",
+		modeIsGate: true,
+		writes: [
+			'"POST" request in mintGitHubInstallationAccess', // a short-lived token
+			"createPageWithMarkdown in runActionRunnerCommand",
+			"patchPageMarkdown in updateActuationPacket",
+			"updatePageProperties in runActionRunnerCommand",
+		],
+	},
+	"control-tower phase-closeout": {
+		reason: "Its whole job is to record the closed phase; it has no preview.",
+		writes: [
+			"createPageWithMarkdown in upsertPageByTitle",
+			"patchPageMarkdown in upsertPageByTitle",
+			"updatePageProperties in upsertPageByTitle",
+		],
+	},
+	"control-tower repo-mapping-audit": {
+		reason:
+			"Changes Local Path values only with its own --live-normalize-local-paths.",
+		writes: ["updatePageProperties in runRepoMappingAuditCommand"],
+	},
+	"scripts/sandbox-smoke.mjs": {
+		reason:
+			"Live syncs against the sandbox profile, after doctor proves it is separate.",
+		writes: ['"--live" added to a command in run'],
+	},
 };
 
 const packageScripts = (
@@ -82,7 +115,6 @@ describe("writes need --live", () => {
 	});
 
 	test("a command writes without --live only when it is listed above", () => {
-		const ungated = new Map<string, string>();
 		const entries: Array<[string, ts.Node]> = [
 			...handlers,
 			...directFiles.map((file): [string, ts.Node] => [
@@ -90,17 +122,25 @@ describe("writes need --live", () => {
 				sourceFile(program, file),
 			]),
 		];
+		const found: Record<string, string[]> = {};
 		for (const [name, entry] of entries) {
-			const [first] = findUngatedWrites(program, entry);
-			if (first) {
-				ungated.set(name, `${first.write}, via ${first.via.join(" > ")}`);
-			}
+			const writes = findUngatedWrites(
+				program,
+				entry,
+				EXCEPTIONS[name]?.modeIsGate,
+			).map(({ write, via }) => `${write.split(" at ")[0]} in ${via.at(-1)}`);
+			if (writes.length > 0) found[name] = [...new Set(writes)].sort();
 		}
 
-		const notListed = [...ungated].filter(([name]) => !(name in EXCEPTIONS));
-		expect(notListed).toEqual([]);
-		// An exception that no longer writes must leave the list.
-		expect([...ungated.keys()].sort()).toEqual(Object.keys(EXCEPTIONS).sort());
+		// Both ways: an exception that no longer writes must leave the list.
+		expect(found).toEqual(
+			Object.fromEntries(
+				Object.entries(EXCEPTIONS).map(([name, { writes }]) => [
+					name,
+					[...writes].sort(),
+				]),
+			),
+		);
 	}, 120_000);
 });
 
@@ -137,16 +177,27 @@ describe("npm scripts", () => {
 		const commands = registeredCommands(cliRegistry).map(
 			(command) => command.path,
 		);
-		const unknown = Object.entries(packageScripts).filter(([, script]) =>
-			script.split("&&").some((part) => {
-				const [runner, file, ...rest] = part.trim().split(/\s+/);
-				if (runner !== "tsx" && runner !== "node") return false;
-				if (file !== "src/cli.ts") return !directFiles.includes(file ?? "");
-				return !commands.some((name) =>
+		const covered = (part: string): boolean => {
+			const [runner, first = "", ...rest] = part.trim().split(/\s+/);
+			if (runner === "npm") {
+				return (
+					first === "test" || (first === "run" && rest[0]! in packageScripts)
+				);
+			}
+			if (runner === "tsx" && first === "src/cli.ts") {
+				return commands.some((name) =>
 					`${rest.join(" ")} `.startsWith(`${name} `),
 				);
-			}),
+			}
+			if (runner === "tsx" || runner === "node") {
+				return directFiles.includes(first);
+			}
+			return ["eslint", "prettier", "tsc", "vitest"].includes(runner ?? "");
+		};
+		const unknown = Object.entries(packageScripts).filter(
+			([, script]) => !script.split(/&&|\|\||[;|&\n]/).every(covered),
 		);
+		// A new file belongs in directFiles, so that its writes are searched too.
 		expect(unknown).toEqual([]);
 	});
 });
@@ -155,6 +206,7 @@ describe("the search itself", () => {
 	const fixture = `
 class Api { async patchPageMarkdown(_input: object) {} }
 const api = new Api();
+declare function run(file: string, args: string[]): void;
 async function write() { await api.patchPageMarkdown({}); }
 async function sync(options: { live?: boolean }) {
 	const live = options.live ?? false;
@@ -171,6 +223,7 @@ export const behindReturn = async (options: { live?: boolean }) => sync({ live: 
 export const behindDryRun = async (dryRun: boolean) => { if (dryRun) return; await write(); };
 export const behindHelper = async (live: boolean) => { if (mayWrite({ live })) await write(); };
 export const args = (live: boolean) => ["sync", ...(live ? ["--live"] : [])];
+export const ghReads = () => { run("gh", ["repo", "list", "me"]); run("gh", ["api", "repos/a/b/readme", "-H", "x"]); };
 
 export const plain = async () => { await write(); };
 export const ignoresLive = async (live: boolean) => { console.log(live); await write(); };
@@ -188,6 +241,13 @@ export const inCallback = async () => { await Promise.all([1].map(async () => wr
 export const byName = async () => { await Promise.all([1].map(write)); };
 export const rawRequest = async () => { await fetch("https://api.notion.com/v1/pages/x", { method: "PATCH" }); };
 export const addsFlag = () => ["sync", "--live"];
+export const positional = async () => behindIf(true);
+export const namedOptions = async () => { const options = { live: true }; await sync(options); };
+export const spreadOptions = async () => { const on = { live: true }; await sync({ ...on }); };
+export const ghWrites = () => run("gh", ["issue", "create"]);
+export const ghApiWrites = () => run("gh", ["api", "repos/a/b/issues", "-f", "title=x"]);
+export const ghUnknown = (args: string[]) => run("gh", args);
+export const putsFlagFirst = () => { const args = ["sync"]; args.unshift("--live"); return args; };
 export const addsMode = () => ["runner", "--mode", "live"];
 `;
 	let found: Map<string, boolean>;
@@ -220,6 +280,7 @@ export const addsMode = () => ["runner", "--mode", "live"];
 		"behindDryRun",
 		"behindHelper",
 		"args",
+		"ghReads",
 	])("accepts %s", (name) => {
 		expect(found.get(name)).toBe(false);
 	});
@@ -239,6 +300,13 @@ export const addsMode = () => ["runner", "--mode", "live"];
 		"rawRequest",
 		"addsFlag",
 		"addsMode",
+		"positional",
+		"namedOptions",
+		"spreadOptions",
+		"ghWrites",
+		"ghApiWrites",
+		"ghUnknown",
+		"putsFlagFirst",
 	])("reports %s", (name) => {
 		expect(found.get(name)).toBe(true);
 	});

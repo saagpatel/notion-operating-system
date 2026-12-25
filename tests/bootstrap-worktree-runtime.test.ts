@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
 	chmodSync,
+	copyFileSync,
 	existsSync,
 	lstatSync,
 	mkdirSync,
@@ -125,3 +126,29 @@ test("leaves an existing folder as it is", () => {
 	expect(bootstrap().status).toBe(0);
 	expect(readFileSync(path.join(own, "tool.js"), "utf8")).toBe("own");
 });
+
+test.each(["post-checkout", "post-merge"])(
+	"the %s hook shows the refusal and stays quiet otherwise",
+	(hook) => {
+		const scripts = path.join(worktree, "scripts");
+		mkdirSync(scripts);
+		copyFileSync(script, path.join(scripts, path.basename(script)));
+		const runHook = () =>
+			spawnSync("bash", [path.resolve(".githooks", hook)], {
+				cwd: worktree,
+				env,
+				encoding: "utf8",
+			});
+		const link = path.join(worktree, "node_modules");
+		symlinkSync(path.join(main, "node_modules"), link);
+
+		const refused = runHook();
+		expect(refused.status).toBe(0);
+		expect(refused.stderr).toContain(`unlink "${link}"`);
+
+		execFileSync("unlink", [link]);
+		for (const quiet of [runHook(), runHook()]) {
+			expect(quiet).toMatchObject({ status: 0, stdout: "", stderr: "" });
+		}
+	},
+);
