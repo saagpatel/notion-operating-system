@@ -740,7 +740,8 @@ if (typeof document !== "undefined") {
   }
 
   const revealReady = (): boolean => outcome !== undefined;
-  // While a question is open only the answers work, so nothing can change what it asks about.
+  // While a question is open nothing in the scene can change, so the answer fits the question. The
+  // reader can still walk away: Reset and the other acts throw the question out and start clean.
   const questionOpen = (): boolean => beat === 2 && !revealReady();
 
   function clearGuess(): void {
@@ -769,6 +770,7 @@ if (typeof document !== "undefined") {
   }
 
   function setAct(act: ActId): void {
+    if (act === activeAct && questionOpen()) return; // already here, mid-question: keep the place
     activeAct = act;
     beat = 0;
     state = createInitialState(act);
@@ -973,9 +975,13 @@ function renderProjects(): void {
     if (activeAct === 6) {
       controls.push(`<button class="toggle" type="button" data-toggle="rename" aria-pressed="${state.toggles.renameRemote}" ${off}>rename remote page</button>`);
       controls.push(`<button class="toggle" type="button" data-toggle="chaos" aria-pressed="${state.toggles.chaos}" ${off}>CHAOS</button>`);
-      controls.push(`<label class="burst-control">event burst <input type="range" min="1" max="20" value="${state.burstSize}" data-burst ${off} /></label>`);
+      controls.push(`<label class="burst-control">event burst <input type="range" min="1" max="20" data-burst ${off} /></label>`);
     }
-    if (!fill(toggleControls, controls.join(""))) return;
+    const rebuilt = fill(toggleControls, controls.join(""));
+    // A slider's live value is not in its markup, so it is set from the state every time.
+    const burst = toggleControls.querySelector<HTMLInputElement>("[data-burst]");
+    if (burst) burst.value = String(state.burstSize);
+    if (!rebuilt) return;
     toggleControls.querySelectorAll<HTMLButtonElement>("button[data-toggle]").forEach((button) => {
       button.addEventListener("click", () => {
         const toggle = button.dataset.toggle;
@@ -991,7 +997,6 @@ function renderProjects(): void {
         render();
       });
     });
-    const burst = toggleControls.querySelector<HTMLInputElement>("[data-burst]");
     burst?.addEventListener("input", () => { state = setBurstSize(state, Number(burst.value)); renderSpecialPanels(); });
   }
 

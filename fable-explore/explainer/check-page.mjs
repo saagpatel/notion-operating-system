@@ -45,6 +45,7 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url);
 
+  const wrong = { 1: "one page", 2: "Queue", 3: "two pages", 4: "give up and alert", 5: "everything", 6: "duplicates" };
   for (const act of [1, 2, 3, 4, 5, 6]) {
     await page.locator(`#act-${act}-tab`).click();
     const next = page.locator("#next-button");
@@ -57,9 +58,9 @@ try {
       await next.click({ timeout: 15000 });
     }
     await next.click({ timeout: 15000 });
-    const answer = page.locator("[data-answer]").first();
+    const answer = page.locator(`[data-answer="${wrong[act]}"]`);
     const name = await answer.getAttribute("data-answer");
-    check((await focused(page)) === name, `Act ${act}: the keyboard is taken to the first answer`);
+    check(await page.evaluate(() => document.activeElement === document.querySelector("[data-answer]")), `Act ${act}: the keyboard is taken to the first answer`);
     check((await page.locator("#toggle-controls :enabled, [data-edit-field]:enabled, #sync-button:enabled, #again-button:enabled").count()) === 0, `Act ${act}: only the answers work while the question is open`);
     // Press everything else while the question is open. None of it may change what is asked.
     const seen = () => page.evaluate(() => [...document.querySelectorAll("#simulation .panels, #toggle-controls, #event-log")].map((part) => part.innerHTML).join("|"));
@@ -77,6 +78,7 @@ try {
       }
     });
     if (act === 2) await page.locator('[data-field="Queue"]').tap({ force: true });
+    await page.locator(`#act-${act}-tab`).click();
     check((await seen()) === before, `Act ${act}: nothing but an answer changes the open question`);
     check((await page.locator("#beat-copy").textContent()).includes("?"), `Act ${act}: the question is on the page`);
     await answer.focus();
@@ -84,6 +86,8 @@ try {
     const after = await focused(page);
     await page.locator("#reveal").waitFor({ state: "visible", timeout: 20000 });
     check(after === name && (await focused(page)) === name, `Act ${act}: Enter answers and the focus stays on "${name}"`);
+    const verdict = await page.locator("#reveal").textContent();
+    check(verdict.includes("✗") && !verdict.includes("Correct."), `Act ${act}: "${name}" is marked wrong`);
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Act ${act}: nothing runs off a phone screen`);
     if (act === 2) {
       const chip = page.locator('[data-field="Queue"]');
@@ -115,6 +119,34 @@ try {
     await page.locator("#reveal").waitFor({ state: "visible", timeout: 20000 });
     check((await page.locator("#reveal").textContent()).includes("Correct."), `Act ${act}: "${right}" is right, whatever was tried before`);
   }
+
+  // Walking away from a question, before or after answering, starts clean and leaves no verdict behind.
+  for (const answered of [false, true]) {
+    for (const way of ["#reset-button", "#act-1-tab"]) {
+      await page.locator("#act-6-tab").click();
+      await page.locator("#sync-button").click();
+      await page.locator("#next-button:enabled").click({ timeout: 15000 });
+      await page.locator("#next-button:enabled").click({ timeout: 15000 });
+      if (answered) await page.locator('[data-answer="zero"]').click();
+      await page.locator(way).click();
+      await page.waitForTimeout(1500);
+      const clean = await page.evaluate(() => document.querySelector("#beat-label").textContent.includes("BEAT 1") && document.querySelector("#reveal").hidden && document.querySelector("#prediction").hidden && document.querySelector("#remote-count").textContent === "0 pages");
+      check(clean, `${way} leaves act 6's question ${answered ? "while its pass runs" : "unanswered"} and starts clean`);
+    }
+  }
+
+  // The burst slider always shows what the next run will do.
+  await page.locator("#act-6-tab").click();
+  await page.locator("[data-burst]").fill("20");
+  await page.locator("#reset-button").click();
+  const shown = await page.locator("[data-burst]").inputValue();
+  await page.locator("#sync-button").click();
+  await page.locator("#next-button:enabled").waitFor({ timeout: 15000 });
+  check((await page.locator("#remote-count").textContent()) === `${shown} pages`, `Act 6: the slider shows ${shown} after a reset, and the run makes that many pages`);
+  await page.locator("[data-burst]").fill("7");
+  await page.locator("#sync-button").click();
+  await page.locator("#sync-button:enabled").waitFor({ timeout: 15000 });
+  check((await page.locator("#remote-count").textContent()) === `${Number(shown) + 7} pages`, "Act 6: a moved slider is what the next run uses");
 
   // The whole of act 2 by Tab, Shift+Tab and Enter alone, from the top of a fresh page.
   await page.reload();
