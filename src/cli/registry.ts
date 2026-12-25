@@ -140,13 +140,13 @@ export const cliRegistry: CliCommandDefinition[] = [
 				name: "dryRun",
 				aliases: ["dry-run"],
 				description:
-					"Force dry-run mode, including request files; conflicts with --live.",
+					"Force dry-run mode, including request files; conflicts with --live. The default without a request file.",
 				type: "boolean",
 			},
 			{
 				name: "live",
 				description:
-					"Run a live publish without a request file; conflicts with --dry-run.",
+					"Required for every write to Notion; conflicts with --dry-run. With a request file it confirms a live request and never turns a dry run into one.",
 				type: "boolean",
 			},
 			{

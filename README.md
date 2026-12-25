@@ -324,7 +324,7 @@ credentials, call Notion, or provide scheduler proof.
 
 ## Safety Defaults
 
-- **Dry-run first.** Pass `--dry-run` when publishing a file. With `--destination` and `--file`, omitting the mode selects a live publish. Portfolio syncs default to preview and action-runner uses `--mode live`. Action dry runs persist Notion execution records, `destinations:resolve` persists local IDs, and `phase-closeout` writes local artifacts and Notion records without a `--live` flag.
+- **Dry-run first.** Publishing writes to Notion only with `--live` on the command line. Without it, `--destination` and `--file` make a dry run, and a request file that names a live write is refused. Portfolio syncs default to preview and action-runner uses `--mode live`. Action dry runs persist Notion execution records, `destinations:resolve` persists local IDs, and `phase-closeout` writes local artifacts and Notion records without a `--live` flag.
 - **Governed writes only.** GitHub and Vercel mutations require: approved action request, non-expired request, active target, and a successful dry run that passes the configured freshness gate (24 hours measured against the current UTC day's midnight).
 - **No hardcoded tokens.** Configure credentials through the environment or the active profile's env file. GitHub signal polling can also use an authenticated `gh` CLI.
 - **Additive posture.** Labels and assignees are additive-only — removal is not supported by these actions.

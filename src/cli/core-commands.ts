@@ -38,7 +38,8 @@ export async function runPublishCommand(options: {
 		: PublishRequestSchema.parse({
 				destinationAlias: options.destination,
 				inputFile: options.file,
-				dryRun: options.live ? false : (options.dryRun ?? true),
+				// Live needs an explicit --live. No mode at all is a dry run.
+				dryRun: !options.live,
 				live: options.live,
 				titleOverride: options.title,
 				propertyOverrides: parsePropertyOverrides(options.property),
@@ -47,6 +48,19 @@ export async function runPublishCommand(options: {
 	if (options.dryRun) {
 		request.dryRun = true;
 		request.live = false;
+	}
+
+	if (request.live && request.dryRun) {
+		throw new AppError(
+			"This request file sets both live and dryRun. Remove one, or add --dry-run to preview it.",
+		);
+	}
+	// A request file may name a live write, but only --live on the command line confirms it.
+	const wantsLive = request.live || request.dryRun === false;
+	if (wantsLive && !options.live) {
+		throw new AppError(
+			"This request file asks for a live write. Add --live to confirm it, or --dry-run to preview it.",
+		);
 	}
 
 	const destination = registry.getDestination(request.destinationAlias);
