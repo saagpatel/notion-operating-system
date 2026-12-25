@@ -93,6 +93,27 @@ export function startRun() {
 	return run;
 }
 
+/** Every file of the commit must be in the copy, byte for byte. */
+function assertSameFiles(root, commit, dir) {
+	const listed = String(
+		command("git", ["ls-tree", "-r", "-z", commit], { cwd: root }),
+	);
+	const entries = listed
+		.split("\0")
+		.filter(Boolean)
+		.map((line) => line.split("\t"));
+	const ids = String(
+		command("git", ["hash-object", "--no-filters", "--stdin-paths"], {
+			cwd: dir,
+			input: entries.map(([, name]) => `${name}\n`).join(""),
+		}),
+	).split("\n");
+	const odd = entries.filter(([info], n) => info.split(" ")[2] !== ids[n]);
+	if (odd.length > 0) {
+		throw new Error(`the copy differs from the commit: ${odd[0][1]}`);
+	}
+}
+
 /**
  * Returns a new folder in `within` with the files of one commit, read from Git's own
  * objects. So nothing uncommitted or ignored gets in, and no edit made meanwhile.
@@ -101,10 +122,15 @@ export function startRun() {
 export function copyCommit(root, commit, within) {
 	const dir = mkdtempSync(path.join(within, "mutation-"));
 	try {
-		const files = command("git", ["archive", "--format=tar", commit], {
-			cwd: root,
-		});
+		// Attributes and line-ending settings can leave files out or rewrite them.
+		const plain = ["core.autocrlf=false", `core.attributesFile=${os.devNull}`];
+		const files = command(
+			"git",
+			[...plain.flatMap((s) => ["-c", s]), "archive", "--format=tar", commit],
+			{ cwd: root },
+		);
 		command("tar", ["-xf", "-", "-C", dir], { input: files });
+		assertSameFiles(root, commit, dir);
 		mkdirSync(path.join(dir, "logs"), { recursive: true });
 		linkPackages(
 			path.join(root, "node_modules"),

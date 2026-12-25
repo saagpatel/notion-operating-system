@@ -112,6 +112,17 @@ describe("mutation workspace", () => {
 			false,
 		);
 
+		// A setting that leaves a file out or rewrites one is noticed.
+		const attributes = path.join(root, ".git/info/attributes");
+		for (const [setting, problem] of [
+			["src/a.ts export-ignore", "hash-object"],
+			["src/a.ts text eol=crlf", "differs from the commit: src/a.ts"],
+		] as const) {
+			writeFileSync(attributes, `${setting}\n`);
+			expect(() => copyCommit(root, commit, within)).toThrow(problem);
+		}
+		rmSync(attributes);
+
 		// Nothing half built stays behind.
 		removeCopy(copy);
 		expect(() => copyCommit(root, "no-such-commit", within)).toThrow("git");
