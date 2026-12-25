@@ -8,21 +8,16 @@
 //   npm run mutation:check -- 03 05   run only patches whose name starts so
 
 import { spawn, spawnSync } from "node:child_process";
-import {
-	cpSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	symlinkSync,
-} from "node:fs";
-import { readdirSync } from "node:fs";
-import os from "node:os";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { listRepoFiles, makeCopy } from "./mutation-workspace.mjs";
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const patchDir = path.join(root, "tests", "mutations");
+// Every phase runs in a copy of these files, never in the checkout.
+const FILES = listRepoFiles(root);
 const CONCURRENCY = Number(process.env.MUTATION_CONCURRENCY ?? 4);
 
 // patch name -> test files that must catch it
@@ -73,29 +68,19 @@ console.log(
 	`env: no Notion or GitHub credentials (${removed} variable(s) removed for the child runs)`,
 );
 
-const SKIP = new Set([
-	".git",
-	"node_modules",
-	"dist",
-	"tmp",
-	"var",
-	"logs",
-	"coverage",
-	".tmp",
-]);
-
-function makeCopy() {
-	const dir = mkdtempSync(path.join(os.tmpdir(), "mutation-"));
-	for (const entry of readdirSync(root)) {
-		if (SKIP.has(entry)) continue;
-		cpSync(path.join(root, entry), path.join(dir, entry), { recursive: true });
+async function inCopy(use) {
+	const dir = makeCopy(root, FILES);
+	try {
+		return await use(dir);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
 	}
-	mkdirSync(path.join(dir, "logs"), { recursive: true });
-	symlinkSync(path.join(root, "node_modules"), path.join(dir, "node_modules"));
-	return dir;
 }
 
 function run(cmd, args, cwd) {
+	if (path.resolve(cwd) === root) {
+		throw new Error("tests must run in a copy, not in the checkout");
+	}
 	return new Promise((resolve) => {
 		const child = spawn(cmd, args, {
 			cwd,
@@ -122,8 +107,7 @@ function vitestArgs(files, outputFile) {
 
 async function mutate(name) {
 	const patch = path.join(patchDir, `${name}.patch`);
-	const dir = makeCopy();
-	try {
+	return inCopy(async (dir) => {
 		const applied = spawnSync("git", ["apply", "--check", patch], {
 			cwd: dir,
 			encoding: "utf8",
@@ -171,9 +155,7 @@ async function mutate(name) {
 			state: "CAUGHT",
 			detail: `${failed.length} failing; first: ${failed[0]}`,
 		};
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
+	});
 }
 
 async function main() {
@@ -194,13 +176,8 @@ async function main() {
 
 	// The same tests must be green with nothing removed.
 	const files = [...new Set(names.flatMap((n) => MUTATIONS[n]))];
-	const baseline = await run(
-		"npx",
-		vitestArgs(
-			files,
-			path.join(os.tmpdir(), `mutation-base-${process.pid}.json`),
-		),
-		root,
+	const baseline = await inCopy((dir) =>
+		run("npx", vitestArgs(files, path.join(dir, "result.json")), dir),
 	);
 	if (baseline.code !== 0) {
 		console.error(`baseline is not green:\n${baseline.out.slice(-2000)}`);
@@ -230,7 +207,9 @@ async function main() {
 	let floorHeld = true;
 	if (filters.length === 0) {
 		// The full suite, with the coverage floor from vitest.config.ts.
-		const floor = await run("npx", ["vitest", "run", "--coverage"], root);
+		const floor = await inCopy((dir) =>
+			run("npx", ["vitest", "run", "--coverage"], dir),
+		);
 		floorHeld = floor.code === 0;
 		console.log(
 			floorHeld
