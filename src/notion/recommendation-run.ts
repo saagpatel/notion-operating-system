@@ -9,7 +9,6 @@ import {
 	assertSafeReplacement,
 	buildReplaceCommand,
 } from "../utils/markdown.js";
-import { postNotificationHubEvent } from "../utils/notification-hub.js";
 import { DirectNotionClient } from "./direct-notion-client.js";
 import {
 	DEFAULT_LOCAL_PORTFOLIO_CONTROL_TOWER_PATH,
@@ -450,12 +449,6 @@ export async function runRecommendationRunCommand(
 			runType: type,
 			status,
 		},
-	});
-	postNotificationHubEvent({
-		source: "notion-os",
-		level: "info",
-		title: "recommendation-run complete",
-		body: `${live ? "Live" : "Dry-run"} [${type}]: status=${status}${topResume ? `, resume=${topResume.projectTitle}` : ""}${topFinish ? `, finish=${topFinish.projectTitle}` : ""}`,
 	});
 	console.log(JSON.stringify(output, null, 2));
 }
