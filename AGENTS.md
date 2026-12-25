@@ -66,12 +66,16 @@ provider, scheduler, or human acceptance.
 
 ### Publishing and governed writes
 
+- Proof pictures and recordings use made-up data, never a real desktop, account or portfolio.
 - Dry-run first unless the user clearly asks for a live write. For a file
   preview with `--destination` and `--file`, pass `--dry-run`. Omitting the
   mode is also a dry run; only `--live` writes. Portfolio syncs default to dry-run and
   action-runner uses `--mode live`.
 - Explicit publish `--dry-run` overrides request-file mode. Do not combine it
-  with `--live`; without CLI mode flags, request files retain their mode.
+  with `--live`. A request file that names a live write is refused until `--live`
+  confirms it; `--live` never turns a dry-run request into a live one.
+- `.claude/settings.json` refuses commands that spell out `--live`, so an agent that
+  loads it prepares a live publish and the operator runs it.
 - Never hardcode Notion or GitHub tokens. Preserve non-secret profile bundles
   and never export live `.env` secrets.
 - Validate properties against the live parent schema before any write.
