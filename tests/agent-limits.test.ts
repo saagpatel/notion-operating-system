@@ -5,11 +5,6 @@ import { describe, expect, test } from "vitest";
 const settings = JSON.parse(readFileSync(".claude/settings.json", "utf8")) as {
 	permissions: { deny: string[] };
 };
-const scripts = (
-	JSON.parse(readFileSync("package.json", "utf8")) as {
-		scripts: Record<string, string>;
-	}
-).scripts;
 
 // Claude Code's own matching: `*` stands for any text, and one closing ` *`
 // also matches the bare command.
