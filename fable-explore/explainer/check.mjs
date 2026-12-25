@@ -17,6 +17,8 @@ import {
   predictionScene,
   outcomeOf,
   ownedBy,
+  killProcess,
+  step,
 } from "./dist/explainer.js";
 
 function assert(condition, message) {
@@ -153,6 +155,22 @@ function droppedAckThenRetry(act) {
   assert(ownedBy(moved, "signal-sync").includes("Queue") && !ownedBy(moved, "control-tower").includes("Queue"), "Act 2 badges do not follow the owners");
   assert(owner(moveFieldOwnership(start, "Notes", "signal-sync"), "Notes") === "manual", "Act 2 let a bot take Notes");
   if (!process.exitCode) console.log("PASS: Act 2 moves ownership only while idle, and never Notes");
+}
+
+// --- Act 3: a kill leaves nothing on the wire, at any moment it is allowed. ---
+{
+  let kills = 0;
+  let state = beginSync(settle(beginSync(setDropOneAck(createInitialState(3), true))));
+  while (!isIdle(state)) {
+    const stopped = killProcess(state);
+    if (stopped.halted) {
+      kills += 1;
+      assert(isIdle(stopped) && !stopped.transitions.some((motion) => motion.kind === "query"), `Act 3 left a lookup on the wire at tick ${state.lastTick}`);
+    }
+    state = step(state, state.lastTick + 1);
+  }
+  assert(kills > 0, "Act 3 never allowed a kill");
+  if (!process.exitCode) console.log("PASS: a kill in act 3 leaves no lookup on the wire");
 }
 
 // --- Every question has one scene, and the answer is read from the record that scene leaves. ---

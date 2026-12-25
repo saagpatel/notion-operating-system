@@ -479,7 +479,9 @@ export function beginSync(state: SimState): SimState {
 export function killProcess(state: SimState): SimState {
   const canKill = state.act === 3 && state.operations.some((operation) => operation.stage === "sendAck" || operation.stage === "ackArrived");
   if (!canKill) return event(state, "kill switch waiting: create a page first, then stop before its receipt docks");
-  return event({ ...state, operations: [], packets: [], halted: true }, "✕ process stopped after create, before receipt writeback");
+  // A lookup still on the wire dies with the process, or its sign would stay up once the pass is idle.
+  const transitions = state.transitions.filter((motion) => motion.kind !== "query");
+  return event({ ...state, operations: [], packets: [], transitions, halted: true }, "✕ process stopped after create, before receipt writeback");
 }
 
 function advancePage(state: SimState, operation: Operation): SimState {
@@ -770,7 +772,7 @@ if (typeof document !== "undefined") {
   }
 
   function setAct(act: ActId): void {
-    if (act === activeAct && questionOpen()) return; // already here, mid-question: keep the place
+    if (act === activeAct) return; // already here: keep the place. Reset starts over.
     activeAct = act;
     beat = 0;
     state = createInitialState(act);

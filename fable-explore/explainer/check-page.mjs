@@ -109,7 +109,14 @@ try {
       await page.locator('[data-toggle="drop"]').click();
     } else {
       for (const toggle of await page.locator("#toggle-controls button").all()) await toggle.click();
-      if (act === "2") await page.locator('[data-field="Freshness"]').tap();
+      if (act === "2") {
+        await page.locator('[data-field="Freshness"]').tap();
+        const badge = (writer) => page.locator(`[data-writer="${writer}"]`).textContent();
+        const moved = (await badge("control-tower")).includes("Freshness") && !(await badge("signal-sync")).includes("Freshness");
+        check(moved && (await page.locator('[data-field="Freshness"]').getAttribute("aria-label")).includes("control-tower"), "Act 2: a tap moves a field to the other writer");
+        await page.locator("#act-2-tab").click();
+        check((await badge("control-tower")).includes("Freshness"), "Act 2: pressing the act you are in keeps your changes");
+      }
       if (act === "5") for (const field of ["Review Date", "Notes"]) await page.locator(`[data-edit-field="${field}"]`).click();
     }
     await page.locator("#sync-button").click();
@@ -118,12 +125,15 @@ try {
     await page.locator(`[data-answer="${right}"]`).click();
     await page.locator("#reveal").waitFor({ state: "visible", timeout: 20000 });
     check((await page.locator("#reveal").textContent()).includes("Correct."), `Act ${act}: "${right}" is right, whatever was tried before`);
+    await page.locator(`#act-${act}-tab`).click();
+    check(await page.locator("#reveal").isVisible(), `Act ${act}: pressing the act you are in keeps the answer on the page`);
   }
 
   // Walking away from a question, before or after answering, starts clean and leaves no verdict behind.
   for (const answered of [false, true]) {
     for (const way of ["#reset-button", "#act-1-tab"]) {
       await page.locator("#act-6-tab").click();
+      await page.locator("#reset-button").click();
       await page.locator("#sync-button").click();
       await page.locator("#next-button:enabled").click({ timeout: 15000 });
       await page.locator("#next-button:enabled").click({ timeout: 15000 });
