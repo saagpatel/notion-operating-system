@@ -16,8 +16,7 @@ export default defineConfig({
 				"src/cli/core-commands.ts",
 			],
 			reporter: ["text-summary"],
-			// Measured on 2026-12-24 and rounded down, so that removing covered code does not
-			// trip them. Raise these when coverage rises; never lower.
+			// Measured on 2026-12-24 and rounded down. Raise these when coverage rises.
 			thresholds: {
 				statements: 35,
 				branches: 33,

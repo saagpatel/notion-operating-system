@@ -8,7 +8,7 @@
 //   npm run mutation:check -- 03 05   run only patches whose name starts so
 
 import { spawn } from "node:child_process";
-import { readdirSync, rmSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,15 +18,18 @@ import {
 	listRepoFiles,
 	makeCopy,
 	newReportPath,
+	removeCopy,
+	startRun,
 	statusOf,
 } from "./mutation-workspace.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const patchDir = path.join(root, "tests", "mutations");
+const patchFolder = path.join("tests", "mutations");
 // One copy of the checkout, taken before any test runs. Every phase runs in a copy of
 // that snapshot, so an edit during the run changes nothing.
 let snapshot = "";
 let files = [];
+let run;
 const CONCURRENCY = Number(process.env.MUTATION_CONCURRENCY ?? 4);
 
 // patch name -> [test file, full name of the test that must fail]
@@ -74,11 +77,11 @@ const MUTATIONS = {
 };
 
 async function inCopy(use) {
-	const dir = makeCopy(snapshot, files);
+	const dir = makeCopy(snapshot, files, run.folder);
 	try {
 		return await use(dir);
 	} finally {
-		rmSync(dir, { recursive: true, force: true });
+		removeCopy(dir);
 	}
 }
 
@@ -90,19 +93,31 @@ function vitest(args, cwd) {
 		const child = spawn(
 			process.execPath,
 			[path.join(cwd, "node_modules", "vitest", "vitest.mjs"), "run", ...args],
-			{ cwd, env: childEnv(cwd), stdio: ["ignore", "pipe", "pipe"] },
+			{
+				cwd,
+				env: childEnv(cwd),
+				stdio: ["ignore", "pipe", "pipe"],
+				detached: true, // a process group of its own, so that it can be ended whole
+			},
 		);
+		run.children.add(child);
 		let out = "";
 		child.stdout.on("data", (d) => (out += d));
 		child.stderr.on("data", (d) => (out += d));
-		child.on("close", (code) => resolve({ code, out }));
+		child.on("close", (code) => {
+			run.children.delete(child);
+			resolve({ code, out });
+		});
 	});
 }
 
 async function mutate(name) {
 	const [file, guard] = MUTATIONS[name];
 	return inCopy(async (dir) => {
-		const problem = applyOnce(path.join(patchDir, `${name}.patch`), dir);
+		const problem = applyOnce(
+			path.join(snapshot, patchFolder, `${name}.patch`),
+			dir,
+		);
 		if (problem) return { name, state: "ERROR", detail: problem };
 		const report = newReportPath(dir);
 		const { code } = await vitest(
@@ -121,6 +136,10 @@ async function mutate(name) {
 
 async function main() {
 	const filters = process.argv.slice(2);
+	if (filters.includes("")) {
+		console.error("an empty name fits every patch");
+		process.exit(2);
+	}
 	const names = Object.keys(MUTATIONS).filter(
 		(name) => filters.length === 0 || filters.some((f) => name.startsWith(f)),
 	);
@@ -129,23 +148,24 @@ async function main() {
 		console.error(`no patch starts with: ${unknown.join(", ")}`);
 		process.exit(2);
 	}
-	const onDisk = readdirSync(patchDir)
+	const onDisk = readdirSync(path.join(root, patchFolder))
 		.filter((f) => f.endsWith(".patch"))
 		.map((f) => f.replace(/\.patch$/, ""));
-	const unlisted = onDisk.filter((n) => !(n in MUTATIONS));
-	if (unlisted.length > 0 || names.length === 0) {
+	const listed = Object.keys(MUTATIONS);
+	const unlisted = [
+		...onDisk.filter((n) => !listed.includes(n)),
+		...listed.filter((n) => !onDisk.includes(n)),
+	];
+	if (unlisted.length > 0) {
 		console.error(
-			`patch files and the table in this script disagree: ${unlisted.join(", ") || "nothing selected"}`,
+			`patch files and the table in this script disagree: ${unlisted.join(", ")}`,
 		);
 		process.exit(2);
 	}
 
+	run = startRun();
 	files = listRepoFiles(root);
-	snapshot = makeCopy(root, files);
-	process.on("exit", () => rmSync(snapshot, { recursive: true, force: true }));
-	for (const signal of ["SIGINT", "SIGTERM"]) {
-		process.on(signal, () => process.exit(1));
-	}
+	snapshot = makeCopy(root, files, run.folder);
 
 	// The same tests must be green with nothing removed, each named one among them.
 	const guards = [...new Set(names.map((n) => MUTATIONS[n][0]))];
@@ -203,7 +223,15 @@ async function main() {
 				: `full suite or coverage floor FAILED:\n${floor.out.slice(-1500)}`,
 		);
 	}
+	if (filters.length > 0) {
+		console.log(
+			"only a part was run: full suite and coverage floor not checked",
+		);
+	}
 	process.exit(caught === names.length && floorHeld ? 0 : 1);
 }
 
-main();
+main().catch((error) => {
+	console.error(error);
+	process.exit(1);
+});
