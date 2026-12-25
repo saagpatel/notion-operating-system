@@ -13,6 +13,9 @@ import {
   runTicks,
   isIdle,
   duplicateRemoteIds,
+  moveFieldOwnership,
+  answerReady,
+  ownedBy,
 } from "./dist/explainer.js";
 
 function assert(condition, message) {
@@ -135,6 +138,41 @@ function droppedAckThenRetry(act) {
   const agree = states.length > 0 && states.every((name) => name === sets) && starts === sets;
   assert(agree, `The chosen act is set by ${sets}, starts as ${starts} and is styled by ${states}`);
   if (agree) console.log("PASS: the chosen act is highlighted by the attribute the page sets");
+}
+
+// --- Act 2: ownership moves only while nobody writes, and never for a person's field. ---
+{
+  const start = createInitialState(2);
+  const owner = (state, name) => state.fields.find((field) => field.name === name)?.owner;
+  const running = moveFieldOwnership(beginSync(start), "Freshness", "control-tower");
+  const wrote = settle(running).events.filter((entry) => entry.text.includes("patched Freshness")).map((entry) => entry.text);
+  assert(owner(running, "Freshness") === "signal-sync", "Act 2 let a field move while its patch was queued");
+  assert(wrote.length === 1 && wrote[0].startsWith("signal-sync"), `Act 2 expected the owner to write Freshness, got ${wrote}`);
+  const moved = moveFieldOwnership(start, "Queue", "signal-sync");
+  assert(ownedBy(moved, "signal-sync").includes("Queue") && !ownedBy(moved, "control-tower").includes("Queue"), "Act 2 badges do not follow the owners");
+  assert(owner(moveFieldOwnership(start, "Notes", "signal-sync"), "Notes") === "manual", "Act 2 let a bot take Notes");
+  if (!process.exitCode) console.log("PASS: Act 2 moves ownership only while idle, and never Notes");
+}
+
+// --- An answer, once shown, stays shown, whatever the reader changes next. ---
+{
+  const change = {
+    2: (state) => moveFieldOwnership(state, "Queue", "signal-sync"),
+    4: (state) => setAct4Obstacle(state, "transportError", true),
+    5: (state) => handEditField(state, "Queue"),
+    6: (state) => setAct6Toggle(state, "chaos", true),
+  };
+  for (const [act, after] of Object.entries(change)) {
+    const started = beginSync(createInitialState(Number(act)));
+    assert(!answerReady(started, "a guess"), `Act ${act} showed the answer before the pass settled`);
+    const settled = settle(started);
+    assert(answerReady(settled, "a guess"), `Act ${act} never showed the answer`);
+    assert(answerReady(after(settled), "a guess"), `Act ${act} took the answer away after a change`);
+    assert(!answerReady(settled, undefined), `Act ${act} showed an answer nobody asked for`);
+  }
+  const broken = settle(beginSync(setReadFailure(createInitialState(5), true)));
+  assert(answerReady(settle(beginSync(broken)), "a guess"), "Act 5 waits forever after a failed read");
+  if (!process.exitCode) console.log("PASS: every answer shows once its pass settles, and stays");
 }
 
 if (process.exitCode) console.error("one or more checks failed");
