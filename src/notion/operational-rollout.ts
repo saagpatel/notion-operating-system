@@ -1093,7 +1093,7 @@ export function buildOperationalRolloutPilotStepGroups(input: {
 					{
 						key: "webhookDrain",
 						script: "portfolio-audit:webhook-shadow-drain",
-						args: [],
+						args: ["--live"],
 					},
 					{
 						key: "webhookReconcile",

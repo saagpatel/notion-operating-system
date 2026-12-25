@@ -1,0 +1,318 @@
+import {
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import ts from "typescript";
+import { beforeAll, describe, expect, test } from "vitest";
+
+import type { CliCommandDefinition } from "../src/cli/framework.js";
+import { cliRegistry } from "../src/cli/registry.js";
+import {
+	CLIENT_WRITES,
+	createAnalysisProgram,
+	findUngatedWrites,
+} from "./write-gate-analysis.js";
+
+// README "Safety Defaults" promises that a command writes only with --live.
+// These may write without it. Prefer a --live gate over a new line here.
+const EXCEPTIONS: Record<string, string> = {
+	"governance action-dry-run":
+		"Records the dry run in Notion; a live run is refused without that record.",
+	"governance action-runner":
+		"Records its dry runs the same way; changes GitHub or Vercel only with --mode live.",
+	"control-tower phase-closeout":
+		"Its whole job is to record the closed phase; it has no preview.",
+	"control-tower repo-mapping-audit":
+		"Changes Local Path values only with its own --live-normalize-local-paths.",
+	"scripts/sandbox-smoke.mjs":
+		"Live syncs against the sandbox profile, after doctor proves it is separate.",
+};
+
+const packageScripts = (
+	JSON.parse(readFileSync("package.json", "utf8")) as {
+		scripts: Record<string, string>;
+	}
+).scripts;
+
+// Every file that can be started directly, with or without an npm script.
+const directFiles = [
+	...["notion-maintenance", "portfolio-audit"].flatMap((directory) =>
+		filesIn(`src/internal/${directory}`, ".ts"),
+	),
+	...filesIn("scripts", ".mjs"),
+];
+
+describe("writes need --live", () => {
+	let program: ts.Program;
+	let handlers: Map<string, ts.Expression>;
+
+	beforeAll(() => {
+		program = createAnalysisProgram(
+			["src/cli.ts", ...directFiles].map((file) => path.resolve(file)),
+		);
+		handlers = readRegistryHandlers(sourceFile(program, "src/cli/registry.ts"));
+	}, 300_000);
+
+	test("the search sees every registered command", () => {
+		expect([...handlers.keys()].sort()).toEqual(
+			registeredCommands(cliRegistry)
+				.map((command) => command.path)
+				.sort(),
+		);
+	});
+
+	test("the search knows every method of the Notion client that writes", () => {
+		const client = sourceFile(
+			program,
+			"src/notion/direct-notion-client.ts",
+		).statements.find(ts.isClassDeclaration);
+		const writers = (client?.members ?? [])
+			.filter(ts.isMethodDeclaration)
+			.filter((method) => findUngatedWrites(program, method).length > 0)
+			.map((method) => method.name?.getText());
+
+		expect(writers.sort()).toEqual([...CLIENT_WRITES].sort());
+	});
+
+	test("a command writes without --live only when it is listed above", () => {
+		const ungated = new Map<string, string>();
+		const entries: Array<[string, ts.Node]> = [
+			...handlers,
+			...directFiles.map((file): [string, ts.Node] => [
+				file,
+				sourceFile(program, file),
+			]),
+		];
+		for (const [name, entry] of entries) {
+			const [first] = findUngatedWrites(program, entry);
+			if (first) {
+				ungated.set(name, `${first.write}, via ${first.via.join(" > ")}`);
+			}
+		}
+
+		const notListed = [...ungated].filter(([name]) => !(name in EXCEPTIONS));
+		expect(notListed).toEqual([]);
+		// An exception that no longer writes must leave the list.
+		expect([...ungated.keys()].sort()).toEqual(Object.keys(EXCEPTIONS).sort());
+	}, 120_000);
+});
+
+test("--live is never on by default", () => {
+	const onByDefault = registeredCommands(cliRegistry).filter(({ command }) =>
+		command.options?.some(
+			(option) =>
+				option.defaultValue === true ||
+				(option.name === "mode" && option.defaultValue !== "dry-run"),
+		),
+	);
+	expect(onByDefault.map(({ path: name }) => name)).toEqual([]);
+});
+
+test("the README names every exception", () => {
+	const safety = readFileSync("README.md", "utf8")
+		.split("## Safety Defaults")[1]
+		?.split("\n## ")[0];
+	for (const name of Object.keys(EXCEPTIONS)) {
+		const command = name.startsWith("scripts/") ? "sandbox:smoke" : name;
+		expect(safety).toContain(`\`${command}\``);
+	}
+});
+
+describe("npm scripts", () => {
+	test.each(Object.entries(packageScripts))(
+		"%s does not turn on live writing itself",
+		(_name, command) => {
+			expect(command).not.toMatch(/--live|--mode[ =]\S*live/);
+		},
+	);
+
+	test("start only what the search above covers", () => {
+		const commands = registeredCommands(cliRegistry).map(
+			(command) => command.path,
+		);
+		const unknown = Object.entries(packageScripts).filter(([, script]) =>
+			script.split("&&").some((part) => {
+				const [runner, file, ...rest] = part.trim().split(/\s+/);
+				if (runner !== "tsx" && runner !== "node") return false;
+				if (file !== "src/cli.ts") return !directFiles.includes(file ?? "");
+				return !commands.some((name) =>
+					`${rest.join(" ")} `.startsWith(`${name} `),
+				);
+			}),
+		);
+		expect(unknown).toEqual([]);
+	});
+});
+
+describe("the search itself", () => {
+	const fixture = `
+class Api { async patchPageMarkdown(_input: object) {} }
+const api = new Api();
+async function write() { await api.patchPageMarkdown({}); }
+async function sync(options: { live?: boolean }) {
+	const live = options.live ?? false;
+	if (!live) return;
+	await write();
+}
+function mayWrite(input: { live: boolean; only?: string }) {
+	return input.live && !input.only;
+}
+export const behindIf = async (live: boolean) => { if (live) await write(); };
+export const behindElse = async (live: boolean) => { if (!live) { return; } else { await write(); } };
+export const behindAnd = async (live: boolean, more: boolean) => { if (more && live) await write(); };
+export const behindReturn = async (options: { live?: boolean }) => sync({ live: options.live });
+export const behindDryRun = async (dryRun: boolean) => { if (dryRun) return; await write(); };
+export const behindHelper = async (live: boolean) => { if (mayWrite({ live })) await write(); };
+export const args = (live: boolean) => ["sync", ...(live ? ["--live"] : [])];
+
+export const plain = async () => { await write(); };
+export const ignoresLive = async (live: boolean) => { console.log(live); await write(); };
+export const wrongWay = async (live: boolean) => { if (!live) await write(); };
+export const behindOr = async (live: boolean, more: boolean) => { if (more || live) await write(); };
+export const warnsOnly = async (live: boolean) => { if (!live) { console.log("dry"); } await write(); };
+export const onByDefault = async (options: { live?: boolean }) => {
+	const live = options.live ?? true;
+	if (live) await write();
+};
+export const alwaysLive = async () => sync({ live: true });
+export const otherFlag = async (options: { createPackets: boolean }) => sync({ live: options.createPackets });
+export const helperOpened = async () => { if (mayWrite({ live: true })) await write(); };
+export const inCallback = async () => { await Promise.all([1].map(async () => write())); };
+export const byName = async () => { await Promise.all([1].map(write)); };
+export const rawRequest = async () => { await fetch("https://api.notion.com/v1/pages/x", { method: "PATCH" }); };
+export const addsFlag = () => ["sync", "--live"];
+export const addsMode = () => ["runner", "--mode", "live"];
+`;
+	let found: Map<string, boolean>;
+
+	beforeAll(() => {
+		const directory = mkdtempSync(path.join(tmpdir(), "write-gate-"));
+		const file = path.join(directory, "fixture.ts");
+		try {
+			writeFileSync(file, fixture);
+			const program = createAnalysisProgram([file]);
+			found = new Map(
+				sourceFile(program, file)
+					.statements.filter(ts.isVariableStatement)
+					.flatMap((statement) => [...statement.declarationList.declarations])
+					.map((declaration) => [
+						declaration.name.getText(),
+						findUngatedWrites(program, declaration.initializer!).length > 0,
+					]),
+			);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	}, 120_000);
+
+	test.each([
+		"behindIf",
+		"behindElse",
+		"behindAnd",
+		"behindReturn",
+		"behindDryRun",
+		"behindHelper",
+		"args",
+	])("accepts %s", (name) => {
+		expect(found.get(name)).toBe(false);
+	});
+
+	test.each([
+		"plain",
+		"ignoresLive",
+		"wrongWay",
+		"behindOr",
+		"warnsOnly",
+		"onByDefault",
+		"alwaysLive",
+		"otherFlag",
+		"helperOpened",
+		"inCallback",
+		"byName",
+		"rawRequest",
+		"addsFlag",
+		"addsMode",
+	])("reports %s", (name) => {
+		expect(found.get(name)).toBe(true);
+	});
+});
+
+function filesIn(directory: string, extension: string): string[] {
+	if (!existsSync(directory)) return [];
+	return readdirSync(directory)
+		.filter((file) => file.endsWith(extension))
+		.map((file) => `${directory}/${file}`);
+}
+
+function sourceFile(program: ts.Program, file: string): ts.SourceFile {
+	const source = program.getSourceFile(path.resolve(file));
+	if (!source) throw new Error(`${file} is not part of the program`);
+	return source;
+}
+
+function registeredCommands(
+	commands: CliCommandDefinition[],
+	parents: string[] = [],
+): Array<{ path: string; command: CliCommandDefinition }> {
+	return commands.flatMap((command) => {
+		const names = [...parents, command.name];
+		return [
+			...(command.run ? [{ path: names.join(" "), command }] : []),
+			...registeredCommands(command.subcommands ?? [], names),
+		];
+	});
+}
+
+/** The `run` function of each command, by command path, as written. */
+function readRegistryHandlers(
+	registry: ts.SourceFile,
+): Map<string, ts.Expression> {
+	const handlers = new Map<string, ts.Expression>();
+	const list = registry.statements
+		.filter(ts.isVariableStatement)
+		.flatMap((statement) => [...statement.declarationList.declarations])
+		.find((declaration) => declaration.name.getText() === "cliRegistry");
+	readList(list?.initializer, []);
+	return handlers;
+
+	function readList(node: ts.Expression | undefined, parents: string[]): void {
+		if (!node || !ts.isArrayLiteralExpression(node)) return;
+		for (const element of node.elements) {
+			let name: ts.Expression | undefined;
+			let subcommands: ts.Expression | undefined;
+			let run: ts.Expression | undefined;
+			if (ts.isCallExpression(element)) {
+				name = element.arguments[0];
+				if (element.expression.getText() === "buildFamily") {
+					subcommands = element.arguments[2];
+				} else {
+					run = element.arguments[3];
+				}
+			} else if (ts.isObjectLiteralExpression(element)) {
+				name = valueOf(element, "name");
+				subcommands = valueOf(element, "subcommands");
+				run = valueOf(element, "run");
+			}
+			if (!name || !ts.isStringLiteral(name)) continue;
+			const names = [...parents, name.text];
+			if (run) handlers.set(names.join(" "), run);
+			readList(subcommands, names);
+		}
+	}
+
+	function valueOf(
+		node: ts.ObjectLiteralExpression,
+		name: string,
+	): ts.Expression | undefined {
+		return node.properties
+			.filter(ts.isPropertyAssignment)
+			.find((property) => property.name.getText() === name)?.initializer;
+	}
+}

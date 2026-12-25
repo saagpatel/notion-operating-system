@@ -145,7 +145,6 @@ These scripts are intentionally left outside the shared CLI in Phase 6. They may
 - `validate-local-portfolio-native-dashboards`
 - `webhook-shadow-server`
 - `portfolio-audit:generate`
-- `portfolio-audit:publish-notion`
 
 The clearest internal-only legacy utilities are now quarantined under:
 

@@ -71,6 +71,9 @@ provider, scheduler, or human acceptance.
   preview with `--destination` and `--file`, pass `--dry-run`. Omitting the
   mode is also a dry run; only `--live` writes. Portfolio syncs default to dry-run and
   action-runner uses `--mode live`.
+- README `Safety Defaults` lists every command that can write without `--live`.
+  `tests/write-gate.test.ts` fails when another one appears; add the gate rather
+  than an exception. Never put `--live` into an npm script.
 - Explicit publish `--dry-run` overrides request-file mode. Do not combine it
   with `--live`. A request file that names a live write is refused until `--live`
   confirms it; `--live` never turns a dry-run request into a live one.

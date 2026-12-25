@@ -237,11 +237,13 @@ export async function runExternalSignalSyncCommand(
 		shouldEvaluatePortfolioSections,
 		shouldPersistMetrics,
 	} = writePlan;
+	const provider = options.provider ?? "all";
+	const providerConfig = await loadLocalPortfolioExternalSignalProviderConfig();
+	assertRequestedProviderEnabled(providerConfig.providers, provider);
 	const token = resolveRequiredNotionToken(
 		"NOTION_TOKEN is required for external signal sync",
 	);
 	const live = options.live ?? false;
-	const provider = options.provider ?? "all";
 	const today = options.today ?? losAngelesToday();
 	const weekStart = startOfWeekMonday(today);
 	const configPath =
@@ -258,7 +260,6 @@ export async function runExternalSignalSyncCommand(
 	}
 
 	const phase5 = requirePhase5ExternalSignals(config);
-	const providerConfig = await loadLocalPortfolioExternalSignalProviderConfig();
 	logLiveStage(live, "Starting external signal sync", {
 		provider,
 		writeScope,
@@ -2220,6 +2221,25 @@ export function selectEnabledProviders(
 	return providers.filter(
 		(provider) =>
 			provider.enabled && (requested === "all" || provider.key === requested),
+	);
+}
+
+/** A provider named on the command line must be one that runs. */
+export function assertRequestedProviderEnabled(
+	providers: ExternalSignalProviderPlan[],
+	requested: string,
+): void {
+	if (
+		requested === "all" ||
+		selectEnabledProviders(providers, requested).length > 0
+	) {
+		return;
+	}
+	const enabled = selectEnabledProviders(providers, "all").map(
+		(provider) => provider.key,
+	);
+	throw new AppError(
+		`Provider "${requested}" is switched off in the provider config, so there is nothing to sync for it. Providers that are on: ${enabled.join(", ") || "none"}.`,
 	);
 }
 
