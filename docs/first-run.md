@@ -4,7 +4,7 @@ This guide is the fast path for getting `Notion Operating System` working safely
 
 ## 1. Install
 
-Use Node.js 26.11.1 and npm 11.21.0, as pinned in `.node-version` and `package.json`.
+Use Node.js 26 (26.11.1 or later) and npm 11.21.0, as named in `.node-version` and `package.json`.
 
 ```bash
 npm ci
