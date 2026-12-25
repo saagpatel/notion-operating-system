@@ -47,7 +47,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          node --input-type=module -e 'import { readFileSync } from "node:fs"; const pkg = JSON.parse(readFileSync("package.json", "utf8")); const requestedVersion = process.argv[1]; if (pkg.version !== requestedVersion) { console.error("package.json version " + pkg.version + " does not match requested release " + requestedVersion); process.exit(1); }' "$RELEASE_VERSION"
+          node --input-type=module -e 'import { readFileSync } from "node:fs"; const pkg = JSON.parse(readFileSync("package.json", "utf8")); const requestedVersion = process.env.RELEASE_VERSION; if (pkg.version !== requestedVersion) { console.error("package.json version " + pkg.version + " does not match requested release " + requestedVersion); process.exit(1); }'
 
       - name: Run release preparation gate
         run: npm run release:prepare
