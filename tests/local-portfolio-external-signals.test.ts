@@ -66,6 +66,11 @@ describe("local portfolio external signals", () => {
 				(provider) => provider.key === "repo_auditor",
 			)?.enabled,
 		).toBe(false);
+		expect(
+			providerConfig.providers.find(
+				(provider) => provider.key === "notification_hub",
+			)?.enabled,
+		).toBe(false);
 		expect(viewPlan.collections).toHaveLength(4);
 	});
 
