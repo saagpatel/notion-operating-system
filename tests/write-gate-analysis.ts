@@ -75,6 +75,9 @@ export function findUngatedWrites(
 	const checker = program.getTypeChecker();
 	const writes: UngatedWrite[] = [];
 	const visited = new Set<string>();
+	// `dryRun` alone proves nothing: it is also off when nobody typed a flag. It
+	// counts only inside a call whose caller made it from `!live`.
+	let dryRunFromLive = false;
 
 	visitBody(entry, false, []);
 	return writes;
@@ -191,7 +194,7 @@ export function findUngatedWrites(
 				report(node, "gh call", via);
 			}
 			const opened = forced || callOpensLive(node);
-			follow(node.expression, opened, via);
+			insideCall(node, () => follow(node.expression, opened, via));
 			for (const argument of node.arguments ?? []) {
 				visit(argument, forced, via);
 			}
@@ -244,7 +247,7 @@ export function findUngatedWrites(
 			}
 			const body = functionBehind(declaration);
 			if (!body) continue;
-			const key = `${file.fileName}:${body.pos}:${forced}`;
+			const key = `${file.fileName}:${body.pos}:${forced}:${dryRunFromLive}`;
 			if (visited.has(key)) continue;
 			visited.add(key);
 			visitBody(body, forced, [...via, name]);
@@ -269,8 +272,15 @@ export function findUngatedWrites(
 			| ts.PropertyAccessExpression
 			| ts.ShorthandPropertyAssignment,
 	): ts.Declaration[] {
-		let symbol = ts.isShorthandPropertyAssignment(node)
-			? checker.getShorthandAssignmentValueSymbol(node)
+		// In `{ live }` the name stands for the property and for the value; the
+		// value is what counts.
+		const shorthand = ts.isShorthandPropertyAssignment(node)
+			? node
+			: ts.isShorthandPropertyAssignment(node.parent)
+				? node.parent
+				: undefined;
+		let symbol = shorthand
+			? checker.getShorthandAssignmentValueSymbol(shorthand)
 			: checker.getSymbolAtLocation(
 					ts.isPropertyAccessExpression(node) ? node.name : node,
 				);
@@ -310,6 +320,17 @@ export function findUngatedWrites(
 				default:
 					return false;
 			}
+		}
+		if (ts.isConditionalExpression(node)) {
+			// Every branch that can give `value` must prove it.
+			return [true, false].every((taken) => {
+				const branch = taken ? node.whenTrue : node.whenFalse;
+				return (
+					isLiteral(branch, !value) ||
+					meansLive(node.condition, taken) ||
+					meansLive(branch, value)
+				);
+			});
 		}
 		if (ts.isCallExpression(node)) return callMeansLive(node, value);
 		if (ts.isPropertyAccessExpression(node)) {
@@ -362,8 +383,31 @@ export function findUngatedWrites(
 			only !== undefined &&
 			ts.isReturnStatement(only) &&
 			only.expression !== undefined &&
-			meansLive(only.expression, value)
+			insideCall(call, () => meansLive(only.expression!, value))
 		);
+	}
+
+	/** Runs `search` in what `call` starts, knowing what it passes as dryRun. */
+	function insideCall<T>(
+		call: ts.CallExpression | ts.NewExpression,
+		search: () => T,
+	): T {
+		const before = dryRunFromLive;
+		const given = passedAs(call, ["dryRun"]);
+		dryRunFromLive =
+			given.length > 0 &&
+			given.every((value) => isLiteral(value, true) || meansLive(value, false));
+		try {
+			return search();
+		} finally {
+			dryRunFromLive = before;
+		}
+	}
+
+	function nameMeansLive(name: string, value: boolean): boolean {
+		return value
+			? name === "live" || name === "isLive"
+			: name === "dryRun" && dryRunFromLive;
 	}
 
 	/** `mode === "live"`, where that is the command's own gate. */
@@ -387,34 +431,38 @@ export function findUngatedWrites(
 
 	/** A call that turns live on without passing on the user's --live. */
 	function callOpensLive(call: ts.CallExpression | ts.NewExpression): boolean {
-		const parameters = checker.getResolvedSignature(call)?.parameters ?? [];
-		return (call.arguments ?? []).some(
-			(argument, index) =>
-				setsLive(parameters[index]?.name, argument) || objectSetsLive(argument),
+		return passedAs(call, ["live", "isLive"]).some(
+			(value) => !isLiteral(value, false) && !meansLive(value, true),
 		);
 	}
 
-	function setsLive(name: string | undefined, given: ts.Expression): boolean {
-		if (name !== "live" && name !== "isLive" && name !== "dryRun") return false;
-		const liveValue = name !== "dryRun";
-		return !isLiteral(given, !liveValue) && !meansLive(given, liveValue);
+	/** What `call` passes under one of `names`, by position or in an object. */
+	function passedAs(
+		call: ts.CallExpression | ts.NewExpression,
+		names: string[],
+	): ts.Expression[] {
+		const parameters = checker.getResolvedSignature(call)?.parameters ?? [];
+		return (call.arguments ?? []).flatMap((argument, index) =>
+			names.includes(parameters[index]?.name ?? "")
+				? [argument]
+				: propertiesNamed(argument, names),
+		);
 	}
 
-	function objectSetsLive(argument: ts.Expression): boolean {
+	function propertiesNamed(
+		argument: ts.Expression,
+		names: string[],
+	): ts.Expression[] {
 		const given = unwrap(argument);
 		const node = unwrap(initializerOf(given) ?? given);
-		if (!ts.isObjectLiteralExpression(node)) return false;
-		return node.properties.some((property) => {
+		if (!ts.isObjectLiteralExpression(node)) return [];
+		return node.properties.flatMap((property) => {
 			if (ts.isSpreadAssignment(property)) {
-				return objectSetsLive(property.expression);
+				return propertiesNamed(property.expression, names);
 			}
-			if (ts.isShorthandPropertyAssignment(property)) {
-				return setsLive(property.name.text, property.name);
-			}
-			return (
-				ts.isPropertyAssignment(property) &&
-				setsLive(property.name.getText(), property.initializer)
-			);
+			if (!names.includes(property.name?.getText() ?? "")) return [];
+			if (ts.isShorthandPropertyAssignment(property)) return [property.name];
+			return ts.isPropertyAssignment(property) ? [property.initializer] : [];
 		});
 	}
 
@@ -439,10 +487,6 @@ export function findUngatedWrites(
 			)
 		);
 	}
-}
-
-function nameMeansLive(name: string, value: boolean): boolean {
-	return value ? name === "live" || name === "isLive" : name === "dryRun";
 }
 
 function isLiteral(expression: ts.Expression, value: boolean): boolean {

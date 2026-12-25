@@ -68,7 +68,13 @@ export async function runPublishCommand(options: {
 	const api = notionToken ? new DirectNotionClient(notionToken, logger) : null;
 	const publisher = new Publisher(api, logger);
 
-	const summary = await publisher.publish(destination, request);
+	// Taken from the flag itself, so that nothing in the file can turn it on.
+	const live = wantsLive && (options.live ?? false);
+	const summary = await publisher.publish(destination, {
+		...request,
+		live,
+		dryRun: !live,
+	});
 	await logger.info("publish_complete", {
 		destinationAlias: summary.destinationAlias,
 		dryRun: summary.dryRun,

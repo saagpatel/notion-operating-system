@@ -220,7 +220,9 @@ export const behindIf = async (live: boolean) => { if (live) await write(); };
 export const behindElse = async (live: boolean) => { if (!live) { return; } else { await write(); } };
 export const behindAnd = async (live: boolean, more: boolean) => { if (more && live) await write(); };
 export const behindReturn = async (options: { live?: boolean }) => sync({ live: options.live });
-export const behindDryRun = async (dryRun: boolean) => { if (dryRun) return; await write(); };
+async function byDryRun(options: { dryRun: boolean }) { if (options.dryRun) return; await write(); }
+export const dryRunFromLive = async (live: boolean) => byDryRun({ dryRun: !live });
+export const dryRunByName = async (live: boolean) => { const dryRun = !live; await byDryRun({ dryRun }); };
 export const behindHelper = async (live: boolean) => { if (mayWrite({ live })) await write(); };
 export const args = (live: boolean) => ["sync", ...(live ? ["--live"] : [])];
 export const ghReads = () => { run("gh", ["repo", "list", "me"]); run("gh", ["api", "repos/a/b/readme", "-H", "x"]); };
@@ -248,6 +250,11 @@ export const ghWrites = () => run("gh", ["issue", "create"]);
 export const ghApiWrites = () => run("gh", ["api", "repos/a/b/issues", "-f", "title=x"]);
 export const ghUnknown = (args: string[]) => run("gh", args);
 export const putsFlagFirst = () => { const args = ["sync"]; args.unshift("--live"); return args; };
+export const dryRunAlone = async (options: { dryRun?: boolean }) => { if (options.dryRun) return; await write(); };
+export const dryRunPassedOn = async (options: { dryRun: boolean }) => byDryRun({ dryRun: options.dryRun });
+export const dryRunHandedOver = async (options: { dryRun: boolean }) => byDryRun(options);
+export const shorthandLive = async (options: { force?: boolean }) => { const live = options.force === true; await sync({ live }); };
+export const shorthandDryRun = async (options: { force?: boolean }) => { const dryRun = !options.force; await byDryRun({ dryRun }); };
 export const addsMode = () => ["runner", "--mode", "live"];
 `;
 	let found: Map<string, boolean>;
@@ -277,7 +284,8 @@ export const addsMode = () => ["runner", "--mode", "live"];
 		"behindElse",
 		"behindAnd",
 		"behindReturn",
-		"behindDryRun",
+		"dryRunFromLive",
+		"dryRunByName",
 		"behindHelper",
 		"args",
 		"ghReads",
@@ -307,6 +315,11 @@ export const addsMode = () => ["runner", "--mode", "live"];
 		"ghApiWrites",
 		"ghUnknown",
 		"putsFlagFirst",
+		"dryRunAlone",
+		"dryRunPassedOn",
+		"dryRunHandedOver",
+		"shorthandLive",
+		"shorthandDryRun",
 	])("reports %s", (name) => {
 		expect(found.get(name)).toBe(true);
 	});
