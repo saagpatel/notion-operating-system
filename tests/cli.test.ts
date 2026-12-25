@@ -564,7 +564,7 @@ describe("cli smoke tests", () => {
 		},
 	);
 
-	test.each([{ live: true }, { live: true, dryRun: true }, { dryRun: false }])(
+	test.each([{ live: true }, { live: true, dryRun: false }, { dryRun: false }])(
 		"refuses a live request file without --live and writes nothing: %j",
 		async (mode) => {
 			const fixture = await createPublishFixture(mode);
@@ -575,6 +575,21 @@ describe("cli smoke tests", () => {
 
 			expect(result.exitCode).toBe(1);
 			expect(result.stderr).toContain("Add --live to confirm it");
+			expect(fixture.writer).not.toHaveBeenCalled();
+		},
+	);
+
+	test.each([{ flags: [] }, { flags: ["--live"] }])(
+		"refuses a request file that sets both modes: $flags",
+		async ({ flags }) => {
+			const fixture = await createPublishFixture({ live: true, dryRun: true });
+			const result = await runCliForTest(
+				["publish", "--request", fixture.requestPath, ...flags],
+				fixture.options,
+			);
+
+			expect(result.exitCode).toBe(1);
+			expect(result.stderr).toContain("sets both live and dryRun");
 			expect(fixture.writer).not.toHaveBeenCalled();
 		},
 	);
