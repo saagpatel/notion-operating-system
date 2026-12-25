@@ -342,7 +342,7 @@ credentials, call Notion, or provide scheduler proof.
 | `VERCEL_TOKEN` | For Vercel signals and governed Vercel actions | Vercel API token |
 | `VERCEL_WEBHOOK_SECRET` | Optional | Signature verification for Vercel webhook deliveries |
 | `GOOGLE_CALENDAR_TOKEN` | Optional | Credential reference for the disabled Calendar provider |
-| `NOTIFICATION_HUB_LOG_PATH` | Optional | Override the local event log used by the Notification Hub signal provider |
+| `NOTIFICATION_HUB_LOG_PATH` | Optional | Retired. The Notification Hub provider is disabled and nothing posts events; the variable only points a re-enabled provider at an old event log |
 | `GITHUB_BREAK_GLASS_TOKEN`, `VERCEL_BREAK_GLASS_TOKEN` | Optional | Audit-only credential references for emergency policies |
 | `NOTION_PROFILE` | Optional | Select a workspace profile |
 | `NOTION_ENV_FILE` | Optional | Absolute path to a private, owner-controlled env file |
