@@ -142,7 +142,7 @@ export const cliRegistry: CliCommandDefinition[] = [
 			{
 				name: "live",
 				description:
-					"Write to Notion without a request file; conflicts with --dry-run. Never the default.",
+					"Required for every write to Notion; conflicts with --dry-run. With a request file it confirms a live request and never turns a dry run into one.",
 				type: "boolean",
 			},
 			{

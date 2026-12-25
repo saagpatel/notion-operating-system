@@ -50,6 +50,19 @@ export async function runPublishCommand(options: {
 		request.live = false;
 	}
 
+	if (request.live && request.dryRun) {
+		throw new AppError(
+			"This request file sets both live and dryRun. Remove one, or add --dry-run to preview it.",
+		);
+	}
+	// A request file may name a live write, but only --live on the command line confirms it.
+	const wantsLive = request.live || request.dryRun === false;
+	if (wantsLive && !options.live) {
+		throw new AppError(
+			"This request file asks for a live write. Add --live to confirm it, or --dry-run to preview it.",
+		);
+	}
+
 	const destination = registry.getDestination(request.destinationAlias);
 	const notionToken = context.runtimeConfig.notion.token;
 	const api = notionToken ? new DirectNotionClient(notionToken, logger) : null;

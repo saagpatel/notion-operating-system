@@ -556,17 +556,49 @@ describe("cli smoke tests", () => {
 		},
 	);
 
-	test.each([
-		{ mode: { live: true, dryRun: true }, dryRun: false },
-		{ mode: { dryRun: false }, dryRun: false },
-		{ mode: { dryRun: true }, dryRun: true },
-		{ mode: {}, dryRun: true },
-	])(
-		"preserves request-file mode without CLI flags: %j",
-		async ({ mode, dryRun }) => {
+	test.each([{ live: true }, { live: true, dryRun: false }, { dryRun: false }])(
+		"refuses a live request file without --live and writes nothing: %j",
+		async (mode) => {
 			const fixture = await createPublishFixture(mode);
 			const result = await runCliForTest(
 				["publish", "--request", fixture.requestPath],
+				fixture.options,
+			);
+
+			expect(result.exitCode).toBe(1);
+			expect(result.stderr).toContain("Add --live to confirm it");
+			expect(fixture.writer).not.toHaveBeenCalled();
+		},
+	);
+
+	test.each([{ flags: [] }, { flags: ["--live"] }])(
+		"refuses a request file that sets both modes: $flags",
+		async ({ flags }) => {
+			const fixture = await createPublishFixture({ live: true, dryRun: true });
+			const result = await runCliForTest(
+				["publish", "--request", fixture.requestPath, ...flags],
+				fixture.options,
+			);
+
+			expect(result.exitCode).toBe(1);
+			expect(result.stderr).toContain("sets both live and dryRun");
+			expect(fixture.writer).not.toHaveBeenCalled();
+		},
+	);
+
+	test.each([
+		{ mode: { live: true }, flags: ["--live"], dryRun: false },
+		{ mode: { dryRun: false }, flags: ["--live"], dryRun: false },
+		{ mode: { dryRun: true }, flags: [], dryRun: true },
+		{ mode: { dryRun: true }, flags: ["--live"], dryRun: true },
+		{ mode: {}, flags: [], dryRun: true },
+		{ mode: {}, flags: ["--live"], dryRun: true },
+	])(
+		"keeps request-file mode when it is confirmed or a dry run: %j",
+		async ({ mode, flags, dryRun }) => {
+			const fixture = await createPublishFixture(mode);
+			const result = await runCliForTest(
+				["publish", "--request", fixture.requestPath, ...flags],
 				fixture.options,
 			);
 
