@@ -23,7 +23,7 @@ import {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const patchDir = path.join(root, "tests", "mutations");
 // Every phase runs in a copy of these files, never in the checkout.
-const FILES = listRepoFiles(root);
+let files = [];
 const CONCURRENCY = Number(process.env.MUTATION_CONCURRENCY ?? 4);
 
 // patch name -> [test file, words from the name of the test that must fail]
@@ -71,7 +71,7 @@ const MUTATIONS = {
 };
 
 async function inCopy(use) {
-	const dir = makeCopy(root, FILES);
+	const dir = makeCopy(root, files);
 	try {
 		return await use(dir);
 	} finally {
@@ -135,6 +135,11 @@ async function main() {
 	const names = Object.keys(MUTATIONS).filter(
 		(name) => filters.length === 0 || filters.some((f) => name.startsWith(f)),
 	);
+	const unknown = filters.filter((f) => !names.some((n) => n.startsWith(f)));
+	if (unknown.length > 0) {
+		console.error(`no patch starts with: ${unknown.join(", ")}`);
+		process.exit(2);
+	}
 	const onDisk = readdirSync(patchDir)
 		.filter((f) => f.endsWith(".patch"))
 		.map((f) => f.replace(/\.patch$/, ""));
@@ -146,9 +151,11 @@ async function main() {
 		process.exit(2);
 	}
 
+	files = listRepoFiles(root);
+
 	// The same tests must be green with nothing removed.
-	const files = [...new Set(names.map((n) => MUTATIONS[n][0]))];
-	const baseline = await inCopy((dir) => vitest(files, dir));
+	const guards = [...new Set(names.map((n) => MUTATIONS[n][0]))];
+	const baseline = await inCopy((dir) => vitest(guards, dir));
 	if (baseline.code !== 0) {
 		console.error(`baseline is not green:\n${baseline.out.slice(-2000)}`);
 		process.exit(2);

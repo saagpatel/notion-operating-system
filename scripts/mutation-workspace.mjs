@@ -1,6 +1,6 @@
-// A copy of the repo that cannot hold a credential, and a child environment that
-// cannot load one. Notion code reads a `.env` from its working folder, and Node can
-// preload one through NODE_OPTIONS, so stripping token variables is not enough.
+// A copy of the repo for running tests with a check removed, and a child environment
+// without the caller's settings. Notion code reads a `.env` from its working folder, and
+// Node can preload one through NODE_OPTIONS, so stripping token variables is not enough.
 
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -9,6 +9,7 @@ import {
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
 	symlinkSync,
@@ -16,30 +17,60 @@ import {
 import os from "node:os";
 import path from "node:path";
 
-const KEY_FILE =
-	/^(\.env(\..+)?|\.npmrc|\.netrc|id_[a-z0-9]+|.+\.(pem|key|p8|p12|mobileprovision))$/i;
+/** Names under which env files, sign-ins and private keys are usually kept. */
+const KEY_FILE = new RegExp(
+	[
+		"\\.env.*",
+		".+\\.env",
+		"[._](npmrc|pypirc|netrc|pgpass)",
+		"\\.git-credentials",
+		"(credentials?|secrets?)(\\.(json|ya?ml|toml|ini|txt))?",
+		"id_(rsa|dsa|ecdsa|ed25519)(_sk)?",
+		".+\\.(pem|key|p8|p12|pfx|jks|keystore|kdbx|ppk|mobileprovision)",
+	]
+		.map((name) => `^${name}$`)
+		.join("|"),
+	"i",
+);
 
-/** A plain file without a key's name. A link could bring in what it points to. */
-function mayCopy(root, file) {
+/** A plain file at its own place, without a key's name. */
+function mayCopy(root, realRoot, file) {
 	const name = path.basename(file);
 	if (name !== ".env.example" && KEY_FILE.test(name)) return false;
-	const entry = lstatSync(path.join(root, file), { throwIfNoEntry: false });
-	return entry?.isFile() ?? false;
+	const entry = path.join(root, file);
+	if (!lstatSync(entry, { throwIfNoEntry: false })?.isFile()) return false;
+	// A link anywhere above it would bring in what lies behind that link.
+	return realpathSync(entry) === path.join(realRoot, file);
 }
 
-/** The files Git tracks or would add, without env files, key files and links. */
-export function listRepoFiles(root) {
-	const listed = spawnSync(
-		"git",
-		["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-		{ cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-	);
+function gitFiles(root, ...args) {
+	const listed = spawnSync("git", ["ls-files", "-z", ...args], {
+		cwd: root,
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+	});
 	if (listed.status !== 0) {
 		throw new Error(`cannot list the repo's files: ${listed.stderr}`);
 	}
-	return listed.stdout
-		.split("\0")
-		.filter((file) => file && mayCopy(root, file));
+	return listed.stdout.split("\0").filter(Boolean);
+}
+
+/** Tracked files, and new ones only where code and tests live. */
+export function listRepoFiles(root) {
+	const realRoot = realpathSync(root);
+	const files = [
+		...gitFiles(root, "--cached"),
+		...gitFiles(
+			root,
+			"--others",
+			"--exclude-standard",
+			"--",
+			"src",
+			"tests",
+			"scripts",
+		),
+	];
+	return [...new Set(files)].filter((file) => mayCopy(root, realRoot, file));
 }
 
 /** Returns the new folder. The caller deletes it. */
@@ -51,8 +82,20 @@ export function makeCopy(root, files) {
 		copyFileSync(path.join(root, file), target);
 	}
 	mkdirSync(path.join(dir, "logs"), { recursive: true });
-	symlinkSync(path.join(root, "node_modules"), path.join(dir, "node_modules"));
+	linkPackages(path.join(root, "node_modules"), path.join(dir, "node_modules"));
 	return dir;
+}
+
+/** A folder of its own with a link per package, so that caches stay in the copy. */
+function linkPackages(from, to) {
+	mkdirSync(to, { recursive: true });
+	for (const name of readdirSync(from)) {
+		if (name.startsWith("@")) {
+			linkPackages(path.join(from, name), path.join(to, name));
+		} else if (!name.startsWith(".") || name === ".bin") {
+			symlinkSync(path.join(from, name), path.join(to, name));
+		}
+	}
 }
 
 /** Only what the local toolchain needs. Everything else stays behind unnamed. */
