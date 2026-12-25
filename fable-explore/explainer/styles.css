@@ -680,3 +680,10 @@ body {
     transition: top 640ms ease;
   }
 }
+
+/* --- phones: 44px touch targets, readable small text --- */
+.explainer-lede { margin: 0 0 20px; font-size: 1.05rem; }
+.explainer-noscript { margin: 0 0 20px; }
+.button, .toggle, .prediction-button, .field-line, .field-chip, .act-tab { min-height: 44px; }
+.toggle-controls input[type="range"] { min-height: 44px; }
+.act-tab span { font-size: 0.8rem; }
