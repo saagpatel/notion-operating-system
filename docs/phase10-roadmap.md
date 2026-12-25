@@ -14,7 +14,7 @@ What is now true:
 - `notification-hub` is intentionally project-only in v1 and skips null or unmatched project events with counted notes
 - `GithubRepoAuditor` resolves projects through active GitHub source identifiers first, then project-title fallback
 - both were proven in sandbox live mode on 2026-04-17 with real `External Signal Events` and `External Signal Sync Runs` writes
-- both providers have since been retired: they are switched off in the config, their source rows are paused, and their historical events stay readable
+- both providers have since been retired: they are switched off in the config, and their source seeds there are paused. A source row in Notion may still say Active; it is not polled while its provider is off. Historical events stay readable
 - the bridge-db sync and its commands have since been removed, because nothing used them
 
 What remains open from the old Phase 10C framing:
