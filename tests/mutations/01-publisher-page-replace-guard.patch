@@ -1,0 +1,11 @@
+diff --git a/src/publishing/publisher.ts b/src/publishing/publisher.ts
+index f8a895c..e955c72 100644
+--- a/src/publishing/publisher.ts
++++ b/src/publishing/publisher.ts
+@@ -257,5 +257,5 @@ export class Publisher {
+ 
+ 		if (destination.mode === "replace_full_content") {
+-			if (!destination.safeDefaults.allowDeletingContent) {
++			if (false && !destination.safeDefaults.allowDeletingContent) {
+ 				const previous = await liveApi.readPageMarkdown(targetPage.id);
+ 				assertSafeReplacement(previous.markdown, parsedBody);

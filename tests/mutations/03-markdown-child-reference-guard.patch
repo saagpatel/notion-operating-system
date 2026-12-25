@@ -1,0 +1,11 @@
+diff --git a/src/utils/markdown.ts b/src/utils/markdown.ts
+index b785212..243c0b0 100644
+--- a/src/utils/markdown.ts
++++ b/src/utils/markdown.ts
+@@ -63,5 +63,5 @@ export function assertSafeReplacement(
+ 		(ref) => !nextMarkdown.includes(ref),
+ 	);
+-	if (removed.length > 0) {
++	if (removed.length > 99999) {
+ 		throw new AppError(
+ 			"Refusing to replace page content because child page or database references would be removed while allowDeletingContent=false",
