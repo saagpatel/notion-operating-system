@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const bridgeSyncMocks = vi.hoisted(() => {
 	const session = {
@@ -181,6 +181,10 @@ function resetBridgeSyncMocks(): void {
 	// No pre-existing Sync Key match by default — every row looks new (P1).
 	bridgeSyncMocks.queryDataSourcePages.mockResolvedValue({ results: [] });
 }
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
 	resetBridgeSyncMocks();
@@ -651,7 +655,9 @@ describe("runBridgeDbSyncCommand receipt-backed shipped rows", () => {
 	});
 
 	test("does not post an event to the retired notification service", async () => {
-		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		// Every client is mocked here, so any request at all is a leftover post.
+		const fetchStub = vi.fn(async () => new Response(null, { status: 204 }));
+		vi.stubGlobal("fetch", fetchStub);
 		bridgeSyncMocks.session.getShippedEvents.mockResolvedValue([
 			baseRow({
 				id: 99,
@@ -662,11 +668,7 @@ describe("runBridgeDbSyncCommand receipt-backed shipped rows", () => {
 
 		await runBridgeDbSyncCommand({ live: false });
 
-		expect(fetchSpy).not.toHaveBeenCalledWith(
-			expect.stringContaining("127.0.0.1:9199"),
-			expect.anything(),
-		);
-		fetchSpy.mockRestore();
+		expect(fetchStub).not.toHaveBeenCalled();
 	});
 });
 
