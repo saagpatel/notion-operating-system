@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const bridgeSyncMocks = vi.hoisted(() => {
 	const session = {
@@ -71,10 +71,6 @@ vi.mock("../src/notion/bridge-db-mcp-client.js", () => ({
 	},
 }));
 
-vi.mock("../src/utils/notification-hub.js", () => ({
-	postNotificationHubEvent: vi.fn(),
-}));
-
 import {
 	assertDataSourceSchemaProperties,
 	type BridgeDbRow,
@@ -84,7 +80,6 @@ import {
 	buildTagProperty,
 	runBridgeDbSyncCommand,
 } from "../src/notion/bridge-db-sync.js";
-import { postNotificationHubEvent } from "../src/utils/notification-hub.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -186,6 +181,10 @@ function resetBridgeSyncMocks(): void {
 	// No pre-existing Sync Key match by default — every row looks new (P1).
 	bridgeSyncMocks.queryDataSourcePages.mockResolvedValue({ results: [] });
 }
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
 	resetBridgeSyncMocks();
@@ -655,7 +654,10 @@ describe("runBridgeDbSyncCommand receipt-backed shipped rows", () => {
 		expect(bridgeSyncMocks.createPageWithMarkdown).not.toHaveBeenCalled();
 	});
 
-	test("escalates to warn and reports the unrouted count when a row matches no project (F9)", async () => {
+	test("does not post an event to the retired notification service", async () => {
+		// Every client is mocked here, so any request at all is a leftover post.
+		const fetchStub = vi.fn(async () => new Response(null, { status: 204 }));
+		vi.stubGlobal("fetch", fetchStub);
 		bridgeSyncMocks.session.getShippedEvents.mockResolvedValue([
 			baseRow({
 				id: 99,
@@ -666,13 +668,7 @@ describe("runBridgeDbSyncCommand receipt-backed shipped rows", () => {
 
 		await runBridgeDbSyncCommand({ live: false });
 
-		expect(vi.mocked(postNotificationHubEvent)).toHaveBeenCalledWith(
-			expect.objectContaining({
-				source: "notion-os",
-				level: "warn",
-				body: expect.stringContaining("1 unrouted"),
-			}),
-		);
+		expect(fetchStub).not.toHaveBeenCalled();
 	});
 });
 

@@ -17,7 +17,6 @@ import {
 	normalizeMarkdown,
 	normalizePageBodyMarkdown,
 } from "../utils/markdown.js";
-import { postNotificationHubEvent } from "../utils/notification-hub.js";
 import { normalizeNotionId } from "../utils/notion-id.js";
 import {
 	isMarkdownPatchTransportError,
@@ -1177,12 +1176,6 @@ export async function runExternalSignalSyncCommand(
 			evaluatedProjectCount,
 		},
 	});
-	postNotificationHubEvent({
-		source: "notion-os",
-		level: contract.status === "failed" ? "warn" : "info",
-		title: "external-signal-sync complete",
-		body: `${live ? "Live" : "Dry-run"} [${provider}]: ${contract.summaryCounts.createdEventCount ?? 0} events, ${contract.summaryCounts.syncedSourceCount ?? 0} sources synced, ${contract.summaryCounts.targetProjectCount ?? 0} projects`,
-	});
 	console.log(JSON.stringify(output, null, 2));
 }
 
@@ -2215,6 +2208,21 @@ export function deriveExternalSignalSyncFailureCategories(
 	return categories.size > 0 ? [...categories] : undefined;
 }
 
+/**
+ * The providers one run may use. A provider that is switched off in the config
+ * never runs, neither in a full run nor when it is named, and no matter which
+ * source rows are active in Notion.
+ */
+export function selectEnabledProviders(
+	providers: ExternalSignalProviderPlan[],
+	requested: string,
+): ExternalSignalProviderPlan[] {
+	return providers.filter(
+		(provider) =>
+			provider.enabled && (requested === "all" || provider.key === requested),
+	);
+}
+
 export async function syncProviders(input: {
 	flags: {
 		provider: "github" | "vercel" | "notification_hub" | "repo_auditor" | "all";
@@ -2235,13 +2243,10 @@ export async function syncProviders(input: {
 	maxEventsPerSource?: number;
 	watermarks?: SignalWatermark[];
 }): Promise<ProviderSyncResult[]> {
-	const selectedProviders =
-		input.flags.provider === "all"
-			? input.providers.filter((provider) => provider.enabled)
-			: input.providers.filter(
-					(provider) =>
-						provider.enabled && provider.key === input.flags.provider,
-				);
+	const selectedProviders = selectEnabledProviders(
+		input.providers,
+		input.flags.provider,
+	);
 
 	const results: ProviderSyncResult[] = [];
 	for (const provider of selectedProviders) {
