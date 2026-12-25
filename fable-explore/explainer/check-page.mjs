@@ -1,8 +1,9 @@
-// Plays the page itself with a keyboard, in a real browser. Compile first, then:
+// Plays the page itself in a real browser and answers by keyboard. Compile first, then:
 //
 //   node check-page.mjs [path to a playwright index.mjs]
 //
-// The repository does not depend on Playwright. Without it this check says so and stops.
+// The repository does not depend on Playwright. Without it this check says so and stops;
+// a path that does not work fails.
 // Set CHROMIUM to use a test Chromium that is already installed.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -12,6 +13,10 @@ let chromium;
 try {
   ({ chromium } = await import(process.argv[2] ? pathToFileURL(process.argv[2]).href : "playwright"));
 } catch {
+  if (process.argv[2]) {
+    console.log("FAIL: no Playwright at the path you gave");
+    process.exit(1);
+  }
   console.log("SKIP: Playwright is not installed here; pass the path to its index.mjs");
   process.exit(0);
 }
