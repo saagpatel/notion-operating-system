@@ -13,7 +13,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import { loadLocalPortfolioControlTowerConfig } from "../src/notion/local-portfolio-control-tower.js";
 import {
@@ -144,6 +144,35 @@ describe("project snapshot provenance", () => {
 			expect(authority.contentSha256).toBe(truthSha);
 			expect(authority.byTitle.get("Generated Project")).toBe("active-product");
 		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
+	test("ignores the retired generation root variable", async () => {
+		const root = await mkdtemp(
+			path.join(os.tmpdir(), "notion-portfolio-retired-root-"),
+		);
+		try {
+			await writePortfolioGenerationFixture(root);
+			vi.stubEnv("HOME", path.join(root, "empty-home"));
+			vi.stubEnv("PORTFOLIO_GENERATION_ROOT", undefined);
+			vi.stubEnv("PERSONAL_OPS_PORTFOLIO_GENERATION_ROOT", root);
+			vi.resetModules();
+			const snapshot = await import("../src/notion/export-project-snapshot.js");
+			const reader = await import("../src/portfolio-generation-reader.js");
+			const legacyPath = path.join(root, "legacy.json");
+			await writeFile(
+				legacyPath,
+				JSON.stringify({ generated_at: "legacy", projects: [] }),
+			);
+			expect(
+				(await reader.readPortfolioTruth({ legacyPath })).authoritative,
+			).toBe(false);
+			await expect(
+				snapshot.loadPortfolioAttentionAuthority(legacyPath),
+			).rejects.toThrow(/pointer is required/);
+		} finally {
+			vi.unstubAllEnvs();
 			await rm(root, { recursive: true, force: true });
 		}
 	});
