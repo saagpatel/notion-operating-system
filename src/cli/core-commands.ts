@@ -38,7 +38,8 @@ export async function runPublishCommand(options: {
 		: PublishRequestSchema.parse({
 				destinationAlias: options.destination,
 				inputFile: options.file,
-				dryRun: options.live ? false : (options.dryRun ?? true),
+				// Live needs an explicit --live. No mode at all is a dry run.
+				dryRun: !options.live,
 				live: options.live,
 				titleOverride: options.title,
 				propertyOverrides: parsePropertyOverrides(options.property),
