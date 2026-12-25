@@ -1,8 +1,9 @@
-export function listRepoFiles(root: string): string[];
-export function makeCopy(
+export function gitEnv(more?: Record<string, string>): Record<string, string>;
+export function lastCommit(root: string): { commit: string; clean: boolean };
+export function copyCommit(
 	root: string,
-	files: string[],
-	within?: string,
+	commit: string,
+	within: string,
 ): string;
 export function childEnv(
 	dir: string,
@@ -17,4 +18,8 @@ export function statusOf(
 	fullName: string,
 ): string;
 export function removeCopy(dir: string): void;
-export function startRun(): { folder: string; children: Set<unknown> };
+export function endGroup(child: { pid?: number | undefined }): void;
+export function startRun(): {
+	folder: string;
+	children: Set<{ pid?: number | undefined }>;
+};

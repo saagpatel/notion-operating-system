@@ -15,8 +15,9 @@ import { fileURLToPath } from "node:url";
 import {
 	applyOnce,
 	childEnv,
-	listRepoFiles,
-	makeCopy,
+	copyCommit,
+	endGroup,
+	lastCommit,
 	newReportPath,
 	removeCopy,
 	startRun,
@@ -25,10 +26,8 @@ import {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const patchFolder = path.join("tests", "mutations");
-// One copy of the checkout, taken before any test runs. Every phase runs in a copy of
-// that snapshot, so an edit during the run changes nothing.
-let snapshot = "";
-let files = [];
+// Every phase runs in a copy of this commit. Uncommitted changes are not tested.
+let commit = "";
 let run;
 const CONCURRENCY = Number(process.env.MUTATION_CONCURRENCY ?? 4);
 
@@ -77,7 +76,7 @@ const MUTATIONS = {
 };
 
 async function inCopy(use) {
-	const dir = makeCopy(snapshot, files, run.folder);
+	const dir = copyCommit(root, commit, run.folder);
 	try {
 		return await use(dir);
 	} finally {
@@ -105,6 +104,8 @@ function vitest(args, cwd) {
 		child.stdout.on("data", (d) => (out += d));
 		child.stderr.on("data", (d) => (out += d));
 		child.on("close", (code) => {
+			// A test may have started something that outlives Vitest.
+			endGroup(child);
 			run.children.delete(child);
 			resolve({ code, out });
 		});
@@ -115,7 +116,7 @@ async function mutate(name) {
 	const [file, guard] = MUTATIONS[name];
 	return inCopy(async (dir) => {
 		const problem = applyOnce(
-			path.join(snapshot, patchFolder, `${name}.patch`),
+			path.join(dir, patchFolder, `${name}.patch`),
 			dir,
 		);
 		if (problem) return { name, state: "ERROR", detail: problem };
@@ -125,12 +126,17 @@ async function mutate(name) {
 			dir,
 		);
 		const status = statusOf(report, dir, file, guard);
-		if (status === "failed") {
+		// 1 is Vitest's own way of saying that tests failed. A killed run has no code.
+		if (status === "failed" && code === 1) {
 			return { name, state: "CAUGHT", detail: `by "${guard}"` };
 		}
 		return code === 0 && status === "passed"
 			? { name, state: "SURVIVED", detail: "all guarding tests still pass" }
-			: { name, state: "ERROR", detail: `"${guard}" did not fail: ${status}` };
+			: {
+					name,
+					state: "ERROR",
+					detail: `"${guard}": ${status}, Vitest ended with ${code}`,
+				};
 	});
 }
 
@@ -148,28 +154,28 @@ async function main() {
 		console.error(`no patch starts with: ${unknown.join(", ")}`);
 		process.exit(2);
 	}
-	const onDisk = readdirSync(path.join(root, patchFolder))
-		.filter((f) => f.endsWith(".patch"))
-		.map((f) => f.replace(/\.patch$/, ""));
-	const listed = Object.keys(MUTATIONS);
-	const unlisted = [
-		...onDisk.filter((n) => !listed.includes(n)),
-		...listed.filter((n) => !onDisk.includes(n)),
-	];
-	if (unlisted.length > 0) {
-		console.error(
-			`patch files and the table in this script disagree: ${unlisted.join(", ")}`,
-		);
-		process.exit(2);
-	}
-
 	run = startRun();
-	files = listRepoFiles(root);
-	snapshot = makeCopy(root, files, run.folder);
+	const last = lastCommit(root);
+	commit = last.commit;
+	console.log(
+		`testing commit ${commit.slice(0, 7)}${last.clean ? "" : ", WITHOUT the uncommitted changes"}`,
+	);
 
 	// The same tests must be green with nothing removed, each named one among them.
 	const guards = [...new Set(names.map((n) => MUTATIONS[n][0]))];
 	const problem = await inCopy(async (dir) => {
+		const onDisk = readdirSync(path.join(dir, patchFolder))
+			.filter((f) => f.endsWith(".patch"))
+			.map((f) => f.replace(/\.patch$/, ""));
+		const listed = Object.keys(MUTATIONS);
+		const unlisted = [
+			...onDisk.filter((n) => !listed.includes(n)),
+			...listed.filter((n) => !onDisk.includes(n)),
+		];
+		if (unlisted.length > 0) {
+			return `patch files and the table in this script disagree: ${unlisted.join(", ")}`;
+		}
+
 		const report = newReportPath(dir);
 		const { code, out } = await vitest(
 			[
@@ -188,7 +194,7 @@ async function main() {
 			.join("\n");
 	});
 	if (problem) {
-		console.error(`baseline is not green:\n${problem}`);
+		console.error(`cannot start:\n${problem}`);
 		process.exit(2);
 	}
 
