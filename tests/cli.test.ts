@@ -585,6 +585,33 @@ describe("cli smoke tests", () => {
 		},
 	);
 
+	test.each([
+		{ flags: [], dryRun: true },
+		{ flags: ["--dry-run"], dryRun: true },
+		{ flags: ["--live"], dryRun: false },
+	])(
+		"publishes a file live only with an explicit --live: $flags",
+		async ({ flags, dryRun }) => {
+			const fixture = await createPublishFixture({});
+			const result = await runCliForTest(
+				[
+					"publish",
+					"--destination",
+					"weekly_reviews",
+					"--file",
+					fixture.inputPath,
+					...flags,
+				],
+				fixture.options,
+			);
+
+			expect(result.exitCode).toBe(0);
+			expect(result.stderr).toBe("");
+			expect(JSON.parse(result.stdout).dryRun).toBe(dryRun);
+			expect(fixture.writer).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+		},
+	);
+
 	test.each([false, true])(
 		"rejects conflicting publish mode flags (request file: %s)",
 		async (useRequest) => {
