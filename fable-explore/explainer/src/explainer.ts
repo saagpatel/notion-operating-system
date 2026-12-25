@@ -643,11 +643,35 @@ export function isIdle(state: SimState): boolean {
   return state.operations.length === 0 && state.packets.length === 0;
 }
 
-/** The answer to a prediction shows once the pass it started has settled. Nothing the reader changes
- * afterwards can take it away. In Acts 1 and 3 that pass must also bring the receipt home. */
-export function answerReady(state: SimState, picked: string | undefined): boolean {
-  if (!picked || !isIdle(state)) return false;
-  return state.act === 1 || state.act === 3 ? state.outbox[0]?.receipt !== undefined : true;
+/** Lets a pass run to its end at once. */
+function settleNow(state: SimState): SimState {
+  let next = state;
+  for (let tick = 0; tick < 500 && !isIdle(next); tick += 1) next = step(next, next.lastTick + 1);
+  return next;
+}
+
+/** The scene each question is about. What the reader tried before is set aside, so that the
+ * question, the pass and the answer always speak of the same thing. */
+export function predictionScene(act: ActId): SimState {
+  if (act === 1 || act === 3) return settleNow(beginSync(setDropOneAck(createFocusedState(act), true)));
+  const start = createInitialState(act);
+  if (act === 4) return setAct4Obstacle(start, "firewallBlocks", true);
+  if (act === 5) return settleNow(beginSync(handEditField(handEditField(start, "Queue"), "Freshness")));
+  return start;
+}
+
+/** What the record shows once a pass has settled, in the words the answers use. */
+export function outcomeOf(state: SimState): string {
+  const pages = state.remote.length;
+  if (state.act === 1 || state.act === 3) return pages === 1 ? "one page" : pages === 2 ? "two pages" : `${pages} pages`;
+  if (state.act === 2) return state.fields.find((field) => field.remote !== field.local)?.name ?? "none of them";
+  if (state.act === 4) return state.ladder.failed.length > 0 ? "try a blunter write shape" : "nothing; the page was already right";
+  if (state.act === 5) {
+    if (!state.dryRun.complete || state.dryRun.failures > 0) return "nothing";
+    const written = state.dryRun.drifted.filter((name) => state.fields.some((field) => field.name === name && field.remote === field.local));
+    return written.length === 2 ? "the two drifted fields" : `${written.length} drifted fields`;
+  }
+  return duplicateRemoteIds(state).size > 0 ? "duplicates" : "zero";
 }
 
 /** What a writer's badge says, read from the fields themselves. */
@@ -705,6 +729,7 @@ if (typeof document !== "undefined") {
   let beat = 0;
   let state = createInitialState(activeAct);
   let selectedPrediction: string | undefined;
+  let outcome: string | undefined; // read from the record when the pass settles, then kept
   let lastFrame = 0;
   let draggedField: FieldName | undefined;
   const packetNodes = new Map<string, HTMLElement>();
@@ -714,7 +739,14 @@ if (typeof document !== "undefined") {
     return state.remote.length === 1 && !state.outbox[0]?.receipt && isIdle(state);
   }
 
-  const revealReady = (): boolean => answerReady(state, selectedPrediction);
+  const revealReady = (): boolean => outcome !== undefined;
+  // While a question is open only the answers work, so nothing can change what it asks about.
+  const questionOpen = (): boolean => beat === 2 && !revealReady();
+
+  function clearGuess(): void {
+    selectedPrediction = undefined;
+    outcome = undefined;
+  }
 
   // Every render writes its parts again. Leaving a part alone when nothing in it changed keeps
   // keyboard focus, and keeps a screen reader from hearing the same words on every tick.
@@ -740,14 +772,15 @@ if (typeof document !== "undefined") {
     activeAct = act;
     beat = 0;
     state = createInitialState(act);
-    selectedPrediction = undefined;
+    clearGuess();
     clearWire();
     render();
   }
 
   function resetForBeat(): void {
-    selectedPrediction = undefined;
-    if (activeAct === 1 || activeAct === 3) state = beat === 0 ? createInitialState(activeAct) : createFocusedState(activeAct);
+    clearGuess();
+    if (beat === 0) state = createInitialState(activeAct);
+    else if (activeAct === 1 || activeAct === 3) state = createFocusedState(activeAct);
     clearWire();
   }
 
@@ -757,12 +790,19 @@ if (typeof document !== "undefined") {
       resetForBeat();
     } else if (beat === 1 && readyForNext()) {
       beat = 2;
-      selectedPrediction = undefined;
+      clearGuess();
+      state = predictionScene(activeAct);
+      clearWire();
     } else if (beat === 2 && revealReady()) {
       beat = 0;
       resetForBeat();
     }
     render();
+    // The button that was just pressed may have nothing to do now. Go to what comes next.
+    if (nextButton.disabled) {
+      const next = beat === 2 ? prediction.querySelector<HTMLElement>("[data-answer]") : beat === 1 ? toggleControls.querySelector<HTMLElement>("[data-toggle]") : syncButton;
+      next?.focus({ preventScroll: true });
+    }
   }
 
   function choosePrediction(answer: string): void {
@@ -862,7 +902,7 @@ function renderProjects(): void {
     let local = "";
     let remote = "";
     if (activeAct === 2) {
-      const busy = !isIdle(state);
+      const busy = !isIdle(state) || questionOpen();
       const lane = (writer: WriterId, badge: string): string => `<div class="writer-lane${writer === "manual" ? " manual-lane" : ""}" data-writer="${writer}"><strong>${writer}</strong><span class="writer-badge ${badge}">${writer === "manual" ? "✍ " : ""}${ownedBy(state, writer)}</span></div>`;
       const chip = (field: FieldState): string => field.owner === "manual"
         ? `<div class="field-chip manual"><strong>${field.name}</strong><span>a person's field; it stays put</span></div>`
@@ -876,7 +916,7 @@ function renderProjects(): void {
     }
     if (activeAct === 5) {
       local = `<p class="hand-edit-hint">hand-edit any REMOTE field; Notes is unowned</p>`;
-      remote = `<div class="field-table editable-fields"><strong>REMOTE fields · click to hand-edit</strong>${state.fields.map((field) => `<button class="field-line ${field.status}" type="button" data-edit-field="${field.name}"><span>${field.name}</span><span>${field.remote}</span><em>${field.owner === "manual" ? "unowned" : field.status}</em></button>`).join("")}</div><div class="dry-status">${state.dryRun.complete ? `${state.dryRun.clean} clean · ${state.dryRun.drifted.length} drift${state.dryRun.failures ? " · 1 read failed" : ""}` : "dry run not started"}</div>`;
+      remote = `<div class="field-table editable-fields"><strong>REMOTE fields · click to hand-edit</strong>${state.fields.map((field) => `<button class="field-line ${field.status}" type="button" data-edit-field="${field.name}" ${questionOpen() ? "disabled" : ""}><span>${field.name}</span><span>${field.remote}</span><em>${field.owner === "manual" ? "unowned" : field.status}</em></button>`).join("")}</div><div class="dry-status">${state.dryRun.complete ? `${state.dryRun.clean} clean · ${state.dryRun.drifted.length} drift${state.dryRun.failures ? " · 1 read failed" : ""}` : "dry run not started"}</div>`;
     }
     if (activeAct === 6) {
       const duplicates = duplicateCount(state);
@@ -916,22 +956,23 @@ function renderProjects(): void {
 
   function renderToggles(): void {
     const controls: string[] = [];
-    if (activeAct === 1 || activeAct === 3) controls.push(`<button class="toggle" type="button" data-toggle="drop" aria-pressed="${state.toggles.dropOneAck}">✕ drop one ack</button>`);
+    const off = questionOpen() ? "disabled" : "";
+    if (activeAct === 1 || activeAct === 3) controls.push(`<button class="toggle" type="button" data-toggle="drop" aria-pressed="${state.toggles.dropOneAck}" ${off}>✕ drop one ack</button>`);
     if (activeAct === 3) {
-      controls.push(`<button class="toggle" type="button" data-toggle="duplicate" aria-pressed="${state.toggles.duplicateDelivery}">↯ duplicate delivery</button>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="duplicate" aria-pressed="${state.toggles.duplicateDelivery}" ${off}>↯ duplicate delivery</button>`);
       const canKill = state.operations.some((operation) => operation.stage === "sendAck" || operation.stage === "ackArrived");
-      controls.push(`<button class="toggle kill" type="button" data-toggle="kill" ${canKill ? "" : "disabled"}>✕ kill process mid-write</button>`);
+      controls.push(`<button class="toggle kill" type="button" data-toggle="kill" ${canKill && !off ? "" : "disabled"}>✕ kill process mid-write</button>`);
     }
     if (activeAct === 4) {
-      controls.push(`<button class="toggle" type="button" data-toggle="markers" aria-pressed="${state.toggles.markersCorrupted}">markers corrupted</button>`);
-      controls.push(`<button class="toggle" type="button" data-toggle="firewall" aria-pressed="${state.toggles.firewallBlocks}">firewall blocks the patch</button>`);
-      controls.push(`<button class="toggle" type="button" data-toggle="transport" aria-pressed="${state.toggles.transportError}">transport error</button>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="markers" aria-pressed="${state.toggles.markersCorrupted}" ${off}>markers corrupted</button>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="firewall" aria-pressed="${state.toggles.firewallBlocks}" ${off}>firewall blocks the patch</button>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="transport" aria-pressed="${state.toggles.transportError}" ${off}>transport error</button>`);
     }
-    if (activeAct === 5) controls.push(`<button class="toggle" type="button" data-toggle="read" aria-pressed="${state.toggles.readFailure}">make one read fail</button>`);
+    if (activeAct === 5) controls.push(`<button class="toggle" type="button" data-toggle="read" aria-pressed="${state.toggles.readFailure}" ${off}>make one read fail</button>`);
     if (activeAct === 6) {
-      controls.push(`<button class="toggle" type="button" data-toggle="rename" aria-pressed="${state.toggles.renameRemote}">rename remote page</button>`);
-      controls.push(`<button class="toggle" type="button" data-toggle="chaos" aria-pressed="${state.toggles.chaos}">CHAOS</button>`);
-      controls.push(`<label class="burst-control">event burst <input type="range" min="1" max="20" value="${state.burstSize}" data-burst /></label>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="rename" aria-pressed="${state.toggles.renameRemote}" ${off}>rename remote page</button>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="chaos" aria-pressed="${state.toggles.chaos}" ${off}>CHAOS</button>`);
+      controls.push(`<label class="burst-control">event burst <input type="range" min="1" max="20" value="${state.burstSize}" data-burst ${off} /></label>`);
     }
     if (!fill(toggleControls, controls.join(""))) return;
     toggleControls.querySelectorAll<HTMLButtonElement>("button[data-toggle]").forEach((button) => {
@@ -962,15 +1003,6 @@ function renderProjects(): void {
     return ["duplicates", "zero", "unrouted"];
   }
 
-  function correctPrediction(): string {
-    if (activeAct === 1) return "two pages";
-    if (activeAct === 3) return "one page";
-    if (activeAct === 2) return "none of them";
-    if (activeAct === 4) return "try a blunter write shape";
-    if (activeAct === 5) return "the two drifted fields";
-    return "zero";
-  }
-
   function renderNarrative(): void {
     narrative.classList.toggle("act-three", activeAct === 3);
     const prompt = ACTS[activeAct].predictBeat;
@@ -997,8 +1029,8 @@ function renderProjects(): void {
     const showReveal = isPredictionBeat && revealReady();
     reveal.hidden = !showReveal;
     if (showReveal) {
-      const correct = selectedPrediction === correctPrediction();
-      if (activeAct === 1) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "The record says two pages."}</strong> ${duplicateCount(state) > 0 ? "⚠ duplicate remains flagged on REMOTE." : ""}</p><p>"The write succeeded. Only the <em>receipt</em> was lost. The tool couldn't tell the difference, so it lied by repetition."</p>`);
+      const correct = selectedPrediction === outcome;
+      if (activeAct === 1) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : `The record says ${outcome}.`}</strong> ${duplicateCount(state) > 0 ? "⚠ duplicate remains flagged on REMOTE." : ""}</p><p>"The write succeeded. Only the <em>receipt</em> was lost. The tool couldn't tell the difference, so it lied by repetition."</p>`);
       else if (activeAct === 3) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "The key check converges to one page."}</strong> The retry queried the key, found the existing page, and returned only a receipt. ✓ recovered</p><p>"You don't prevent the duplicate delivery. You make it converge."</p><p>"The receipt is the queue's proof it was drained — provenance pointing both directions."</p><p>"The real system shipped for months with rung 3 missing its key check. Here's the run that found it."</p>`);
       else if (activeAct === 2) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the owner badge decides."}</strong></p><p>"Concurrency control by org chart. Conflicts aren't resolved here. They're unemployable."</p>`);
       else if (activeAct === 4) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the ladder keeps descending."}</strong> The request wasn't wrong. It was <em>unpalatable</em>. Rung four exists because arguing with a firewall is not a strategy.</p><p>"Five ways to write one paragraph, tried politest-first. The ladder is what 'robust' actually looks like: not one perfect write, but a stack of acceptable ones."</p>`);
@@ -1029,13 +1061,20 @@ function renderProjects(): void {
     return undefined;
   }
 
+  // A run button switches off while its pass runs, which drops focus. Give it back afterwards.
+  let parked: HTMLButtonElement | undefined;
+
   function render(): void {
     const selector = focusSelector(document.activeElement);
+    parked = [syncButton, againButton].find((button) => button === document.activeElement) ?? parked;
     paint();
     if (selector && !document.activeElement?.matches(selector)) document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+    if (document.activeElement !== document.body && document.activeElement !== parked) parked = undefined;
+    if (parked && !parked.disabled && document.activeElement === document.body) parked.focus({ preventScroll: true });
   }
 
   function paint(): void {
+    if (selectedPrediction && !revealReady() && isIdle(state)) outcome = outcomeOf(state);
     tabs.forEach((tab, index) => tab.setAttribute("aria-pressed", String(activeAct === index + 1)));
     beatLabel.textContent = `ACT ${activeAct} · BEAT ${beat + 1} OF 3`;
     ruleLabel.textContent = ACTS[activeAct].subtitle;
@@ -1051,17 +1090,15 @@ function renderProjects(): void {
     const dryBlocked = activeAct === 5 && state.dryRun.complete && state.dryRun.failures > 0;
     syncButton.textContent = activeAct === 5 ? (state.dryRun.complete ? "▶ live run" : "▶ dry run") : activeAct === 2 ? "▶ run both writers" : activeAct === 4 ? "▶ run fallback ladder" : activeAct === 6 ? "▶ run burst" : "▶ run one sync pass";
     againButton.textContent = activeAct === 5 ? "⟳ dry run again" : "⟳ run again";
-    // After a guess the reader can still run again until the answer shows, for example when an
-    // injector ate the receipt it was waiting for.
-    const answered = beat === 2 && revealReady();
-    syncButton.disabled = inFlight || dryBlocked || answered;
-    againButton.disabled = inFlight || answered;
+    // In the last beat the answer starts the pass, so the run buttons wait.
+    syncButton.disabled = inFlight || dryBlocked || beat === 2;
+    againButton.disabled = inFlight || beat === 2;
   }
 
   tabs.forEach((tab, index) => tab.addEventListener("click", () => setAct((index + 1) as ActId)));
   syncButton.addEventListener("click", () => { state = beginSync(state); render(); });
   againButton.addEventListener("click", () => { state = beginSync(state); render(); });
-  resetButton.addEventListener("click", () => { state = createInitialState(activeAct); beat = 0; selectedPrediction = undefined; clearWire(); render(); });
+  resetButton.addEventListener("click", () => { state = createInitialState(activeAct); beat = 0; clearGuess(); clearWire(); render(); });
   nextButton.addEventListener("click", nextBeat);
 
   function frame(now: number): void {

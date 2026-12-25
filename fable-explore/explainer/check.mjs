@@ -14,7 +14,8 @@ import {
   isIdle,
   duplicateRemoteIds,
   moveFieldOwnership,
-  answerReady,
+  predictionScene,
+  outcomeOf,
   ownedBy,
 } from "./dist/explainer.js";
 
@@ -154,25 +155,27 @@ function droppedAckThenRetry(act) {
   if (!process.exitCode) console.log("PASS: Act 2 moves ownership only while idle, and never Notes");
 }
 
-// --- An answer, once shown, stays shown, whatever the reader changes next. ---
+// --- Every question has one scene, and the answer is read from the record that scene leaves. ---
 {
-  const change = {
-    2: (state) => moveFieldOwnership(state, "Queue", "signal-sync"),
-    4: (state) => setAct4Obstacle(state, "transportError", true),
-    5: (state) => handEditField(state, "Queue"),
-    6: (state) => setAct6Toggle(state, "chaos", true),
-  };
-  for (const [act, after] of Object.entries(change)) {
-    const started = beginSync(createInitialState(Number(act)));
-    assert(!answerReady(started, "a guess"), `Act ${act} showed the answer before the pass settled`);
-    const settled = settle(started);
-    assert(answerReady(settled, "a guess"), `Act ${act} never showed the answer`);
-    assert(answerReady(after(settled), "a guess"), `Act ${act} took the answer away after a change`);
-    assert(!answerReady(settled, undefined), `Act ${act} showed an answer nobody asked for`);
+  const answers = { 1: "two pages", 2: "none of them", 3: "one page", 4: "try a blunter write shape", 5: "the two drifted fields", 6: "zero" };
+  for (const [act, answer] of Object.entries(answers)) {
+    const scene = predictionScene(Number(act));
+    assert(isIdle(scene), `Act ${act} asks while its scene is still moving`);
+    const settled = settle(beginSync(scene));
+    assert(outcomeOf(settled) === answer, `Act ${act} expected "${answer}", the record says "${outcomeOf(settled)}"`);
+    if (act === "1") assert(settled.remote.length === 2, "Act 1 says two pages but REMOTE disagrees");
+    if (act === "5") {
+      const wrote = settled.fields.filter((field) => field.remote !== scene.fields.find((before) => before.name === field.name).remote).map((field) => field.name);
+      assert(wrote.join() === "Queue,Freshness", `Act 5 says two fields were written, the pass wrote ${wrote}`);
+    }
   }
-  const broken = settle(beginSync(setReadFailure(createInitialState(5), true)));
-  assert(answerReady(settle(beginSync(broken)), "a guess"), "Act 5 waits forever after a failed read");
-  if (!process.exitCode) console.log("PASS: every answer shows once its pass settles, and stays");
+  // The verdict follows the record, not the script.
+  const lostTwice = settle(beginSync(setDropOneAck(predictionScene(1), true)));
+  assert(outcomeOf(lostTwice) === "two pages" && !lostTwice.outbox[0].receipt, "Act 1 needs a receipt before it can count pages");
+  assert(outcomeOf(settle(beginSync(lostTwice))) === "3 pages", "Act 1 calls three pages something else");
+  const blocked = settle(beginSync(settle(beginSync(setReadFailure(handEditField(createInitialState(5), "Queue"), true)))));
+  assert(outcomeOf(blocked) === "nothing", `Act 5 graded a blocked live pass as "${outcomeOf(blocked)}"`);
+  if (!process.exitCode) console.log("PASS: every question has its own scene, and its answer comes from the record");
 }
 
 if (process.exitCode) console.error("one or more checks failed");
