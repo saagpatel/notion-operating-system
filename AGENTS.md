@@ -66,6 +66,7 @@ provider, scheduler, or human acceptance.
 
 ### Publishing and governed writes
 
+- Proof pictures and recordings use made-up data, never a real desktop, account or portfolio.
 - Dry-run first unless the user clearly asks for a live write. For a file
   preview with `--destination` and `--file`, pass `--dry-run`. Omitting the
   mode selects a live publish. Portfolio syncs default to dry-run and
