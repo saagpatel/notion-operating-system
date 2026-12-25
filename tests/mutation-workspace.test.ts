@@ -5,6 +5,7 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -13,7 +14,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import {
 	applyOnce,
@@ -21,10 +22,12 @@ import {
 	listRepoFiles,
 	makeCopy,
 	newReportPath,
+	statusOf,
 } from "../scripts/mutation-workspace.mjs";
 
 const made: string[] = [];
 afterEach(() => {
+	vi.unstubAllEnvs();
 	for (const dir of made.splice(0)) rmSync(dir, { recursive: true });
 });
 
@@ -108,6 +111,70 @@ describe("mutation workspace", () => {
 		mkdirSync(path.join(copy, "node_modules", ".vitest-cache"));
 		expect(existsSync(path.join(root, "node_modules/.vitest-cache"))).toBe(
 			false,
+		);
+	});
+
+	test("a folder that becomes a link after the listing is never copied", () => {
+		const root = mkdtempSync(path.join(os.tmpdir(), "mutation-race-"));
+		const elsewhere = mkdtempSync(path.join(os.tmpdir(), "mutation-other-"));
+		const temp = mkdtempSync(path.join(os.tmpdir(), "mutation-temp-"));
+		made.push(root, elsewhere, temp);
+		mkdirSync(path.join(root, "node_modules"));
+		mkdirSync(path.join(root, "src"));
+		writeFileSync(path.join(root, "src/a.ts"), "export {};\n");
+		writeFileSync(path.join(elsewhere, "a.ts"), "planted\n");
+		execFileSync("git", ["init", "-q"], { cwd: root });
+		const files = listRepoFiles(root);
+		expect(files).toEqual(["src/a.ts"]);
+
+		vi.stubEnv("TMPDIR", temp);
+		rmSync(path.join(root, "src"), { recursive: true });
+		symlinkSync(elsewhere, path.join(root, "src"));
+		expect(() => makeCopy(root, files)).toThrow("changed while it was copied");
+		symlinkSync(path.join(elsewhere, "a.ts"), path.join(root, "b.ts"));
+		expect(() => makeCopy(root, ["b.ts"])).toThrow("ELOOP");
+		// Nothing half built stays behind.
+		expect(readdirSync(temp)).toEqual([]);
+	});
+
+	test("git never listens to the caller's index or settings", () => {
+		const root = mkdtempSync(path.join(os.tmpdir(), "mutation-git-"));
+		made.push(root);
+		writeFileSync(path.join(root, "own.txt"), "own\n");
+		execFileSync("git", ["init", "-q"], { cwd: root });
+		execFileSync("git", ["add", "own.txt"], { cwd: root });
+		vi.stubEnv("GIT_INDEX_FILE", path.join(root, "no-such-index"));
+		vi.stubEnv("GIT_DIR", path.join(root, "no-such-repo"));
+		expect(listRepoFiles(root)).toEqual(["own.txt"]);
+	});
+
+	test("only the exact test in its own file counts", () => {
+		const root = mkdtempSync(path.join(os.tmpdir(), "mutation-status-"));
+		made.push(root);
+		const report = newReportPath(root);
+		const file = "tests/a.test.ts";
+		const status = (name: string, ...tests: [string, string][]) => {
+			const assertionResults = tests.map(([fullName, status]) => ({
+				fullName,
+				status,
+			}));
+			const result = {
+				name: path.join(realpathSync(root), name),
+				assertionResults,
+			};
+			writeFileSync(report, JSON.stringify({ testResults: [result] }));
+			return statusOf(report, root, file, "guards");
+		};
+		expect(statusOf(report, root, file, "guards")).toBe("no test report");
+		expect(status(file, ["guards", "passed"], ["also guards", "failed"])).toBe(
+			"passed",
+		);
+		expect(status(file, ["also guards", "failed"])).toBe("found 0 times");
+		expect(status("tests/b.test.ts", ["guards", "failed"])).toBe(
+			"found 0 times",
+		);
+		expect(status(file, ["guards", "failed"], ["guards", "failed"])).toBe(
+			"found 2 times",
 		);
 	});
 

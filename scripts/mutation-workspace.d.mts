@@ -6,3 +6,9 @@ export function childEnv(
 ): Record<string, string>;
 export function newReportPath(dir: string): string;
 export function applyOnce(patch: string, dir: string): string | undefined;
+export function statusOf(
+	report: string,
+	dir: string,
+	file: string,
+	fullName: string,
+): string;
