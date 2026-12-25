@@ -41,15 +41,19 @@ jobs:
         run: npm ci
 
       - name: Validate release version input
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          node --input-type=module -e 'import { readFileSync } from "node:fs"; const pkg = JSON.parse(readFileSync("package.json", "utf8")); const requestedVersion = process.argv[1]; if (pkg.version !== requestedVersion) { console.error("package.json version " + pkg.version + " does not match requested release " + requestedVersion); process.exit(1); }' "${{ inputs.version }}"
+          node --input-type=module -e 'import { readFileSync } from "node:fs"; const pkg = JSON.parse(readFileSync("package.json", "utf8")); const requestedVersion = process.argv[1]; if (pkg.version !== requestedVersion) { console.error("package.json version " + pkg.version + " does not match requested release " + requestedVersion); process.exit(1); }' "$RELEASE_VERSION"
 
       - name: Run release preparation gate
         run: npm run release:prepare
 
       - name: Prepare release metadata
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          TAG="v${{ inputs.version }}"
+          TAG="v${RELEASE_VERSION}"
           MANIFEST_PATH="tmp/release/pack-result.json"
           TARBALL_PATH="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const data = JSON.parse(readFileSync(process.argv[1], "utf8")); process.stdout.write(data.tarballPath);' "$MANIFEST_PATH")"
           CHECKSUM_PATH="${TARBALL_PATH}.sha256"
