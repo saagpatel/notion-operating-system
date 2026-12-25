@@ -137,6 +137,7 @@ function droppedAckThenRetry(act) {
   // The stylesheet marks the chosen act by the same attribute the page sets on it.
   const { readFileSync } = await import("node:fs");
   const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
+  for (const name of ["dist/explainer.js", "index.html"]) assert(!/\u2014|\\u2014|&mdash;|&#8212;|&#x2014;/i.test(read(name)), `${name} has an em dash`);
   const states = [...read("styles.css").matchAll(/\.act-tab\[([\w-]+)="true"\]/g)].map((match) => match[1]);
   const sets = read("src/explainer.ts").match(/tab\.setAttribute\("([\w-]+)"/)?.[1];
   const starts = read("index.html").match(/class="act-tab"[^>]*?([\w-]+)="true"/)?.[1];

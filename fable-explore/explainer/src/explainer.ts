@@ -1,5 +1,5 @@
 /**
- * One Writer, No Lies — deterministic explainer simulation.
+ * One Writer, No Lies: deterministic explainer simulation.
  *
  * The reducer owns causal state. Packet positions and CSS animation are
  * presentational only. Every act uses the same tick-driven operation queue;
@@ -52,7 +52,7 @@ export const ACTS: Record<ActId, ActConfig> = {
     label: "drift and dry run",
     subtitle: "read first · write only what drifted",
     rules: { queryBeforeWrite: true, idempotencyKeys: true, remoteDeduplicates: true },
-    predictBeat: "The live pass rewrites — (a) everything, (b) the two drifted fields, (c) the whole page?",
+    predictBeat: "What does the live pass rewrite: (a) everything, (b) the two drifted fields, (c) the whole page?",
   },
   6: {
     label: "chaos mode",
@@ -518,10 +518,10 @@ function advancePage(state: SimState, operation: Operation): SimState {
       const found = state.remote.find((remote) => remote.syncKey === row.syncKey);
       if (found) {
         const recovered = !row.receipt;
-        const text = recovered ? `row ${row.id}: key hit — recover by writing the receipt only` : `row ${row.id}: duplicate delivery bounced off key ${row.syncKey}`;
+        const text = recovered ? `row ${row.id}: key hit, so recover by writing the receipt only` : `row ${row.id}: duplicate delivery bounced off key ${row.syncKey}`;
         return queueReceipt(event(state, text), operation, found.id, recovered);
       }
-      return schedule(event(state, `row ${row.id}: key miss — create is allowed`), { ...operation, stage: "sendWrite", dueTick: state.lastTick });
+      return schedule(event(state, `row ${row.id}: key miss, so create is allowed`), { ...operation, stage: "sendWrite", dueTick: state.lastTick });
     }
     case "sendWrite": {
       const emitted = emitMotion(state, "write", row.id, 0, 1);
@@ -541,7 +541,7 @@ function advancePage(state: SimState, operation: Operation): SimState {
       const drop = state.toggles.dropOneAck;
       const emitted = emitMotion(state, "ack", row.id, 1, drop ? 0.5 : 0, drop);
       const afterToggle = drop ? { ...emitted.state, toggles: { ...emitted.state.toggles, dropOneAck: false } } : emitted.state;
-      return schedule(event(afterToggle, drop ? `row ${row.id}: receipt packet is crossing the wire — it will be lost` : `row ${row.id}: receipt packet sent`), { ...operation, stage: drop ? "ackLost" : "ackArrived", dueTick: state.lastTick + TRANSIT_TICKS, packetId: emitted.motionId });
+      return schedule(event(afterToggle, drop ? `row ${row.id}: receipt packet is crossing the wire. It will be lost` : `row ${row.id}: receipt packet sent`), { ...operation, stage: drop ? "ackLost" : "ackArrived", dueTick: state.lastTick + TRANSIT_TICKS, packetId: emitted.motionId });
     }
     case "ackLost":
       return event(removePacket(state, operation.packetId), `row ${row.id}: ✕ ack lost; the write landed but the receipt slot is still empty`);
@@ -1068,7 +1068,7 @@ function renderProjects(): void {
     if (showReveal) {
       const correct = selectedPrediction === outcome;
       if (activeAct === 1) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : `The record says ${outcome}.`}</strong> ${duplicateCount(state) > 0 ? "⚠ duplicate remains flagged on REMOTE." : ""}</p><p>"The write succeeded. Only the <em>receipt</em> was lost. The tool couldn't tell the difference, so it lied by repetition."</p>`);
-      else if (activeAct === 3) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "The key check converges to one page."}</strong> The retry queried the key, found the existing page, and returned only a receipt. ✓ recovered</p><p>"You don't prevent the duplicate delivery. You make it converge."</p><p>"The receipt is the queue's proof it was drained — provenance pointing both directions."</p><p>"The real build-log sync ran for months without this key check. Reading the code found the gap."</p>`);
+      else if (activeAct === 3) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "The key check converges to one page."}</strong> The retry queried the key, found the existing page, and returned only a receipt. ✓ recovered</p><p>"You don't prevent the duplicate delivery. You make it converge."</p><p>"The queue holds a receipt proving it was drained, pointing at the exact downstream artifact. Provenance in both directions."</p><p>"The real build-log sync ran for months without this key check. Reading the code found the gap."</p>`);
       else if (activeAct === 2) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the owner badge decides."}</strong></p><p>"Concurrency control by org chart. Conflicts aren't resolved here. They're unemployable."</p>`);
       else if (activeAct === 4) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the ladder keeps descending."}</strong> The request wasn't wrong. It was <em>unpalatable</em>. Rung four exists because arguing with a firewall is not a strategy.</p><p>"Five ways to write one paragraph, tried politest-first. The ladder is what 'robust' actually looks like: not one perfect write, but a stack of acceptable ones."</p>`);
       else if (activeAct === 5) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the dry run names the drift."}</strong></p><p>"Run the whole thing dry and you get the most useful report infrastructure can produce: a map of everywhere the view has stopped telling the truth."</p>`);
