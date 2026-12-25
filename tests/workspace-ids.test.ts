@@ -14,13 +14,6 @@ const fixture = {
 		intakeProjects: "35e04e4d-bcd8-45c0-b783-238edef210f7",
 		localProjects: "7858b551-4ce9-4bc3-ad1d-07b187d7117b",
 	},
-	operationalAliases: [
-		{
-			repoKey: "claude-md-lint",
-			targetTitle: "Machine Audits",
-			relationProperty: "Project",
-		},
-	],
 	canonicalSupportPageIds: {
 		"tool:ollama": "326c21f1-caf0-81f6-8558-ef78d04f60cb",
 	},
@@ -52,7 +45,6 @@ describe("WorkspaceIds", () => {
 		expect(workspaceIds.getDataSource("localProjects")).toBe(
 			fixture.dataSources.localProjects,
 		);
-		expect(workspaceIds.operationalAliases).toEqual(fixture.operationalAliases);
 		expect(workspaceIds.canonicalSupportPageIds.get("tool:ollama")).toBe(
 			fixture.canonicalSupportPageIds["tool:ollama"],
 		);
@@ -95,33 +87,6 @@ describe("WorkspaceIds", () => {
 		expect(workspaceIds.getDataSource("localProjects")).toBe(
 			"7858b551-4ce9-4bc3-ad1d-07b187d7117b",
 		);
-		expect(workspaceIds.operationalAliases).toEqual([
-			{
-				repoKey: "claude-md-lint",
-				targetTitle: "Machine Audits",
-				relationProperty: "Project",
-			},
-			{
-				repoKey: "operator-os-docs",
-				targetTitle: "Machine Audits",
-				relationProperty: "Project",
-			},
-			{
-				repoKey: "portfolio-docs-agent-contract-lane",
-				targetTitle: "Machine Audits",
-				relationProperty: "Project",
-			},
-			{
-				repoKey: "portfolio-dep-security",
-				targetTitle: "GitHub Repo Auditor",
-				relationProperty: "Local Project",
-			},
-			{
-				repoKey: "portfoliocommandcenter",
-				targetTitle: "GitHub Repo Auditor",
-				relationProperty: "Local Project",
-			},
-		]);
 		expect(workspaceIds.canonicalSupportPageIds.get("tool:ollama")).toBe(
 			"326c21f1-caf0-81f6-8558-ef78d04f60cb",
 		);

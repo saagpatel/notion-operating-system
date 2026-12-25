@@ -78,7 +78,7 @@ This repo is a working “Notion Operating System” in `~/Projects/Notion`. The
 1. Re-ground from `HANDOFF.md`, `docs/notion-roadmap.md`, and `docs/script-surface-classification.md`.
 2. Choose the next explicit Phase 10 implementation slice now that the sandbox rehearsal lane is healthy again.
    The best current candidate is no longer `notification-hub` or `GithubRepoAuditor`; those are already proven in sandbox live mode.
-   Choose either `bridge-db` completion or the next packet follow-through cleanup batch on top of the proven adapters.
+   Choose the next packet follow-through cleanup batch. The `bridge-db` sync has been removed.
 3. Treat the sandbox GitHub lane, orphan packet structure, and approval-backed orphan flow as already-proven foundations unless a new bug appears.
 4. The `notification-hub` and `repo-auditor` adapters are retired. Their code still reads historical events:
    - both use global local-provider source rows
