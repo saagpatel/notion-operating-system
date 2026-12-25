@@ -928,6 +928,7 @@ function renderProjects(): void {
         chip.addEventListener("dragstart", () => { draggedField = chip.dataset.field as FieldName; });
         // Phones cannot drag and keyboards cannot either: a tap or Enter hands the field to the other writer.
         const handOver = (): void => {
+          if (questionOpen()) return;
           const field = state.fields.find((candidate) => candidate.name === chip.dataset.field);
           if (!field) return;
           state = moveFieldOwnership(state, field.name, field.owner === "control-tower" ? "signal-sync" : "control-tower");
@@ -943,7 +944,7 @@ function renderProjects(): void {
         lane.addEventListener("drop", (dropEvent) => {
           dropEvent.preventDefault();
           const owner = lane.dataset.writer;
-          if (draggedField && (owner === "control-tower" || owner === "signal-sync")) state = moveFieldOwnership(state, draggedField, owner);
+          if (!questionOpen() && draggedField && (owner === "control-tower" || owner === "signal-sync")) state = moveFieldOwnership(state, draggedField, owner);
           draggedField = undefined;
           render();
         });
@@ -1016,7 +1017,7 @@ function renderProjects(): void {
             ? (beat === 0 ? "The most common outcome is the boring one; say so." : prompt)
             : activeAct === 5
               ? (beat === 0 ? "hand-edit two fields, then run dry." : prompt)
-              : "Rent the view. Own the truth.";
+              : (beat === 2 ? prompt : "Rent the view. Own the truth.");
     beatCopy.textContent = copy;
     const isPredictionBeat = beat === 2;
     prediction.hidden = !isPredictionBeat;

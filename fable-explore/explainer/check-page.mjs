@@ -40,7 +40,7 @@ const check = (ok, message) => {
 const focused = (page) => page.evaluate(() => document.activeElement?.getAttribute("data-answer") ?? document.activeElement?.id ?? "");
 
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url);
@@ -61,10 +61,30 @@ try {
     const name = await answer.getAttribute("data-answer");
     check((await focused(page)) === name, `Act ${act}: the keyboard is taken to the first answer`);
     check((await page.locator("#toggle-controls :enabled, [data-edit-field]:enabled, #sync-button:enabled, #again-button:enabled").count()) === 0, `Act ${act}: only the answers work while the question is open`);
+    // Press everything else while the question is open. None of it may change what is asked.
+    const seen = () => page.evaluate(() => [...document.querySelectorAll("#simulation .panels, #toggle-controls, #event-log")].map((part) => part.innerHTML).join("|"));
+    const before = await seen();
+    await page.evaluate(() => {
+      for (const part of document.querySelectorAll("#simulation [data-field], #simulation [data-writer], #simulation [data-edit-field], #toggle-controls button, #toggle-controls input, #sync-button, #again-button")) {
+        part.click();
+        for (const key of ["Enter", " "]) part.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      }
+      for (const chip of document.querySelectorAll("[data-field]")) {
+        for (const writer of ["control-tower", "signal-sync"]) {
+          chip.dispatchEvent(new DragEvent("dragstart", { bubbles: true }));
+          document.querySelector(`[data-writer="${writer}"]`).dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true }));
+        }
+      }
+    });
+    if (act === 2) await page.locator('[data-field="Queue"]').tap({ force: true });
+    check((await seen()) === before, `Act ${act}: nothing but an answer changes the open question`);
+    check((await page.locator("#beat-copy").textContent()).includes("?"), `Act ${act}: the question is on the page`);
+    await answer.focus();
     await page.keyboard.press("Enter");
     const after = await focused(page);
     await page.locator("#reveal").waitFor({ state: "visible", timeout: 20000 });
     check(after === name && (await focused(page)) === name, `Act ${act}: Enter answers and the focus stays on "${name}"`);
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Act ${act}: nothing runs off a phone screen`);
     if (act === 2) {
       const chip = page.locator('[data-field="Queue"]');
       await chip.focus();
@@ -76,6 +96,26 @@ try {
       check((await page.locator("#beat-label").textContent()).includes("BEAT 1"), "Act 2: the act starts again");
     }
   }
+  // The right answer is graded right in every act, even with everything else pressed first.
+  const answers = { 1: "two pages", 2: "none of them", 3: "one page", 4: "try a blunter write shape", 5: "the two drifted fields", 6: "zero" };
+  for (const [act, right] of Object.entries(answers)) {
+    await page.locator(`#act-${act}-tab`).click();
+    if (act === "1" || act === "3") {
+      await page.locator("#next-button").click();
+      await page.locator('[data-toggle="drop"]').click();
+    } else {
+      for (const toggle of await page.locator("#toggle-controls button").all()) await toggle.click();
+      if (act === "2") await page.locator('[data-field="Freshness"]').tap();
+      if (act === "5") for (const field of ["Review Date", "Notes"]) await page.locator(`[data-edit-field="${field}"]`).click();
+    }
+    await page.locator("#sync-button").click();
+    await page.locator("#next-button:enabled").click({ timeout: 15000 });
+    if (act !== "1" && act !== "3") await page.locator("#next-button:enabled").click({ timeout: 15000 });
+    await page.locator(`[data-answer="${right}"]`).click();
+    await page.locator("#reveal").waitFor({ state: "visible", timeout: 20000 });
+    check((await page.locator("#reveal").textContent()).includes("Correct."), `Act ${act}: "${right}" is right, whatever was tried before`);
+  }
+
   // The whole of act 2 by Tab, Shift+Tab and Enter alone, from the top of a fresh page.
   await page.reload();
   const seek = async (what, key = "Tab") => {
@@ -107,7 +147,6 @@ try {
   check(route.every(Boolean), `Act 2 from start to end by Tab, Shift+Tab and Enter (${route.map((ok) => (ok ? "ok" : "LOST")).join(", ")})`);
 
   check(errors.length === 0, `no page errors ${errors.join("; ")}`);
-  check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing runs off a phone screen");
 
   const plain = await browser.newPage({ javaScriptEnabled: false });
   await plain.goto(url);
