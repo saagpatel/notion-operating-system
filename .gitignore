@@ -13,8 +13,18 @@ logs/*.log
 .tmp/
 tmp/
 var/
-.claude/
+.claude/*
+!.claude/settings.json
 .serena/
 pnpm-lock.yaml
 pnpm-workspace.yaml
 CLAUDE.md.bak
+
+# Keys and signing files never belong in Git
+*.pem
+*.p12
+*.p8
+*.key
+id_ed25519
+*.mobileprovision
+!.env.example
