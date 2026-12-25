@@ -153,12 +153,9 @@
 		"governance:orphan-classify": "tsx src/cli.ts governance orphan-classify",
 		"governance:orphan-classify-create-packets": "tsx src/cli.ts governance orphan-classify --live --create-packets",
 		"control-tower:trend-analysis": "tsx src/cli.ts control-tower trend-analysis",
-		"control-tower:trend-analysis-live": "tsx src/cli.ts control-tower trend-analysis --live",
-		"bridge-db:sync": "tsx src/cli.ts bridge-db sync",
-		"bridge-db:status": "tsx src/cli.ts bridge-db status"
+		"control-tower:trend-analysis-live": "tsx src/cli.ts control-tower trend-analysis --live"
 	},
 	"dependencies": {
-		"@modelcontextprotocol/sdk": "1.32.2",
 		"@notionhq/client": "^5.30.0",
 		"dayjs": "1.11.21",
 		"dotenv": "^18.0.9",

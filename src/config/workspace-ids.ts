@@ -7,7 +7,6 @@ import { readJsonFile } from "../utils/files.js";
 
 export const DEFAULT_WORKSPACE_IDS_PATH = "./config/workspace-ids.json";
 
-const BuildLogProjectRelationSchema = z.enum(["Project", "Local Project"]);
 const SupportKindSchema = z.enum(["research", "skill", "tool"]);
 const WorkspaceIdsSchema = z.object({
 	version: z.literal(1),
@@ -16,13 +15,6 @@ const WorkspaceIdsSchema = z.object({
 		intakeProjects: z.string().uuid(),
 		localProjects: z.string().uuid(),
 	}),
-	operationalAliases: z.array(
-		z.object({
-			repoKey: z.string().min(1),
-			targetTitle: z.string().min(1),
-			relationProperty: BuildLogProjectRelationSchema,
-		}),
-	),
 	canonicalSupportPageIds: z.record(z.string(), z.string().uuid()),
 	canonicalToolPageIds: z.record(z.string(), z.string().uuid()),
 	forcedNearDuplicateMerges: z.array(
@@ -35,10 +27,6 @@ const WorkspaceIdsSchema = z.object({
 });
 
 type WorkspaceIdsConfig = z.infer<typeof WorkspaceIdsSchema>;
-export type BuildLogProjectRelation = z.infer<
-	typeof BuildLogProjectRelationSchema
->;
-export type OperationalAlias = WorkspaceIdsConfig["operationalAliases"][number];
 export type ForcedNearDuplicateMerge =
 	WorkspaceIdsConfig["forcedNearDuplicateMerges"][number];
 
@@ -71,10 +59,6 @@ export class WorkspaceIds {
 			);
 		}
 		return value;
-	}
-
-	public get operationalAliases(): OperationalAlias[] {
-		return this.config.operationalAliases;
 	}
 
 	public get canonicalSupportPageIds(): ReadonlyMap<string, string> {
