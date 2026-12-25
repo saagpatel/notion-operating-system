@@ -27,4 +27,3 @@ CLAUDE.md.bak
 *.key
 id_ed25519
 *.mobileprovision
-!.env.example

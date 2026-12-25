@@ -1,0 +1,11 @@
+diff --git a/src/notion/weekly-refresh.ts b/src/notion/weekly-refresh.ts
+index 1eb0e03..acba2f9 100644
+--- a/src/notion/weekly-refresh.ts
++++ b/src/notion/weekly-refresh.ts
+@@ -182,5 +182,5 @@ export async function runWeeklyRefreshCommand(
+ 		skip: flags.skip,
+ 	});
+-	if (flags.live && !flags.confirmFullLive) {
++	if (false && flags.live && !flags.confirmFullLive) {
+ 		throw new Error(
+ 			[

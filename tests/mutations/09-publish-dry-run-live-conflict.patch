@@ -1,0 +1,11 @@
+diff --git a/src/cli/core-commands.ts b/src/cli/core-commands.ts
+index 9e42ca4..df36041 100644
+--- a/src/cli/core-commands.ts
++++ b/src/cli/core-commands.ts
+@@ -25,5 +25,5 @@ export async function runPublishCommand(options: {
+ 	property?: string[];
+ }): Promise<void> {
+-	if (options.dryRun && options.live) {
++	if (false && options.dryRun && options.live) {
+ 		throw new AppError("--dry-run and --live cannot be used together");
+ 	}

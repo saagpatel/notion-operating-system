@@ -1,0 +1,11 @@
+diff --git a/src/internal/notion-maintenance/notion-hygiene-pass.ts b/src/internal/notion-maintenance/notion-hygiene-pass.ts
+index 980206c..84d5f8e 100644
+--- a/src/internal/notion-maintenance/notion-hygiene-pass.ts
++++ b/src/internal/notion-maintenance/notion-hygiene-pass.ts
+@@ -1375,5 +1375,5 @@ export async function performPortfolioHygieneEffect(input: {
+ 			api: input.api,
+ 		});
+-		if (currentPrestateDigest !== effect.payload.expected_prestate_digest) {
++		if (false && currentPrestateDigest !== effect.payload.expected_prestate_digest) {
+ 			throw new AppError(
+ 				`archive target ${effect.targetId} changed after plan approval`,
