@@ -107,7 +107,8 @@ make check
 This runs lint, format check, typecheck, all tests, build, and
 built/packed/Git-install CLI smoke checks without reinstalling the workspace or
 rewriting source/configuration. It requires `npm ci` first. `npm run verify`
-remains the typecheck/test/build/smoke lane. Install smokes create temporary
+remains the typecheck/test/build/smoke lane. It also runs `npm run mutation:check`,
+which tests the last commit and not your uncommitted changes. Install smokes create temporary
 consumers, install dependencies from the registry, and check exports/help; the
 Git install uses the local committed HEAD.
 The built CLI smoke runs in a synthetic workspace and ignores inherited Notion

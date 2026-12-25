@@ -1,0 +1,11 @@
+diff --git a/src/notion/weekly-refresh.ts b/src/notion/weekly-refresh.ts
+index 1eb0e03..4452f65 100644
+--- a/src/notion/weekly-refresh.ts
++++ b/src/notion/weekly-refresh.ts
+@@ -1023,5 +1023,5 @@ export function assertWeeklyLiveAuthorityBoundary(
+ 			(step.wouldChange || step.status === "drift"),
+ 	);
+-	if (supportDrift) {
++	if (false && supportDrift) {
+ 		throw new Error(
+ 			[

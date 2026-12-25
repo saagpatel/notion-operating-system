@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1247,6 +1247,51 @@ describe("external signal sync hardening", () => {
 
 		expect(result).toEqual([]);
 	});
+
+	test.each(["notification_hub", "all"] as const)(
+		"does not read the retired hub log for an active source (provider: %s)",
+		async (provider) => {
+			const config = JSON.parse(
+				await readFile(
+					new URL(
+						"../config/local-portfolio-external-signal-providers.json",
+						import.meta.url,
+					),
+					"utf8",
+				),
+			);
+			const configured = config.providers.find(
+				(entry: { key: string }) => entry.key === "notification_hub",
+			);
+			// The hub reader first asks its provider where the log is.
+			const askedForLog = vi.fn(() => "NOTIFICATION_HUB_LOG_PATH");
+			const run = (enabled: boolean) =>
+				syncProviders({
+					flags: { provider, live: false },
+					today: "2026-07-14",
+					phase5: { syncLimits: { maxEventsPerSource: 5 } } as never,
+					providers: [
+						Object.defineProperty({ ...configured, enabled }, "authEnvVar", {
+							get: askedForLog,
+						}),
+					],
+					sources: [notificationHubSource()],
+					eventKeySet: new Set(),
+				});
+
+			// The same active source reaches the hub reader only when the provider is on.
+			vi.stubEnv("NOTIFICATION_HUB_LOG_PATH", "/nonexistent/hub-events.jsonl");
+			try {
+				expect(configured.enabled).toBe(false);
+				expect(await run(configured.enabled)).toEqual([]);
+				expect(askedForLog).not.toHaveBeenCalled();
+				expect((await run(true))[0]?.notes[0]).toContain("log not found");
+				expect(askedForLog).toHaveBeenCalled();
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		},
+	);
 
 	test("classifies mixed-provider partial success with stable warning categories", () => {
 		const results: ProviderSyncResult[] = [

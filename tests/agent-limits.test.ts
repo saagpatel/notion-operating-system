@@ -27,6 +27,22 @@ describe("agent limits", () => {
 		expect(Object.keys(settings.permissions)).toEqual(["deny"]);
 	});
 
+	test("refuse env and key files, and reopen the example after that", () => {
+		// In this order: an exception counts only after the rule it reopens.
+		expect(
+			settings.permissions.deny.filter((rule) => rule.startsWith("Read(")),
+		).toEqual([
+			"Read(**/.env)",
+			"Read(**/.env.*)",
+			"Read(!**/.env.example)",
+			"Read(**/*.pem)",
+			"Read(**/*.key)",
+			"Read(**/*.p8)",
+			"Read(**/*.p12)",
+			"Read(~/.ssh/**)",
+		]);
+	});
+
 	test.each([
 		"gh release create v1",
 		"gh release edit v1 --draft=false",

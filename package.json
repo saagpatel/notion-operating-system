@@ -59,7 +59,8 @@
 		"sandbox:smoke": "node scripts/sandbox-smoke.mjs",
 		"pack:tarball": "node scripts/pack-release.mjs",
 		"smoke:packed-install": "node scripts/packed-install-smoke.mjs",
-		"verify": "npm run typecheck && npm test && npm run build && npm run smoke:built-cli && npm run smoke:packed-install && npm run smoke:git-install",
+		"mutation:check": "node scripts/mutation-check.mjs",
+		"verify": "npm run typecheck && npm test && npm run mutation:check && npm run build && npm run smoke:built-cli && npm run smoke:packed-install && npm run smoke:git-install",
 		"verify:fresh-clone": "node scripts/fresh-clone-verify.mjs",
 		"release:prepare": "npm run check && npm run pack:tarball",
 		"hooks:install": "node scripts/install-git-hooks.mjs",
@@ -152,12 +153,9 @@
 		"governance:orphan-classify": "tsx src/cli.ts governance orphan-classify",
 		"governance:orphan-classify-create-packets": "tsx src/cli.ts governance orphan-classify --live --create-packets",
 		"control-tower:trend-analysis": "tsx src/cli.ts control-tower trend-analysis",
-		"control-tower:trend-analysis-live": "tsx src/cli.ts control-tower trend-analysis --live",
-		"bridge-db:sync": "tsx src/cli.ts bridge-db sync",
-		"bridge-db:status": "tsx src/cli.ts bridge-db status"
+		"control-tower:trend-analysis-live": "tsx src/cli.ts control-tower trend-analysis --live"
 	},
 	"dependencies": {
-		"@modelcontextprotocol/sdk": "1.32.2",
 		"@notionhq/client": "^5.30.0",
 		"dayjs": "1.11.21",
 		"dotenv": "^18.0.9",
@@ -171,17 +169,18 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "10.0.1",
-		"@types/node": "^26.6.6",
+		"@types/node": "^26.6.12",
 		"@typescript/native": "npm:typescript@^7.0.2",
-		"esbuild": "0.28.1",
-		"eslint": "10.14.0",
+		"@vitest/coverage-v8": "5.1.2",
+		"esbuild": "0.28.2",
+		"eslint": "10.17.0",
 		"exceljs": "^4.4.0",
-		"globals": "17.13.0",
-		"prettier": "3.9.10",
-		"tsx": "^4.23.15",
+		"globals": "17.15.1",
+		"prettier": "3.10.3",
+		"tsx": "^4.23.16",
 		"typescript": "npm:@typescript/typescript6@6.0.2",
-		"typescript-eslint": "8.72.1",
-		"vitest": "5.0.5"
+		"typescript-eslint": "8.77.0",
+		"vitest": "5.1.2"
 	},
 	"overrides": {
 		"uuid": "11.1.1",
