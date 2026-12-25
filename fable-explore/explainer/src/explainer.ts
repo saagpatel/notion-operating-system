@@ -658,6 +658,10 @@ if (typeof document !== "undefined") {
     return element;
   };
 
+  // The page ships these parts hidden so that, with scripts off, a reader sees the text
+  // explanation instead of dead controls.
+  document.querySelectorAll<HTMLElement>("[data-needs-script]").forEach((element) => { element.hidden = false; });
+
   const tabs = ([1, 2, 3, 4, 5, 6] as ActId[]).map((act) => $<HTMLButtonElement>(`#act-${act}-tab`));
   const beatLabel = $("#beat-label");
   const ruleLabel = $("#rule-label");
@@ -835,10 +839,21 @@ function renderProjects(): void {
     specialLocal.replaceChildren();
     specialRemote.replaceChildren();
     if (activeAct === 2) {
-      specialLocal.innerHTML = `<div class="writer-grid"><div class="writer-lane" data-writer="control-tower" draggable="false"><strong>control-tower</strong><span class="writer-badge local-badge">owns Queue + Review Date</span></div><div class="writer-lane" data-writer="signal-sync" draggable="false"><strong>signal-sync</strong><span class="writer-badge remote-badge">owns Freshness</span></div><div class="writer-lane manual-lane" data-writer="manual" draggable="false"><strong>manual</strong><span class="writer-badge">✍ Notes</span></div></div><p class="drag-hint">drag a field chip to move ownership</p>${state.fields.map((field) => `<div class="field-chip" draggable="true" data-field="${field.name}"><strong>${field.name}</strong><span>${field.owner}</span></div>`).join("")}`;
+      specialLocal.innerHTML = `<div class="writer-grid"><div class="writer-lane" data-writer="control-tower" draggable="false"><strong>control-tower</strong><span class="writer-badge local-badge">owns Queue + Review Date</span></div><div class="writer-lane" data-writer="signal-sync" draggable="false"><strong>signal-sync</strong><span class="writer-badge remote-badge">owns Freshness</span></div><div class="writer-lane manual-lane" data-writer="manual" draggable="false"><strong>manual</strong><span class="writer-badge">✍ Notes</span></div></div><p class="drag-hint">drag a field chip, or tap it, to move ownership</p>${state.fields.map((field) => `<div class="field-chip" draggable="true" tabindex="0" role="button" data-field="${field.name}" aria-label="${field.name}, owned by ${field.owner}. Press Enter to give it to the other writer."><strong>${field.name}</strong><span>${field.owner}</span></div>`).join("")}`;
       specialRemote.innerHTML = `<div class="remote-field-groups"><strong>REMOTE fields</strong>${PROJECTS.map((project) => `<div class="remote-field-group"><b>${project}</b>${state.fields.map((field) => `<span class="field-line ${field.status}"><span>${field.name}</span><span>${field.remote}</span><em>${field.status}</em></span>`).join("")}</div>`).join("")}</div>`;
       specialLocal.querySelectorAll<HTMLElement>(".field-chip").forEach((chip) => {
         chip.addEventListener("dragstart", () => { draggedField = chip.dataset.field as FieldName; });
+        // Phones cannot drag and keyboards cannot either: a tap or Enter hands the field to the other writer.
+        const handOver = (): void => {
+          const field = state.fields.find((candidate) => candidate.name === chip.dataset.field);
+          if (!field || field.owner === "manual") return;
+          state = moveFieldOwnership(state, field.name, field.owner === "control-tower" ? "signal-sync" : "control-tower");
+          render();
+        };
+        chip.addEventListener("click", handOver);
+        chip.addEventListener("keydown", (keyEvent) => {
+          if (keyEvent.key === "Enter" || keyEvent.key === " ") { keyEvent.preventDefault(); handOver(); }
+        });
       });
       specialLocal.querySelectorAll<HTMLElement>(".writer-lane").forEach((lane) => {
         lane.addEventListener("dragover", (dragEvent) => dragEvent.preventDefault());
@@ -970,8 +985,26 @@ function renderProjects(): void {
     }
   }
 
+  // Every render rebuilds the controls, which would drop keyboard focus each time. Remember
+  // which control had it and hand it back to the rebuilt copy.
+  const FOCUS_KEYS: ReadonlyArray<readonly [string, string]> = [["toggle", "data-toggle"], ["editField", "data-edit-field"], ["answer", "data-answer"], ["field", "data-field"]];
+  function focusSelector(element: Element | null): string | undefined {
+    if (!(element instanceof HTMLElement)) return undefined;
+    for (const [key, attribute] of FOCUS_KEYS) {
+      const value = element.dataset[key];
+      if (value !== undefined) return `[${attribute}="${value}"]`;
+    }
+    return undefined;
+  }
+
   function render(): void {
-    tabs.forEach((tab, index) => tab.setAttribute("aria-selected", String(activeAct === index + 1)));
+    const selector = focusSelector(document.activeElement);
+    paint();
+    if (selector) document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+  }
+
+  function paint(): void {
+    tabs.forEach((tab, index) => tab.setAttribute("aria-pressed", String(activeAct === index + 1)));
     beatLabel.textContent = `ACT ${activeAct} · BEAT ${beat + 1} OF 3`;
     ruleLabel.textContent = ACTS[activeAct].subtitle;
     renderProjects();
@@ -999,8 +1032,11 @@ function renderProjects(): void {
   function frame(now: number): void {
     if (now - lastFrame >= SIM_SPEED_MS) {
       lastFrame = now;
-      state = step(state, state.lastTick + 1);
-      render();
+      // Nothing moves while idle, so leave the page alone: a rebuild would also drop keyboard focus.
+      if (!isIdle(state)) {
+        state = step(state, state.lastTick + 1);
+        render();
+      }
     }
     requestAnimationFrame(frame);
   }

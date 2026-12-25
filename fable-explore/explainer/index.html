@@ -12,23 +12,28 @@
   <header class="explainer-header">
     <h1>One Writer, No Lies</h1>
     <p class="kicker">Rent the view. Own the truth.</p>
+    <p class="explainer-lede">A sync copies changes from one place to another. Break this one and see what goes wrong.</p>
   </header>
 
-  <nav class="act-tabs" role="tablist" aria-label="Explainer acts">
-    <button id="act-1-tab" class="act-tab" type="button" role="tab" aria-controls="simulation" aria-selected="true">Act 1 <span>the naive sync</span></button>
-    <button id="act-2-tab" class="act-tab" type="button" role="tab" aria-controls="simulation" aria-selected="false">Act 2 <span>one writer per field</span></button>
-    <button id="act-3-tab" class="act-tab" type="button" role="tab" aria-controls="simulation" aria-selected="false">Act 3 <span>the outbox &amp; receipt</span></button>
-    <button id="act-4-tab" class="act-tab" type="button" role="tab" aria-controls="simulation" aria-selected="false">Act 4 <span>the ladder</span></button>
-    <button id="act-5-tab" class="act-tab" type="button" role="tab" aria-controls="simulation" aria-selected="false">Act 5 <span>drift and dry run</span></button>
-    <button id="act-6-tab" class="act-tab" type="button" role="tab" aria-controls="simulation" aria-selected="false">Act 6 <span>chaos mode</span></button>
+  <noscript>
+    <p class="explainer-noscript">This explainer needs scripts to run. In short: a sync that only copies can write the same page twice when a receipt gets lost. Six acts fix that one step at a time: one owner for each field, a receipt for each write, a ladder of fallback writes, a dry run before the real one, and a count that stays at zero duplicates.</p>
+  </noscript>
+
+  <nav class="act-tabs" aria-label="Explainer acts" hidden data-needs-script>
+    <button id="act-1-tab" class="act-tab" type="button" aria-pressed="true">Act 1 <span>the naive sync</span></button>
+    <button id="act-2-tab" class="act-tab" type="button" aria-pressed="false">Act 2 <span>one writer per field</span></button>
+    <button id="act-3-tab" class="act-tab" type="button" aria-pressed="false">Act 3 <span>the outbox &amp; receipt</span></button>
+    <button id="act-4-tab" class="act-tab" type="button" aria-pressed="false">Act 4 <span>the ladder</span></button>
+    <button id="act-5-tab" class="act-tab" type="button" aria-pressed="false">Act 5 <span>drift and dry run</span></button>
+    <button id="act-6-tab" class="act-tab" type="button" aria-pressed="false">Act 6 <span>chaos mode</span></button>
   </nav>
 
-  <div class="beat-status">
+  <div class="beat-status" hidden data-needs-script>
     <span id="beat-label">ACT 1 · BEAT 1 OF 3</span>
     <span id="rule-label">append on arrival · no key check</span>
   </div>
 
-  <div id="simulation" class="simulation" role="tabpanel" aria-live="off">
+  <div id="simulation" class="simulation" role="tabpanel" aria-live="off" hidden data-needs-script>
     <div class="panels">
       <section class="panel panel-local" aria-label="LOCAL — the truth">
         <h2>LOCAL <span class="panel-sub">the truth</span></h2>
