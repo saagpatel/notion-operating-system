@@ -209,6 +209,7 @@ from existing Notion rows and skip provider polling.
 GitHub mutations follow a strict three-step pipeline. Never skip steps.
 
 **Step 1 — Dry run** (validates, checks policy, computes what would change):
+
 ```bash
 npm run portfolio-audit:action-dry-run -- --request <action-request-page-id>
 ```
@@ -216,11 +217,13 @@ npm run portfolio-audit:action-dry-run -- --request <action-request-page-id>
 **Step 2 — Approval**: In Notion, set the action request row to `Status = Approved`, fill in `Approver` and `Decided At`. Follow the linked policy's approval count. The requester cannot be the sole approver. Repeat the dry run after approval if needed to reach `Execution Intent = Ready for Live` and `Latest Execution Status = Dry Run Passed`.
 
 **Step 3 — Live execution**:
+
 ```bash
 npm run portfolio-audit:action-runner -- --mode live --request <action-request-page-id>
 ```
 
 After execution, sync governance summaries:
+
 ```bash
 npm run portfolio-audit:action-request-sync -- --live
 ```
@@ -286,41 +289,41 @@ credentials, call Notion, or provide scheduler proof.
 
 ## Common Commands
 
-| Command | What it does |
-|---|---|
-| `npm run governance:health-report` | Governance health snapshot from local config and credential presence |
-| `npm run maintenance:weekly-refresh -- --summary-first` | Weekly maintenance preflight with compact troubleshooting output |
-| `npm run destinations:check` | List configured Notion destination aliases |
-| `npm run destinations:resolve` | Resolve and persist Notion IDs for all destinations |
-| `npm run portfolio-audit:control-tower-sync` | Refresh derived PM signals (dry-run) |
-| `npm run control-tower:review-recovery` | Recover overdue review rows and small review metadata gaps; dry-run by default |
-| `npm run control-tower:stale-active-rescue` | Stale Active Build project rescue report and scoped updater; dry-run by default, live only with `--live` |
-| `npm run control-tower:repo-mapping-audit` | Read-only decision queue and repo/source mapping cleanup packet |
-| `npm run bridge-db:sync -- --shipped-only` | Preview Build Log writes for bridge-db `SHIPPED` rows. Omit the filter to include personal-ops events. |
-| `npm run control-tower:schema-report` | Analyze property usage before schema cleanup or deletion |
-| `npm run portfolio-audit:review-packet` | Generate weekly review packet (dry-run) |
-| `npm run portfolio-audit:external-signal-sync -- --provider github --live` | Sync GitHub signals (live) |
-| `npm run portfolio-audit:recommendation-run -- --type weekly` | Weekly recommendations (dry-run) |
-| `npm run portfolio-audit:action-request-sync -- --live` | Sync governance summaries |
-| `npm run portfolio-audit:action-dry-run -- --request <id>` | Dry-run a governed action |
-| `npm run portfolio-audit:action-runner -- --mode live --request <id>` | Execute an approved action |
-| `npm run portfolio-audit:operational-rollout` | Operational rollout plan |
-| `npm run typecheck` | TypeScript type checking |
-| `make check` | Lint, format check, typecheck, tests, build, and three CLI/install smokes |
-| `npm test` | Run Vitest tests |
-| `npm run verify` | Typecheck, tests, build, and three CLI/install smokes |
-| `npm run verify:fresh-clone` | Fresh-machine confidence check |
-| `npm run doctor` | Verify local setup |
+| Command                                                                    | What it does                                                                                                       |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `npm run governance:health-report`                                         | Governance health snapshot from local config and credential presence                                               |
+| `npm run maintenance:weekly-refresh -- --summary-first`                    | Weekly maintenance preflight with compact troubleshooting output                                                   |
+| `npm run destinations:check`                                               | List configured Notion destination aliases                                                                         |
+| `npm run destinations:resolve`                                             | Resolve and persist Notion IDs for all destinations                                                                |
+| `npm run portfolio-audit:control-tower-sync`                               | Refresh derived PM signals (dry-run)                                                                               |
+| `npm run control-tower:review-recovery`                                    | Recover overdue review rows and small review metadata gaps; dry-run by default                                     |
+| `npm run control-tower:stale-active-rescue`                                | Stale Active Build project rescue report and scoped updater; dry-run by default, live only with `--live`           |
+| `npm run control-tower:repo-mapping-audit`                                 | Read-only decision queue and repo/source mapping cleanup packet                                                    |
+| `npm run bridge-db:sync -- --shipped-only`                                 | Preview Build Log writes for bridge-db `SHIPPED` rows. Omit the filter to include personal-ops events.             |
+| `npm run control-tower:schema-report`                                      | Analyze property usage before schema cleanup or deletion                                                           |
+| `npm run portfolio-audit:review-packet`                                    | Generate weekly review packet (dry-run)                                                                            |
+| `npm run portfolio-audit:external-signal-sync -- --provider github --live` | Sync GitHub signals (live)                                                                                         |
+| `npm run portfolio-audit:recommendation-run -- --type weekly`              | Weekly recommendations (dry-run)                                                                                   |
+| `npm run portfolio-audit:action-request-sync -- --live`                    | Sync governance summaries                                                                                          |
+| `npm run portfolio-audit:action-dry-run -- --request <id>`                 | Dry-run a governed action                                                                                          |
+| `npm run portfolio-audit:action-runner -- --mode live --request <id>`      | Execute an approved action                                                                                         |
+| `npm run portfolio-audit:operational-rollout`                              | Operational rollout plan                                                                                           |
+| `npm run typecheck`                                                        | TypeScript type checking                                                                                           |
+| `make check`                                                               | Lint, format check, typecheck, tests, build, and three CLI/install smokes                                          |
+| `npm test`                                                                 | Run Vitest tests                                                                                                   |
+| `npm run verify`                                                           | Typecheck, the mutation check with the full test suite and its coverage floor, build, and three CLI/install smokes |
+| `npm run verify:fresh-clone`                                               | Fresh-machine confidence check                                                                                     |
+| `npm run doctor`                                                           | Verify local setup                                                                                                 |
 
 ## Key Config Files
 
-| File | Contains |
-|---|---|
-| `config/destinations.json` | Notion destination aliases and resolved IDs |
-| `config/local-portfolio-control-tower.json` | Control tower rules, review cadence, runner limits, live gating |
-| `config/local-portfolio-governance-policies.json` | Action policies for governed external mutations |
-| `config/local-portfolio-actuation-targets.json` | GitHub/Vercel allowlist with per-target permissions |
-| `config/local-portfolio-views.json` | Saved view definitions |
+| File                                              | Contains                                                        |
+| ------------------------------------------------- | --------------------------------------------------------------- |
+| `config/destinations.json`                        | Notion destination aliases and resolved IDs                     |
+| `config/local-portfolio-control-tower.json`       | Control tower rules, review cadence, runner limits, live gating |
+| `config/local-portfolio-governance-policies.json` | Action policies for governed external mutations                 |
+| `config/local-portfolio-actuation-targets.json`   | GitHub/Vercel allowlist with per-target permissions             |
+| `config/local-portfolio-views.json`               | Saved view definitions                                          |
 
 ## Safety Defaults
 
@@ -332,26 +335,26 @@ credentials, call Notion, or provide scheduler proof.
 
 ## Environment Variables
 
-| Variable | Required | Purpose |
-|---|---|---|
-| `NOTION_TOKEN` | Live Notion access | Notion integration token |
-| `GITHUB_TOKEN` | For GitHub signals without a `gh` login | Token for polling PRs and workflow runs |
-| `GITHUB_APP_ID` | For governed GitHub writes | GitHub App ID |
-| `GITHUB_APP_PRIVATE_KEY_PEM` | For governed GitHub writes | GitHub App private key |
-| `GITHUB_APP_WEBHOOK_SECRET` | For webhook verification | Shared secret for delivery validation |
-| `VERCEL_TOKEN` | For Vercel signals and governed Vercel actions | Vercel API token |
-| `VERCEL_WEBHOOK_SECRET` | Optional | Signature verification for Vercel webhook deliveries |
-| `GOOGLE_CALENDAR_TOKEN` | Optional | Credential reference for the disabled Calendar provider |
-| `NOTIFICATION_HUB_LOG_PATH` | Optional | Override the local event log used by the Notification Hub signal provider |
-| `GITHUB_BREAK_GLASS_TOKEN`, `VERCEL_BREAK_GLASS_TOKEN` | Optional | Audit-only credential references for emergency policies |
-| `NOTION_PROFILE` | Optional | Select a workspace profile |
-| `NOTION_ENV_FILE` | Optional | Absolute path to a private, owner-controlled env file |
-| `NOTION_RETRY_MAX_ATTEMPTS` | Optional | Maximum Notion request attempts (default: `5`) |
-| `NOTION_HTTP_TIMEOUT_MS` | Optional | Notion HTTP timeout in milliseconds (default: `90000`) |
-| `NOTION_LOG_DIR` | Optional | Log directory (default: `./logs`) |
-| `NOTION_DESTINATIONS_PATH` | Optional | Override the active profile's destinations file (`./config/destinations.json` for the default profile) |
-| `BRIDGE_DB_PATH` | Optional | Database path passed to the BridgeDB launcher |
-| `BRIDGE_DB_MCP_LAUNCHER` | Optional | Absolute reviewed BridgeDB launcher; defaults to the installed immutable `~/.local/state/bridge-db/current/bin/bridge-db-mcp` |
+| Variable                                               | Required                                       | Purpose                                                                                                                       |
+| ------------------------------------------------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `NOTION_TOKEN`                                         | Live Notion access                             | Notion integration token                                                                                                      |
+| `GITHUB_TOKEN`                                         | For GitHub signals without a `gh` login        | Token for polling PRs and workflow runs                                                                                       |
+| `GITHUB_APP_ID`                                        | For governed GitHub writes                     | GitHub App ID                                                                                                                 |
+| `GITHUB_APP_PRIVATE_KEY_PEM`                           | For governed GitHub writes                     | GitHub App private key                                                                                                        |
+| `GITHUB_APP_WEBHOOK_SECRET`                            | For webhook verification                       | Shared secret for delivery validation                                                                                         |
+| `VERCEL_TOKEN`                                         | For Vercel signals and governed Vercel actions | Vercel API token                                                                                                              |
+| `VERCEL_WEBHOOK_SECRET`                                | Optional                                       | Signature verification for Vercel webhook deliveries                                                                          |
+| `GOOGLE_CALENDAR_TOKEN`                                | Optional                                       | Credential reference for the disabled Calendar provider                                                                       |
+| `NOTIFICATION_HUB_LOG_PATH`                            | Optional                                       | Override the local event log used by the Notification Hub signal provider                                                     |
+| `GITHUB_BREAK_GLASS_TOKEN`, `VERCEL_BREAK_GLASS_TOKEN` | Optional                                       | Audit-only credential references for emergency policies                                                                       |
+| `NOTION_PROFILE`                                       | Optional                                       | Select a workspace profile                                                                                                    |
+| `NOTION_ENV_FILE`                                      | Optional                                       | Absolute path to a private, owner-controlled env file                                                                         |
+| `NOTION_RETRY_MAX_ATTEMPTS`                            | Optional                                       | Maximum Notion request attempts (default: `5`)                                                                                |
+| `NOTION_HTTP_TIMEOUT_MS`                               | Optional                                       | Notion HTTP timeout in milliseconds (default: `90000`)                                                                        |
+| `NOTION_LOG_DIR`                                       | Optional                                       | Log directory (default: `./logs`)                                                                                             |
+| `NOTION_DESTINATIONS_PATH`                             | Optional                                       | Override the active profile's destinations file (`./config/destinations.json` for the default profile)                        |
+| `BRIDGE_DB_PATH`                                       | Optional                                       | Database path passed to the BridgeDB launcher                                                                                 |
+| `BRIDGE_DB_MCP_LAUNCHER`                               | Optional                                       | Absolute reviewed BridgeDB launcher; defaults to the installed immutable `~/.local/state/bridge-db/current/bin/bridge-db-mcp` |
 
 The bridge sync always acts as its bound `notion_os` principal. A foreign-source
 SHIPPED row therefore needs an exact active BridgeDB owner delegation before a

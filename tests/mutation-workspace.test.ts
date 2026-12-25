@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 describe("mutation workspace", () => {
-	test("leaves out env and key files, ignored, untracked or tracked", () => {
+	test("copies code and tracked files, never env files, keys or links", () => {
 		const root = mkdtempSync(path.join(os.tmpdir(), "mutation-source-"));
 		made.push(root);
 		const files = {
@@ -39,7 +39,17 @@ describe("mutation workspace", () => {
 			".env.example": "NOTION_TOKEN=\n",
 			"packages/a/.env.local": "PLANTED=nested\n",
 			"signing/release.p8": "planted\n",
-			"signing/id_ed25519": "planted\n",
+			"src/id_ed25519": "planted\n",
+			"src/.envrc": "planted\n",
+			"src/.env-local": "planted\n",
+			"src/prod.env": "planted\n",
+			"src/credentials.json": "planted\n",
+			"src/.git-credentials": "planted\n",
+			"src/.pypirc": "planted\n",
+			"notes/new.txt": "not tracked, and outside the code folders\n",
+			"config/settings.json": "{}\n",
+			"linked/settings.json": "{}\n",
+			"src/new.ts": "export {};\n",
 			"src/keyboard.ts": "export {};\n",
 			"src/env.ts": "export {};\n",
 		};
@@ -47,14 +57,32 @@ describe("mutation workspace", () => {
 			mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
 			writeFileSync(path.join(root, file), text);
 		}
-		mkdirSync(path.join(root, "node_modules"));
+		for (const folder of ["zod", "@types/node", ".cache", ".bin"]) {
+			mkdirSync(path.join(root, "node_modules", folder), { recursive: true });
+		}
 		const outside = path.join(root, "..", `${path.basename(root)}-key`);
 		writeFileSync(outside, "planted\n");
 		made.push(outside);
 		symlinkSync(path.join(root, ".env"), path.join(root, "src/settings.ts"));
 		symlinkSync(outside, path.join(root, "notes.md"));
 		execFileSync("git", ["init", "-q"], { cwd: root });
-		execFileSync("git", ["add", "signing/release.p8", "src"], { cwd: root });
+		execFileSync(
+			"git",
+			["add", "-f", ".gitignore", ".env.example", ".env.sandbox", "signing"],
+			{ cwd: root },
+		);
+		execFileSync(
+			"git",
+			["add", "-f", "config", "linked", "src/env.ts", "src/keyboard.ts"],
+			{ cwd: root },
+		);
+		// A tracked folder that has become a link to somewhere else.
+		const elsewhere = `${root}-elsewhere`;
+		mkdirSync(elsewhere);
+		made.push(elsewhere);
+		writeFileSync(path.join(elsewhere, "settings.json"), "planted\n");
+		rmSync(path.join(root, "linked"), { recursive: true });
+		symlinkSync(elsewhere, path.join(root, "linked"));
 
 		const copy = makeCopy(root, listRepoFiles(root));
 		made.push(copy);
@@ -63,12 +91,34 @@ describe("mutation workspace", () => {
 		expect(copied.sort()).toEqual([
 			".env.example",
 			".gitignore",
+			"config",
+			"config/settings.json",
 			"logs",
 			"node_modules",
+			"node_modules/.bin",
+			"node_modules/@types",
+			"node_modules/@types/node",
+			"node_modules/zod",
 			"src",
 			"src/env.ts",
 			"src/keyboard.ts",
+			"src/new.ts",
 		]);
+		// Packages are links, their folder is not: a cache written there stays in the copy.
+		mkdirSync(path.join(copy, "node_modules", ".vitest-cache"));
+		expect(existsSync(path.join(root, "node_modules/.vitest-cache"))).toBe(
+			false,
+		);
+	});
+
+	test("the runner refuses a name that fits no patch", () => {
+		const run = spawnSync(
+			process.execPath,
+			["scripts/mutation-check.mjs", "08", "99"],
+			{ encoding: "utf8" },
+		);
+		expect(run.status).toBe(2);
+		expect(run.stderr).toContain("no patch starts with: 99");
 	});
 
 	test("a child cannot load a token the parent was given or pointed to", () => {
