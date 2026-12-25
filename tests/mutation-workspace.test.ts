@@ -235,7 +235,7 @@ describe("mutation workspace", () => {
 		expect(newReportPath(root)).not.toBe(report);
 	});
 
-	test.each(["SIGINT", "SIGTERM", "SIGHUP", "an error"] as const)(
+	test.each(["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "an error"] as const)(
 		"%s leaves no folder and no process behind",
 		async (end) => {
 			const temp = mkdtempSync(path.join(os.tmpdir(), "mutation-stop-"));
@@ -247,7 +247,7 @@ describe("mutation workspace", () => {
 				const run = startRun();
 				mkdirSync(run.folder + "/copy/sealed", { recursive: true });
 				chmodSync(run.folder + "/copy", 0o500);
-				const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+				const child = spawn("sleep", ["5"], { detached: true, stdio: "ignore" });
 				run.children.add(child);
 				console.log(child.pid);
 				if (process.argv[1] === "an error") throw new Error("planted");
@@ -299,15 +299,20 @@ describe("mutation workspace", () => {
 		const outer = mkdtempSync(path.join(os.tmpdir(), "mutation-outer-"));
 		made.push(outer);
 		execFileSync("git", ["init", "-q"], { cwd: outer });
+		// Git splits its list of ceilings at colons, so there it skips the patch.
+		const skipped = path.join(outer, "a:b", "copy");
 		const dir = path.join(outer, "copy");
 		mkdirSync(path.join(dir, "src"), { recursive: true });
 		writeFileSync(path.join(dir, "src/a.ts"), "one\n");
 		const patch = path.join(outer, "a.patch");
 		writeFileSync(
 			patch,
-			"--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-one\n+two\n",
+			"diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-one\n+two\n",
 		);
 		expect(applyOnce(patch, dir)).toBeUndefined();
+		mkdirSync(path.join(skipped, "src"), { recursive: true });
+		writeFileSync(path.join(skipped, "src/a.ts"), "one\n");
+		expect(applyOnce(patch, skipped)).toBe("git skipped the patch");
 		expect(readFileSync(path.join(dir, "src/a.ts"), "utf8")).toBe("two\n");
 	});
 
