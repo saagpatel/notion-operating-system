@@ -8,7 +8,7 @@
 //   npm run mutation:check -- 03 05   run only patches whose name starts so
 
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,60 +18,63 @@ import {
 	listRepoFiles,
 	makeCopy,
 	newReportPath,
+	statusOf,
 } from "./mutation-workspace.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const patchDir = path.join(root, "tests", "mutations");
-// Every phase runs in a copy of these files, never in the checkout.
+// One copy of the checkout, taken before any test runs. Every phase runs in a copy of
+// that snapshot, so an edit during the run changes nothing.
+let snapshot = "";
 let files = [];
 const CONCURRENCY = Number(process.env.MUTATION_CONCURRENCY ?? 4);
 
-// patch name -> [test file, words from the name of the test that must fail]
+// patch name -> [test file, full name of the test that must fail]
 const MUTATIONS = {
 	"01-publisher-page-replace-guard": [
 		"tests/publisher-delete-guards.test.ts",
-		"on a page destination refuses a replacement",
+		"replace_full_content on a page destination refuses a replacement that would remove a child page",
 	],
 	"02-publisher-datasource-replace-guard": [
 		"tests/publisher-delete-guards.test.ts",
-		"on a data_source destination refuses a replacement",
+		"replace_full_content on a data_source destination refuses a replacement that would remove a child page",
 	],
 	"03-markdown-child-reference-guard": [
 		"tests/safe-update.test.ts",
-		"throws when a child database block would be removed",
+		"assertSafeReplacement throws when a child database block would be removed",
 	],
 	"04-weekly-support-drift-boundary": [
 		"tests/weekly-refresh.test.ts",
-		"blocks weekly live before any child when support drift needs separate authority",
+		"weekly refresh fast workflow guidance blocks weekly live before any child when support drift needs separate authority",
 	],
 	"05-weekly-confirm-full-live": [
 		"tests/weekly-refresh-confirmation.test.ts",
-		"refuses to run live without --confirm-full-live",
+		"full weekly live refresh refuses to run live without --confirm-full-live",
 	],
 	"06-hygiene-archive-prestate": [
 		"tests/notion-hygiene-archive-prestate.test.ts",
-		"refuses an archive when provider properties changed after approval",
+		"Notion hygiene archive prestate refuses an archive when provider properties changed after approval",
 	],
 	"07-hygiene-properties-prestate": [
 		"tests/notion-hygiene-archive-prestate.test.ts",
-		"refuses property replacement when provider state changed after approval",
+		"Notion hygiene archive prestate refuses property replacement when provider state changed after approval",
 	],
 	"08-hygiene-markdown-prestate": [
 		"tests/notion-hygiene-archive-prestate.test.ts",
-		"refuses markdown replacement when content changed after approval",
+		"Notion hygiene archive prestate refuses markdown replacement when content changed after approval",
 	],
 	"09-publish-dry-run-live-conflict": [
 		"tests/cli.test.ts",
-		"rejects conflicting publish mode flags",
+		"cli smoke tests rejects conflicting publish mode flags (request file: false)",
 	],
 	"10-publisher-write-verification-fail": [
 		"tests/publisher-write-verification.test.ts",
-		"when verifyWrites is fail",
+		"Publisher write verification wiring replace_full_content divergence throws an AppError carrying the page state when verifyWrites is fail",
 	],
 };
 
 async function inCopy(use) {
-	const dir = makeCopy(root, files);
+	const dir = makeCopy(snapshot, files);
 	try {
 		return await use(dir);
 	} finally {
@@ -106,27 +109,13 @@ async function mutate(name) {
 			[file, "--reporter=json", `--outputFile=${report}`],
 			dir,
 		);
-		let failed;
-		try {
-			failed = JSON.parse(readFileSync(report, "utf8")).testResults.flatMap(
-				(result) =>
-					result.assertionResults
-						.filter((test) => test.status === "failed")
-						.map((test) => test.fullName),
-			);
-		} catch {
-			return { name, state: "ERROR", detail: "no test report" };
-		}
-		if (failed.some((test) => test.includes(guard))) {
+		const status = statusOf(report, dir, file, guard);
+		if (status === "failed") {
 			return { name, state: "CAUGHT", detail: `by "${guard}"` };
 		}
-		return code === 0
+		return code === 0 && status === "passed"
 			? { name, state: "SURVIVED", detail: "all guarding tests still pass" }
-			: {
-					name,
-					state: "ERROR",
-					detail: `"${guard}" did not fail; failing: ${failed.join("; ") || "no test"}`,
-				};
+			: { name, state: "ERROR", detail: `"${guard}" did not fail: ${status}` };
 	});
 }
 
@@ -152,12 +141,34 @@ async function main() {
 	}
 
 	files = listRepoFiles(root);
+	snapshot = makeCopy(root, files);
+	process.on("exit", () => rmSync(snapshot, { recursive: true, force: true }));
+	for (const signal of ["SIGINT", "SIGTERM"]) {
+		process.on(signal, () => process.exit(1));
+	}
 
-	// The same tests must be green with nothing removed.
+	// The same tests must be green with nothing removed, each named one among them.
 	const guards = [...new Set(names.map((n) => MUTATIONS[n][0]))];
-	const baseline = await inCopy((dir) => vitest(guards, dir));
-	if (baseline.code !== 0) {
-		console.error(`baseline is not green:\n${baseline.out.slice(-2000)}`);
+	const problem = await inCopy(async (dir) => {
+		const report = newReportPath(dir);
+		const { code, out } = await vitest(
+			[
+				...guards,
+				"--reporter=default",
+				"--reporter=json",
+				`--outputFile=${report}`,
+			],
+			dir,
+		);
+		if (code !== 0) return out.slice(-2000) || `exit ${code}`;
+		return names
+			.map((n) => [n, statusOf(report, dir, ...MUTATIONS[n])])
+			.filter(([, status]) => status !== "passed")
+			.map(([n, status]) => `the test named for ${n}: ${status}`)
+			.join("\n");
+	});
+	if (problem) {
+		console.error(`baseline is not green:\n${problem}`);
 		process.exit(2);
 	}
 

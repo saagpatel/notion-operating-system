@@ -5,14 +5,20 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-	copyFileSync,
+	closeSync,
+	constants,
+	fstatSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
+	openSync,
 	readdirSync,
 	readFileSync,
 	realpathSync,
+	rmSync,
+	statSync,
 	symlinkSync,
+	writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -43,9 +49,23 @@ function mayCopy(root, realRoot, file) {
 	return realpathSync(entry) === path.join(realRoot, file);
 }
 
+/** Git without the caller's settings: GIT_INDEX_FILE and the like would mislead it. */
+function gitEnv() {
+	const env = {
+		HOME: os.tmpdir(),
+		GIT_CONFIG_GLOBAL: os.devNull,
+		GIT_CONFIG_NOSYSTEM: "1",
+	};
+	for (const key of ["PATH", "TMPDIR"]) {
+		if (process.env[key] !== undefined) env[key] = process.env[key];
+	}
+	return env;
+}
+
 function gitFiles(root, ...args) {
 	const listed = spawnSync("git", ["ls-files", "-z", ...args], {
 		cwd: root,
+		env: gitEnv(),
 		encoding: "utf8",
 		maxBuffer: 64 * 1024 * 1024,
 	});
@@ -73,17 +93,50 @@ export function listRepoFiles(root) {
 	return [...new Set(files)].filter((file) => mayCopy(root, realRoot, file));
 }
 
-/** Returns the new folder. The caller deletes it. */
-export function makeCopy(root, files) {
-	const dir = mkdtempSync(path.join(realpathSync(os.tmpdir()), "mutation-"));
-	for (const file of files) {
-		const target = path.join(dir, file);
+/** Copies one file through one handle, after checking what that handle is open on. */
+function copyChecked(root, realRoot, file, target) {
+	const fd = openSync(
+		path.join(root, file),
+		constants.O_RDONLY | constants.O_NOFOLLOW,
+	);
+	try {
+		const opened = fstatSync(fd);
+		const own = path.join(realRoot, file);
+		// Looked up again after opening: a folder above the file may have become a link.
+		const now = statSync(own);
+		if (
+			realpathSync(path.join(root, file)) !== own ||
+			!opened.isFile() ||
+			opened.dev !== now.dev ||
+			opened.ino !== now.ino
+		) {
+			throw new Error(`changed while it was copied: ${file}`);
+		}
 		mkdirSync(path.dirname(target), { recursive: true });
-		copyFileSync(path.join(root, file), target);
+		writeFileSync(target, readFileSync(fd), { mode: opened.mode });
+	} finally {
+		closeSync(fd);
 	}
-	mkdirSync(path.join(dir, "logs"), { recursive: true });
-	linkPackages(path.join(root, "node_modules"), path.join(dir, "node_modules"));
-	return dir;
+}
+
+/** Returns the new folder. The caller deletes it. On an error nothing is left. */
+export function makeCopy(root, files) {
+	const realRoot = realpathSync(root);
+	const dir = mkdtempSync(path.join(realpathSync(os.tmpdir()), "mutation-"));
+	try {
+		for (const file of files) {
+			copyChecked(root, realRoot, file, path.join(dir, file));
+		}
+		mkdirSync(path.join(dir, "logs"), { recursive: true });
+		linkPackages(
+			path.join(root, "node_modules"),
+			path.join(dir, "node_modules"),
+		);
+		return dir;
+	} catch (error) {
+		rmSync(dir, { recursive: true, force: true });
+		throw error;
+	}
 }
 
 /** A folder of its own with a link per package, so that caches stay in the copy. */
@@ -114,6 +167,22 @@ export function newReportPath(dir) {
 	return path.join(dir, `.report-${randomUUID()}.json`);
 }
 
+/** What the report says about exactly this test in exactly this file. */
+export function statusOf(report, dir, file, fullName) {
+	let results;
+	try {
+		results = JSON.parse(readFileSync(report, "utf8")).testResults;
+	} catch {
+		return "no test report";
+	}
+	const own = path.join(realpathSync(dir), file);
+	const found = results
+		.filter((result) => path.resolve(result.name) === own)
+		.flatMap((result) => result.assertionResults)
+		.filter((test) => test.fullName === fullName);
+	return found.length === 1 ? found[0].status : `found ${found.length} times`;
+}
+
 /**
  * Applies a patch only if its one hunk matches exactly one place. Git would also
  * accept a twin elsewhere in the file, and then the wrong check is removed.
@@ -134,6 +203,7 @@ export function applyOnce(patch, dir) {
 	if (places !== 1) return `the patch matches ${places} places, not one`;
 	const applied = spawnSync("git", ["apply", patch], {
 		cwd: dir,
+		env: gitEnv(),
 		encoding: "utf8",
 	});
 	return applied.status === 0 ? undefined : applied.stderr.trim();
