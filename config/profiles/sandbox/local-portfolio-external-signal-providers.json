@@ -66,7 +66,7 @@
     {
       "key": "notification_hub",
       "displayName": "Notification Hub",
-      "enabled": true,
+      "enabled": false,
       "authEnvVar": "NOTIFICATION_HUB_LOG_PATH",
       "baseUrl": "",
       "syncStrategy": "incremental",
@@ -74,10 +74,9 @@
         "Event Log"
       ],
       "notes": [
-        "Local provider - reads JSONL event log from notification-hub at ~/.local/share/notification-hub/events.jsonl.",
-        "NOTIFICATION_HUB_LOG_PATH env var overrides the default path.",
-        "Deduplication is by event_id via the shared eventKeySet.",
-        "Events without a matching local project are skipped with a warning count."
+        "Retired provider. Notification Hub no longer exists, so its event log is not read and no new events are emitted.",
+        "Historical Notification Hub events remain readable.",
+        "Do not re-enable without a new operator decision and a live event source."
       ]
     }
   ]
