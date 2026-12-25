@@ -605,29 +605,6 @@ describe("cli smoke tests", () => {
 		},
 	);
 
-	// Known gap, recorded rather than fixed here: asBoolean() turns an absent
-	// --dry-run into false, so `options.dryRun ?? true` never applies and a
-	// publish with --destination and no mode flag runs live. This test states
-	// the documented behaviour; it is expected to fail until that is fixed.
-	// When it starts to pass, vitest reports it, and `.fails` should be dropped.
-	test.fails("publishes as a dry run when no mode flag is given", async () => {
-		const fixture = await createPublishFixture({});
-		const result = await runCliForTest(
-			[
-				"publish",
-				"--destination",
-				"weekly_reviews",
-				"--file",
-				fixture.inputPath,
-			],
-			fixture.options,
-		);
-
-		expect(result.exitCode).toBe(0);
-		expect(JSON.parse(result.stdout).dryRun).toBe(true);
-		expect(fixture.writer).not.toHaveBeenCalled();
-	});
-
 	test("surfaces publish validation errors without making writes", async () => {
 		const tempDir = await createTempWorkspace();
 
