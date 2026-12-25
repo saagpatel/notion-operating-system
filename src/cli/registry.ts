@@ -3,10 +3,6 @@ import { runActionRequestSyncCommand } from "../notion/action-request-sync.js";
 import { runActionRunnerCommand } from "../notion/action-runner.js";
 import { runActivityRefreshCommand } from "../notion/activity-refresh.js";
 import { runActuationAuditCommand } from "../notion/actuation-audit.js";
-import {
-	runBridgeDbStatusCommand,
-	runBridgeDbSyncCommand,
-} from "../notion/bridge-db-sync.js";
 import { runCohortRolloutCommand } from "../notion/cohort-rollout.js";
 import { runControlTowerSyncCommand } from "../notion/control-tower-sync.js";
 import { runCoordinationSnapshotIngestionPlanCommand } from "../notion/coordination-snapshot-ingest.js";
@@ -1668,77 +1664,6 @@ export const cliRegistry: CliCommandDefinition[] = [
 					manifest: asString(parsed.options.manifest),
 				}),
 		},
-	]),
-	buildFamily("bridge-db", "Sync bridge-db activity log entries into Notion.", [
-		buildConfigCommand(
-			"sync",
-			"Flush SHIPPED+unprocessed activity_log rows into the Notion Build Log.",
-			[
-				commonOptions.live,
-				commonOptions.today,
-				commonOptions.config,
-				{
-					name: "limit",
-					description: "Maximum rows to process in one run (default: 50).",
-					type: "number",
-					valueName: "count",
-				},
-				{
-					name: "db-path",
-					description:
-						"Override path to bridge.db (defaults to BRIDGE_DB_PATH env var or ~/.local/share/bridge-db/bridge.db).",
-					type: "string",
-					valueName: "path",
-				},
-				{
-					name: "shipped-only",
-					description:
-						"Process only SHIPPED rows and skip personal-ops event rows.",
-					type: "boolean",
-				},
-				{
-					name: "ops-only",
-					description:
-						"Process only personal-ops event rows and skip SHIPPED rows.",
-					type: "boolean",
-				},
-			],
-			async ({ parsed }) => {
-				// Result is returned for programmatic callers/tests (P1); the CLI
-				// relies on the command's own console summary.
-				await runBridgeDbSyncCommand({
-					live: asBoolean(parsed.options.live),
-					today: asString(parsed.options.today),
-					config: resolveOptionalControlTowerConfigPath({
-						config: asString(parsed.options.config),
-						positionals: parsed.positionals,
-					}),
-					limit: asNumber(parsed.options.limit),
-					dbPath: asString(parsed.options["db-path"]),
-					shippedOnly: asBoolean(parsed.options["shipped-only"]),
-					opsOnly: asBoolean(parsed.options["ops-only"]),
-				});
-			},
-		),
-		buildConfigCommand(
-			"status",
-			"Report bridge-db row counts and last processed row without making any writes.",
-			[
-				{
-					name: "db-path",
-					description:
-						"Override path to bridge.db (defaults to BRIDGE_DB_PATH env var or ~/.local/share/bridge-db/bridge.db).",
-					type: "string",
-					valueName: "path",
-				},
-			],
-			({ parsed }) =>
-				Promise.resolve(
-					runBridgeDbStatusCommand({
-						dbPath: asString(parsed.options["db-path"]),
-					}),
-				),
-		),
 	]),
 	buildFamily("maintenance", "Run recurring portfolio maintenance workflows.", [
 		buildConfigCommand(

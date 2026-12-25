@@ -299,7 +299,6 @@ credentials, call Notion, or provide scheduler proof.
 | `npm run control-tower:review-recovery`                                    | Recover overdue review rows and small review metadata gaps; dry-run by default                           |
 | `npm run control-tower:stale-active-rescue`                                | Stale Active Build project rescue report and scoped updater; dry-run by default, live only with `--live` |
 | `npm run control-tower:repo-mapping-audit`                                 | Read-only decision queue and repo/source mapping cleanup packet                                          |
-| `npm run bridge-db:sync -- --shipped-only`                                 | Preview Build Log writes for bridge-db `SHIPPED` rows. Omit the filter to include personal-ops events.   |
 | `npm run control-tower:schema-report`                                      | Analyze property usage before schema cleanup or deletion                                                 |
 | `npm run portfolio-audit:review-packet`                                    | Generate weekly review packet (dry-run)                                                                  |
 | `npm run portfolio-audit:external-signal-sync -- --provider github --live` | Sync GitHub signals (live)                                                                               |
@@ -353,12 +352,6 @@ credentials, call Notion, or provide scheduler proof.
 | `NOTION_HTTP_TIMEOUT_MS`                               | Optional                                       | Notion HTTP timeout in milliseconds (default: `90000`)                                                                                          |
 | `NOTION_LOG_DIR`                                       | Optional                                       | Log directory (default: `./logs`)                                                                                                               |
 | `NOTION_DESTINATIONS_PATH`                             | Optional                                       | Override the active profile's destinations file (`./config/destinations.json` for the default profile)                                          |
-| `BRIDGE_DB_PATH`                                       | Optional                                       | Database path passed to the BridgeDB launcher                                                                                                   |
-| `BRIDGE_DB_MCP_LAUNCHER`                               | Optional                                       | Absolute reviewed BridgeDB launcher; defaults to the installed immutable `~/.local/state/bridge-db/current/bin/bridge-db-mcp`                   |
-
-The bridge sync always acts as its bound `notion_os` principal. A foreign-source
-SHIPPED row therefore needs an exact active BridgeDB owner delegation before a
-live sync; the worker never substitutes the row's source as its caller.
 
 ## Sandbox Profile Discipline
 
