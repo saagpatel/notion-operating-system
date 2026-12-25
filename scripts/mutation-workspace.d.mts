@@ -1,2 +1,8 @@
 export function listRepoFiles(root: string): string[];
 export function makeCopy(root: string, files: string[]): string;
+export function childEnv(
+	dir: string,
+	parent?: Record<string, string | undefined>,
+): Record<string, string>;
+export function newReportPath(dir: string): string;
+export function applyOnce(patch: string, dir: string): string | undefined;
