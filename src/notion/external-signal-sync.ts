@@ -2208,6 +2208,21 @@ export function deriveExternalSignalSyncFailureCategories(
 	return categories.size > 0 ? [...categories] : undefined;
 }
 
+/**
+ * The providers one run may use. A provider that is switched off in the config
+ * never runs, neither in a full run nor when it is named, and no matter which
+ * source rows are active in Notion.
+ */
+export function selectEnabledProviders(
+	providers: ExternalSignalProviderPlan[],
+	requested: string,
+): ExternalSignalProviderPlan[] {
+	return providers.filter(
+		(provider) =>
+			provider.enabled && (requested === "all" || provider.key === requested),
+	);
+}
+
 export async function syncProviders(input: {
 	flags: {
 		provider: "github" | "vercel" | "notification_hub" | "repo_auditor" | "all";
@@ -2228,13 +2243,10 @@ export async function syncProviders(input: {
 	maxEventsPerSource?: number;
 	watermarks?: SignalWatermark[];
 }): Promise<ProviderSyncResult[]> {
-	const selectedProviders =
-		input.flags.provider === "all"
-			? input.providers.filter((provider) => provider.enabled)
-			: input.providers.filter(
-					(provider) =>
-						provider.enabled && provider.key === input.flags.provider,
-				);
+	const selectedProviders = selectEnabledProviders(
+		input.providers,
+		input.flags.provider,
+	);
 
 	const results: ProviderSyncResult[] = [];
 	for (const provider of selectedProviders) {
