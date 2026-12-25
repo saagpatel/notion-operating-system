@@ -141,6 +141,12 @@ describe("mutation workspace", () => {
 		// The fixture works: with the parent's own environment the token is there.
 		expect(seen(parent)).toContain("plantedtrue");
 		expect(seen(childEnv(root, parent))).toBe("undefinedfalse");
+		const npm = { npm_execpath: "/x/npm-cli.js", npm_config_token: "planted" };
+		expect(childEnv(root, npm)).toEqual({
+			CI: "1",
+			HOME: path.join(root, ".home"),
+			npm_execpath: "/x/npm-cli.js",
+		});
 	});
 
 	test("a report is never one that was there before", () => {

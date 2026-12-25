@@ -102,7 +102,8 @@ function linkPackages(from, to) {
 export function childEnv(dir, parent = process.env) {
 	const env = { CI: "1", HOME: path.join(dir, ".home") };
 	mkdirSync(env.HOME, { recursive: true });
-	for (const key of ["PATH", "TMPDIR", "LANG", "LC_ALL"]) {
+	// npm_execpath is where the running npm lives; the runtime builder's test copies it.
+	for (const key of ["PATH", "TMPDIR", "LANG", "LC_ALL", "npm_execpath"]) {
 		if (parent[key] !== undefined) env[key] = parent[key];
 	}
 	return env;
