@@ -59,7 +59,8 @@ try {
     await next.click({ timeout: 15000 });
     const answer = page.locator("[data-answer]").first();
     const name = await answer.getAttribute("data-answer");
-    await answer.focus();
+    check((await focused(page)) === name, `Act ${act}: the keyboard is taken to the first answer`);
+    check((await page.locator("#toggle-controls :enabled, [data-edit-field]:enabled, #sync-button:enabled, #again-button:enabled").count()) === 0, `Act ${act}: only the answers work while the question is open`);
     await page.keyboard.press("Enter");
     const after = await focused(page);
     await page.locator("#reveal").waitFor({ state: "visible", timeout: 20000 });
@@ -75,6 +76,36 @@ try {
       check((await page.locator("#beat-label").textContent()).includes("BEAT 1"), "Act 2: the act starts again");
     }
   }
+  // The whole of act 2 by Tab, Shift+Tab and Enter alone, from the top of a fresh page.
+  await page.reload();
+  const seek = async (what, key = "Tab") => {
+    for (let step = 0; step < 60; step += 1) {
+      await page.keyboard.press(key);
+      if (await page.evaluate((selector) => document.activeElement?.matches(selector), what)) return true;
+    }
+    return false;
+  };
+  const route = [];
+  route.push(await seek("#act-2-tab"));
+  await page.keyboard.press("Enter");
+  route.push(await seek("#sync-button"));
+  await page.keyboard.press("Enter");
+  await page.locator("#next-button:enabled").waitFor({ timeout: 15000 });
+  route.push(await page.evaluate(() => document.activeElement?.id === "sync-button"));
+  route.push(await seek("#next-button"));
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  route.push(await page.evaluate(() => document.activeElement?.matches("[data-answer]")));
+  route.push(await seek('[data-answer="none of them"]'));
+  await page.keyboard.press("Enter");
+  await page.locator("#reveal").waitFor({ state: "visible", timeout: 20000 });
+  route.push((await page.locator("#reveal").textContent()).includes("Correct."));
+  route.push(await seek('[data-field="Freshness"]', "Shift+Tab"));
+  await page.keyboard.press("Enter");
+  route.push(await page.evaluate(() => document.activeElement?.matches('[data-field="Freshness"]')));
+  route.push((await page.locator('[data-writer="control-tower"]').textContent()).includes("Freshness"));
+  check(route.every(Boolean), `Act 2 from start to end by Tab, Shift+Tab and Enter (${route.map((ok) => (ok ? "ok" : "LOST")).join(", ")})`);
+
   check(errors.length === 0, `no page errors ${errors.join("; ")}`);
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing runs off a phone screen");
 
