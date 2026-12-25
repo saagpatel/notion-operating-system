@@ -66,7 +66,6 @@
 		"hooks:check-staged": "node scripts/check-staged-files.mjs",
 		"doctor": "tsx src/cli.ts doctor",
 		"publish:notion": "tsx src/cli.ts publish",
-		"preview:notion": "tsx src/cli.ts publish --dry-run",
 		"destinations:check": "tsx src/cli.ts destinations check",
 		"destinations:resolve": "tsx src/cli.ts destinations resolve --write",
 		"control-tower:sync": "tsx src/cli.ts control-tower sync",

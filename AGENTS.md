@@ -72,10 +72,10 @@ provider, scheduler, or human acceptance.
   mode is also a dry run; only `--live` writes. Portfolio syncs default to dry-run and
   action-runner uses `--mode live`.
 - Explicit publish `--dry-run` overrides request-file mode. Do not combine it
-  with `--live`; without CLI mode flags, request files retain their mode.
-- Agents preview with `npm run preview:notion -- --destination <alias> --file <path>`,
-  or with `--request <file>`. It is always a dry run and rejects `--live`.
-  `.claude/settings.json` refuses `publish:notion`; a live publish is the operator's step.
+  with `--live`. A request file that names a live write is refused until `--live`
+  confirms it; `--live` never turns a dry-run request into a live one.
+- `.claude/settings.json` refuses commands that spell out `--live`, so an agent that
+  loads it prepares a live publish and the operator runs it.
 - Never hardcode Notion or GitHub tokens. Preserve non-secret profile bundles
   and never export live `.env` secrets.
 - Validate properties against the live parent schema before any write.
