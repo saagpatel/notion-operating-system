@@ -1,8 +1,8 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 
 import { RunLogger } from "../src/logging/run-logger.js";
 import { Publisher } from "../src/publishing/publisher.js";
@@ -117,12 +117,18 @@ function destination(
 	};
 }
 
+const made: string[] = [];
+afterEach(async () => {
+	for (const dir of made.splice(0)) await rm(dir, { recursive: true });
+});
+
 async function publishReplacement(
 	api: ExistingContentApi,
 	type: "page" | "data_source",
 	allowDeletingContent: boolean,
 ): Promise<void> {
 	const dir = await mkdtemp(path.join(os.tmpdir(), "notion-delete-guard-"));
+	made.push(dir);
 	const filePath = path.join(dir, "replacement.md");
 	await writeFile(
 		filePath,

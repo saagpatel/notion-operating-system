@@ -5,6 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+	chmodSync,
 	closeSync,
 	constants,
 	fstatSync,
@@ -50,8 +51,9 @@ function mayCopy(root, realRoot, file) {
 }
 
 /** Git without the caller's settings: GIT_INDEX_FILE and the like would mislead it. */
-function gitEnv() {
+function gitEnv(more = {}) {
 	const env = {
+		...more,
 		HOME: os.tmpdir(),
 		GIT_CONFIG_GLOBAL: os.devNull,
 		GIT_CONFIG_NOSYSTEM: "1",
@@ -119,10 +121,47 @@ function copyChecked(root, realRoot, file, target) {
 	}
 }
 
-/** Returns the new folder. The caller deletes it. On an error nothing is left. */
-export function makeCopy(root, files) {
+/** Deletes a copy, also what a test has sealed read-only in it. Links are not followed. */
+export function removeCopy(dir) {
+	const unseal = (folder) => {
+		chmodSync(folder, 0o700);
+		for (const entry of readdirSync(folder, { withFileTypes: true })) {
+			if (entry.isDirectory()) unseal(path.join(folder, entry.name));
+		}
+	};
+	if (lstatSync(dir, { throwIfNoEntry: false })) unseal(dir);
+	rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+}
+
+/**
+ * One folder for everything a run writes, and the processes it starts. However this
+ * process ends, short of being killed outright, both are gone afterwards.
+ */
+export function startRun() {
+	const run = { folder: "", children: new Set() };
+	process.on("exit", () => {
+		for (const child of run.children) {
+			try {
+				process.kill(-child.pid, "SIGKILL"); // its whole process group
+			} catch {
+				// It has ended by itself.
+			}
+		}
+		if (run.folder) removeCopy(run.folder);
+	});
+	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+		process.on(signal, () => process.exit(1));
+	}
+	run.folder = mkdtempSync(
+		path.join(realpathSync(os.tmpdir()), "mutation-run-"),
+	);
+	return run;
+}
+
+/** Returns the new folder in `within`. The caller deletes it. On an error nothing is left. */
+export function makeCopy(root, files, within = realpathSync(os.tmpdir())) {
 	const realRoot = realpathSync(root);
-	const dir = mkdtempSync(path.join(realpathSync(os.tmpdir()), "mutation-"));
+	const dir = mkdtempSync(path.join(within, "mutation-"));
 	try {
 		for (const file of files) {
 			copyChecked(root, realRoot, file, path.join(dir, file));
@@ -134,7 +173,7 @@ export function makeCopy(root, files) {
 		);
 		return dir;
 	} catch (error) {
-		rmSync(dir, { recursive: true, force: true });
+		removeCopy(dir);
 		throw error;
 	}
 }
@@ -153,10 +192,15 @@ function linkPackages(from, to) {
 
 /** Only what the local toolchain needs. Everything else stays behind unnamed. */
 export function childEnv(dir, parent = process.env) {
-	const env = { CI: "1", HOME: path.join(dir, ".home") };
+	const env = {
+		CI: "1",
+		HOME: path.join(dir, ".home"),
+		TMPDIR: path.join(dir, ".tmp"),
+	};
 	mkdirSync(env.HOME, { recursive: true });
+	mkdirSync(env.TMPDIR, { recursive: true });
 	// npm_execpath is where the running npm lives; the runtime builder's test copies it.
-	for (const key of ["PATH", "TMPDIR", "LANG", "LC_ALL", "npm_execpath"]) {
+	for (const key of ["PATH", "LANG", "LC_ALL", "npm_execpath"]) {
 		if (parent[key] !== undefined) env[key] = parent[key];
 	}
 	return env;
@@ -203,7 +247,8 @@ export function applyOnce(patch, dir) {
 	if (places !== 1) return `the patch matches ${places} places, not one`;
 	const applied = spawnSync("git", ["apply", patch], {
 		cwd: dir,
-		env: gitEnv(),
+		// Inside another repo Git would skip the patch and still report success.
+		env: gitEnv({ GIT_CEILING_DIRECTORIES: path.dirname(realpathSync(dir)) }),
 		encoding: "utf8",
 	});
 	return applied.status === 0 ? undefined : applied.stderr.trim();

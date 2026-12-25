@@ -1,5 +1,6 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -7,6 +8,7 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -22,6 +24,7 @@ import {
 	listRepoFiles,
 	makeCopy,
 	newReportPath,
+	removeCopy,
 	statusOf,
 } from "../scripts/mutation-workspace.mjs";
 
@@ -184,6 +187,12 @@ describe("mutation workspace", () => {
 			["scripts/mutation-check.mjs", "08", "99"],
 			{ encoding: "utf8" },
 		);
+		const empty = spawnSync(
+			process.execPath,
+			["scripts/mutation-check.mjs", ""],
+			{ encoding: "utf8" },
+		);
+		expect(empty.status).toBe(2);
 		expect(run.status).toBe(2);
 		expect(run.stderr).toContain("no patch starts with: 99");
 	});
@@ -212,6 +221,7 @@ describe("mutation workspace", () => {
 		expect(childEnv(root, npm)).toEqual({
 			CI: "1",
 			HOME: path.join(root, ".home"),
+			TMPDIR: path.join(root, ".tmp"),
 			npm_execpath: "/x/npm-cli.js",
 		});
 	});
@@ -223,6 +233,82 @@ describe("mutation workspace", () => {
 		expect(existsSync(report)).toBe(false);
 		writeFileSync(report, "{}");
 		expect(newReportPath(root)).not.toBe(report);
+	});
+
+	test.each(["SIGINT", "SIGTERM", "SIGHUP", "an error"] as const)(
+		"%s leaves no folder and no process behind",
+		async (end) => {
+			const temp = mkdtempSync(path.join(os.tmpdir(), "mutation-stop-"));
+			made.push(temp);
+			const program = `
+				import { spawn } from "node:child_process";
+				import { chmodSync, mkdirSync } from "node:fs";
+				import { startRun } from ${JSON.stringify(path.resolve("scripts/mutation-workspace.mjs"))};
+				const run = startRun();
+				mkdirSync(run.folder + "/copy/sealed", { recursive: true });
+				chmodSync(run.folder + "/copy", 0o500);
+				const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+				run.children.add(child);
+				console.log(child.pid);
+				if (process.argv[1] === "an error") throw new Error("planted");
+			`;
+			const run = spawn(
+				process.execPath,
+				["--input-type=module", "--eval", program, end],
+				{
+					env: { ...process.env, TMPDIR: temp },
+					stdio: ["ignore", "pipe", "ignore"],
+				},
+			);
+			const ended = new Promise((resolve) => run.on("exit", resolve));
+			const pid = Number(
+				await new Promise((resolve) => run.stdout.once("data", resolve)),
+			);
+			expect(pid).toBeGreaterThan(1);
+			if (end !== "an error") {
+				expect(readdirSync(temp)).toHaveLength(1);
+				run.kill(end);
+			}
+			expect(await ended).toBe(1);
+			expect(readdirSync(temp)).toEqual([]);
+			await vi.waitUntil(
+				() => spawnSync("kill", ["-0", String(pid)]).status !== 0,
+			);
+		},
+	);
+
+	test("a copy with sealed folders and a link out of it can be deleted", () => {
+		const outside = mkdtempSync(path.join(os.tmpdir(), "mutation-out-"));
+		made.push(outside);
+		writeFileSync(path.join(outside, "keep.txt"), "keep\n");
+		chmodSync(outside, 0o500);
+		const dir = mkdtempSync(path.join(os.tmpdir(), "mutation-sealed-"));
+		mkdirSync(path.join(dir, "a/b"), { recursive: true });
+		writeFileSync(path.join(dir, "a/b/file"), "x");
+		symlinkSync(outside, path.join(dir, "a/link"));
+		chmodSync(path.join(dir, "a/b"), 0o500);
+		chmodSync(path.join(dir, "a"), 0o500);
+		removeCopy(dir);
+		expect(existsSync(dir)).toBe(false);
+		expect(readdirSync(outside)).toEqual(["keep.txt"]);
+		expect(statSync(outside).mode & 0o777).toBe(0o500);
+		chmodSync(outside, 0o700);
+	});
+
+	test("a patch applies inside another repo too", () => {
+		const outer = mkdtempSync(path.join(os.tmpdir(), "mutation-outer-"));
+		made.push(outer);
+		execFileSync("git", ["init", "-q"], { cwd: outer });
+		const dir = path.join(outer, "copy");
+		mkdirSync(path.join(dir, "src"), { recursive: true });
+		writeFileSync(path.join(dir, "src/a.ts"), "one\n");
+		const patch = path.join(outer, "a.patch");
+		writeFileSync(
+			patch,
+			"--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-one\n+two\n",
+		);
+		expect(applyOnce(patch, dir)).toBeUndefined();
+		expect(readFileSync(path.join(dir, "src/a.ts"), "utf8")).toBe("two\n");
 	});
 
 	test("a patch whose own place has changed never lands on its twin", () => {

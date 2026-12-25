@@ -1,5 +1,9 @@
 export function listRepoFiles(root: string): string[];
-export function makeCopy(root: string, files: string[]): string;
+export function makeCopy(
+	root: string,
+	files: string[],
+	within?: string,
+): string;
 export function childEnv(
 	dir: string,
 	parent?: Record<string, string | undefined>,
@@ -12,3 +16,5 @@ export function statusOf(
 	file: string,
 	fullName: string,
 ): string;
+export function removeCopy(dir: string): void;
+export function startRun(): { folder: string; children: Set<unknown> };
