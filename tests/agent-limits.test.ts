@@ -52,7 +52,7 @@ describe("agent limits", () => {
 		"npm run publish:notion -- --request live.json --live",
 		"npm run-script publish:notion -- --file a.md --live",
 		"npx tsx src/cli.ts publish --request live.json --live",
-		"npm run portfolio-audit:publish-notion -- --live",
+		"npm run governance:webhook-shadow-drain -- --live",
 	])("refuse %s", (command) => {
 		expect(refused(command)).toBe(true);
 	});
@@ -62,7 +62,7 @@ describe("agent limits", () => {
 		"gh release list",
 		"npm run publish:notion -- --destination weekly_reviews --file a.md",
 		"npm run publish:notion -- --request live.json --dry-run",
-		"npm run portfolio-audit:publish-notion",
+		"npm run governance:webhook-shadow-drain",
 		"npm run verify",
 	])("allow %s", (command) => {
 		expect(refused(command)).toBe(false);

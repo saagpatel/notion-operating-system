@@ -11,7 +11,7 @@ Every `PATCH /pages/{id}/markdown` request from our integration token closes the
 
 ## Reproduction
 
-We have a deterministic reproduction. Running the diagnostic at `scripts/diagnose-patch-failure-multi.mjs` against four distinct pages produces identical failures.
+We have a deterministic reproduction. Running the diagnostic at `scripts/diagnose-patch-failure-multi.mjs` (since removed, last in commit `c3bc290`) against four distinct pages produces identical failures.
 
 ### Probe matrix
 
@@ -85,7 +85,7 @@ Please investigate why `PATCH /pages/{id}/markdown` is closing connections for o
 ## Trace info
 
 - Successful probe request_id (for cross-reference): `744dea38-c6a5-4f28-aaf3-8735ed95747b`
-- Diagnostic script: `scripts/diagnose-patch-failure-multi.mjs` in the `notion-operating-system` repository
+- Diagnostic script: `scripts/diagnose-patch-failure-multi.mjs` at commit `c3bc290` of the `notion-operating-system` repository
 
 ## Contact
 

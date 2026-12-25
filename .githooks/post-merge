@@ -8,5 +8,8 @@ fi
 
 bootstrap_script="$repo_root/scripts/bootstrap-worktree-runtime.sh"
 if [[ -x "$bootstrap_script" ]]; then
-  "$bootstrap_script" >/dev/null 2>&1 || true
+  # Quiet when it works. A refusal is shown, but does not fail the git command.
+  if ! output="$("$bootstrap_script" 2>&1)"; then
+    printf '%s\n' "$output" >&2
+  fi
 fi

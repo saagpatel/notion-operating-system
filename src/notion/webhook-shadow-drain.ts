@@ -37,19 +37,26 @@ interface GitHubReconcileCandidate {
 }
 
 export interface WebhookShadowDrainCommandOptions {
+	live?: boolean;
 	config?: string;
 }
 
 export async function runWebhookShadowDrainCommand(
 	options: WebhookShadowDrainCommandOptions = {},
 ): Promise<void> {
+	const live = options.live ?? false;
+	const providerConfig = await loadLocalPortfolioWebhookProviderConfig();
+	const pendingDir = path.resolve(providerConfig.spoolDirectory, "pending");
+	if (!live) {
+		await previewWebhookShadowDrain(pendingDir);
+		return;
+	}
+
 	const token = resolveRequiredNotionToken(
 		"NOTION_TOKEN is required for webhook shadow drain",
 	);
 	const configPath =
 		options.config ?? DEFAULT_LOCAL_PORTFOLIO_CONTROL_TOWER_PATH;
-	const providerConfig = await loadLocalPortfolioWebhookProviderConfig();
-	const pendingDir = path.resolve(providerConfig.spoolDirectory, "pending");
 	const processedDir = path.resolve(providerConfig.spoolDirectory, "processed");
 	await mkdir(processedDir, { recursive: true });
 
@@ -834,6 +841,44 @@ export function extractGitHubReconcileCandidate(
 		};
 	}
 	return undefined;
+}
+
+/** Reads the local spool only: no Notion request, and no file is moved. */
+async function previewWebhookShadowDrain(pendingDir: string): Promise<void> {
+	let entries: string[] = [];
+	try {
+		entries = (await readdir(pendingDir))
+			.filter((entry) => entry.endsWith(".json"))
+			.sort();
+	} catch (error) {
+		// No spool folder means no receipt was ever captured.
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			throw error;
+		}
+	}
+	const receipts = await Promise.all(
+		entries.map(async (entry) => {
+			const envelope = JSON.parse(
+				await readFile(path.join(pendingDir, entry), "utf8"),
+			) as WebhookReceiptEnvelope;
+			return {
+				file: entry,
+				provider: envelope.provider,
+				deliveryId: envelope.deliveryId,
+				eventType: envelope.eventType,
+				verificationResult: envelope.verificationResult,
+			};
+		}),
+	);
+	const output = {
+		ok: true,
+		live: false,
+		pendingReceiptCount: receipts.length,
+		receipts,
+		nextStep: "Add --live to write these receipts to Notion.",
+	};
+	recordCommandOutputSummary(output, { mode: "dry-run" });
+	console.log(JSON.stringify(output, null, 2));
 }
 
 if (isDirectExecution(import.meta.url)) {

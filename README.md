@@ -326,7 +326,19 @@ credentials, call Notion, or provide scheduler proof.
 
 ## Safety Defaults
 
-- **Dry-run first.** Publishing writes to Notion only with `--live` on the command line. Without it, `--destination` and `--file` make a dry run, and a request file that names a live write is refused. Portfolio syncs default to preview and action-runner uses `--mode live`. Action dry runs persist Notion execution records, `destinations:resolve` persists local IDs, and `phase-closeout` writes local artifacts and Notion records without a `--live` flag.
+- **Dry-run first.** Publishing writes to Notion only with `--live` on the command line. Without it, `--destination` and `--file` make a dry run, and a request file that names a live write is refused. Every other command also previews unless `--live` is given, except these, which can write without it:
+  - `governance action-dry-run` records each dry run in Notion, because a live run is refused without that record. It changes nothing at GitHub or Vercel.
+  - `governance action-runner` records its dry runs the same way and changes GitHub or Vercel only with `--mode live`.
+  - `control-tower phase-closeout` records the closed phase in local files and in the Notion Build Log. It has no preview.
+  - `control-tower repo-mapping-audit` changes Local Path values only with its own `--live-normalize-local-paths` flag.
+  - `sandbox:smoke` runs live syncs against the sandbox profile, after the doctor has confirmed that its token and targets are separate.
+
+  This covers writes to Notion, GitHub and Vercel. It does not cover `signals morning-brief --synthesize`, which sends project names and signal summaries to the Anthropic API without `--live`.
+
+  `tests/write-gate.test.ts` compares this list with the code. It is a safety net, not a proof: it does not see a check on another thing's `live` (`project.live`), a request whose method is not written out (`fetch(url, { method })`), a call by computed name (`sdk.pages["update"]()`), a flag put together from pieces (`"--" + "live"`), a value changed after it was declared, programs other than `gh` that write, or code loaded while running.
+
+  `destinations:resolve` writes IDs to a local file only.
+
 - **Governed writes only.** GitHub and Vercel mutations require: approved action request, non-expired request, active target, and a successful dry run that passes the configured freshness gate (24 hours measured against the current UTC day's midnight).
 - **No hardcoded tokens.** Configure credentials through the environment or the active profile's env file. GitHub signal polling can also use an authenticated `gh` CLI.
 - **Additive posture.** Labels and assignees are additive-only — removal is not supported by these actions.

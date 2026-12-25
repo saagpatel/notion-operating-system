@@ -458,7 +458,7 @@ export async function runCohortRolloutCommand(
 			{
 				key: "webhookShadowDrain",
 				script: "portfolio-audit:webhook-shadow-drain",
-				args: [],
+				args: ["--live"],
 			},
 			{
 				key: "webhookReconcile",

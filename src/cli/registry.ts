@@ -1084,7 +1084,8 @@ export const cliRegistry: CliCommandDefinition[] = [
 				commonOptions.config,
 				{
 					name: "provider",
-					description: "Provider selection.",
+					description:
+						"Provider selection. A provider that is switched off in the provider config is refused.",
 					type: "enum",
 					valueName: "provider",
 					choices: [
@@ -1469,10 +1470,11 @@ export const cliRegistry: CliCommandDefinition[] = [
 		),
 		buildConfigCommand(
 			"webhook-shadow-drain",
-			"Drain captured webhook receipts into Notion governance records.",
-			[commonOptions.config],
+			"List captured webhook receipts, or drain them into Notion governance records with --live.",
+			[commonOptions.live, commonOptions.config],
 			({ parsed }) =>
 				runWebhookShadowDrainCommand({
+					live: asBoolean(parsed.options.live),
 					config: resolveOptionalControlTowerConfigPath({
 						config: asString(parsed.options.config),
 						positionals: parsed.positionals,
