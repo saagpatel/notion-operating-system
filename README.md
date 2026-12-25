@@ -80,7 +80,7 @@ This shows config-based policy, authentication, webhook, and target readiness wa
 
 ## Install
 
-Local development uses Node 26.11.1 and npm 11.21.0. The full check needs a POSIX environment with Git, tar, Make, and registry access.
+Local development uses Node 26 (26.11.1 or later) and npm 11.21.0. The full check needs a POSIX environment with Git, tar, Make, and registry access.
 
 - **GitHub ref install**: install a pinned commit into a consuming npm project.
 - **GitHub release tarball install**: requires a published release with an attached package tarball.
