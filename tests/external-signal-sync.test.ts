@@ -1416,6 +1416,27 @@ describe("notification hub sync", () => {
 		expect(result.notes[0]).toContain("no active Notification Hub source row");
 	});
 
+	test("has no default log and names no server to start", async () => {
+		vi.stubEnv("NOTIFICATION_HUB_LOG_PATH", undefined);
+		try {
+			const result = await syncNotificationHubSources(
+				notificationHubProvider(),
+				[notificationHubSource()],
+				10,
+				"2026-04-14",
+				new Set(),
+				[],
+			);
+			expect(result.status).toBe("Failed");
+			expect(result.failures).toBe(1);
+			expect(result.notes[0]).toBe(
+				"Notification Hub is retired, so there is no default event log. Set NOTIFICATION_HUB_LOG_PATH to the path of an old log to read it.",
+			);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
 	test("fails safely when log file does not exist", async () => {
 		process.env["NOTIFICATION_HUB_LOG_PATH"] =
 			"/tmp/nh-test-nonexistent-path-12345/events.jsonl";

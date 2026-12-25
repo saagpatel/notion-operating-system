@@ -235,7 +235,6 @@ export function buildProjectSnapshot(input: {
 export async function loadPortfolioAttentionAuthority(
 	truthPath: string = PORTFOLIO_TRUTH_PATH,
 	generationRoot: string = process.env.PORTFOLIO_GENERATION_ROOT ??
-		process.env.PERSONAL_OPS_PORTFOLIO_GENERATION_ROOT ??
 		DEFAULT_PORTFOLIO_GENERATION_ROOT,
 ): Promise<PortfolioAttentionAuthority> {
 	const readback = await readPortfolioTruth({

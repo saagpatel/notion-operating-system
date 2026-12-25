@@ -433,12 +433,7 @@ function buildLocalRepoIndex(projectsRoot: string): LocalRepoIndex {
 	if (!existsSync(projectsRoot)) {
 		return { byKey: new Map(), repoPaths: [] };
 	}
-	const repoPaths = [
-		...repoDirsUnder(projectsRoot),
-		...[join(homedir(), ".local", "share", "personal-ops")].filter((repoPath) =>
-			existsSync(join(repoPath, ".git")),
-		),
-	];
+	const repoPaths = repoDirsUnder(projectsRoot);
 	const byKey = new Map<string, string[]>();
 	for (const repoPath of repoPaths) {
 		for (const key of repoKeys(repoPath)) {

@@ -2523,7 +2523,6 @@ interface NotificationHubEvent {
 
 type ProjectResolver = (value: string) => string | undefined;
 
-const NOTIFICATION_HUB_DEFAULT_LOG_PATH = `${homedir()}/.local/share/notification-hub/events.jsonl`;
 const MAX_UNMATCHED_SAMPLE_NAMES = 5;
 const IGNORED_NOTIFICATION_PROJECT_KEYS = new Set([
 	"bridge sync",
@@ -2555,9 +2554,17 @@ export async function syncNotificationHubSources(
 		);
 	}
 
-	const logPath =
-		process.env[provider.authEnvVar]?.trim() ||
-		NOTIFICATION_HUB_DEFAULT_LOG_PATH;
+	const logPath = process.env[provider.authEnvVar]?.trim();
+	if (!logPath) {
+		return {
+			...emptyProviderResult(
+				"Notification Hub",
+				`Notification Hub is retired, so there is no default event log. Set ${provider.authEnvVar} to the path of an old log to read it.`,
+			),
+			status: "Failed",
+			failures: 1,
+		};
+	}
 
 	// Verify the log file is readable before attempting to stream it
 	try {
@@ -2566,7 +2573,7 @@ export async function syncNotificationHubSources(
 		return {
 			...emptyProviderResult(
 				"Notification Hub",
-				`Notification Hub log not found at ${logPath}. Set NOTIFICATION_HUB_LOG_PATH or start the notification-hub server.`,
+				`Notification Hub log not found at ${logPath}. Set ${provider.authEnvVar} to the path of an old log.`,
 			),
 			status: "Failed",
 			failures: 1,

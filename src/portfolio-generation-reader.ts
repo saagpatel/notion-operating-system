@@ -162,7 +162,6 @@ export async function readPortfolioTruth(options: {
 	const generationRoot =
 		options.generationRoot ??
 		process.env.PORTFOLIO_GENERATION_ROOT ??
-		process.env.PERSONAL_OPS_PORTFOLIO_GENERATION_ROOT ??
 		DEFAULT_PORTFOLIO_GENERATION_ROOT;
 	const pointerPath = path.join(generationRoot, "pointer.json");
 

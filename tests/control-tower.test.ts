@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
 	buildDerivedPropertyUpdates,
 	buildNextControlTowerPhaseState,
@@ -313,6 +313,35 @@ describe("local portfolio control tower rules", () => {
 			);
 		} finally {
 			rmSync(projectsRoot, { recursive: true, force: true });
+		}
+	});
+
+	test("does not look for retired projects outside the projects folder", () => {
+		const home = mkdtempSync(join(tmpdir(), "notion-repo-home-"));
+		try {
+			mkdirSync(join(home, ".local", "share", "personal-ops", ".git"), {
+				recursive: true,
+			});
+			mkdirSync(join(home, "Projects"));
+			vi.stubEnv("HOME", home);
+			const result = buildRepoMappingAudit({
+				today: TODAY,
+				projectsRoot: join(home, "Projects"),
+				includeAllGaps: true,
+				projectPages: [
+					projectPage({
+						id: "retired",
+						title: "personal-ops",
+						currentState: "Needs Decision",
+					}),
+				],
+				sources: [],
+			});
+			expect(result.projects[0]?.repoCandidates).toEqual([]);
+			expect(result.projects[0]?.resolvedRepoPath ?? "").toBe("");
+		} finally {
+			vi.unstubAllEnvs();
+			rmSync(home, { recursive: true, force: true });
 		}
 	});
 
