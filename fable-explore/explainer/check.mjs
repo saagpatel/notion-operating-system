@@ -125,4 +125,16 @@ function droppedAckThenRetry(act) {
   if (state.pagesCreated === 4 && duplicateRemoteIds(state).size === 0 && state.unrouted === 1) console.log("PASS: Act 6 burst keeps duplicates at zero while exposing unrouted work");
 }
 
+{
+  // The stylesheet marks the chosen act by the same attribute the page sets on it.
+  const { readFileSync } = await import("node:fs");
+  const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
+  const states = [...read("styles.css").matchAll(/\.act-tab\[([\w-]+)="true"\]/g)].map((match) => match[1]);
+  const sets = read("src/explainer.ts").match(/tab\.setAttribute\("([\w-]+)"/)?.[1];
+  const starts = read("index.html").match(/class="act-tab"[^>]*?([\w-]+)="true"/)?.[1];
+  const agree = states.length > 0 && states.every((name) => name === sets) && starts === sets;
+  assert(agree, `The chosen act is set by ${sets}, starts as ${starts} and is styled by ${states}`);
+  if (agree) console.log("PASS: the chosen act is highlighted by the attribute the page sets");
+}
+
 if (process.exitCode) console.error("one or more checks failed");

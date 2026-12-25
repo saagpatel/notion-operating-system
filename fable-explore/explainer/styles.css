@@ -66,7 +66,7 @@ body {
   color: var(--muted);
 }
 
-.act-tab[aria-selected="true"] {
+.act-tab[aria-pressed="true"] {
   background: var(--local-bg);
   border-bottom-color: var(--local-bg);
 }
