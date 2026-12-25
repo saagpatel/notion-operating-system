@@ -19,16 +19,16 @@ description: Publish a local markdown or text file into a configured Notion dest
 4. Run:
 
    ```bash
-   npm run publish:notion -- --destination <alias> --file <path> --dry-run
+   npm run preview:notion -- --destination <alias> --file <path>
    ```
 
    Or with a request file:
 
    ```bash
-   npm run publish:notion -- --request <request.json> --dry-run
+   npm run preview:notion -- --request <request.json>
    ```
 
-5. If the user wants the live write and the token plus integration access are ready, rerun with `--live`.
+5. If the user wants the live write and the token plus integration access are ready, give them the same command as `npm run publish:notion -- ... --live` to run. Where this repo's Claude settings load, agents cannot run it.
 6. Report:
    - destination alias
    - resolved page or data source
