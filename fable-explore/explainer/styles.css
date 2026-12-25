@@ -66,7 +66,7 @@ body {
   color: var(--muted);
 }
 
-.act-tab[aria-selected="true"] {
+.act-tab[aria-pressed="true"] {
   background: var(--local-bg);
   border-bottom-color: var(--local-bg);
 }
@@ -602,7 +602,7 @@ body {
   cursor: pointer;
 }
 
-.prediction-button:disabled {
+.prediction-button[aria-disabled="true"] {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -680,3 +680,15 @@ body {
     transition: top 640ms ease;
   }
 }
+
+/* --- phones: 44px touch targets, readable small text --- */
+.explainer-lede { margin: 0 0 20px; font-size: 1.05rem; }
+.explainer-noscript { margin: 0 0 20px; }
+.button, .toggle, .prediction-button, .field-line, .field-chip, .act-tab { min-height: 44px; }
+.toggle-controls input[type="range"] { min-height: 44px; }
+.act-tab span { font-size: 0.8rem; }
+.field-chip[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
+.field-chip.manual { border-style: dashed; cursor: default; }
+
+/* Without scripts these parts stay hidden, whatever display their own rules ask for. */
+[data-needs-script][hidden] { display: none; }

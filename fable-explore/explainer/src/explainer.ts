@@ -1,5 +1,5 @@
 /**
- * One Writer, No Lies — deterministic explainer simulation.
+ * One Writer, No Lies: deterministic explainer simulation.
  *
  * The reducer owns causal state. Packet positions and CSS animation are
  * presentational only. Every act uses the same tick-driven operation queue;
@@ -8,7 +8,7 @@
 
 export type ActId = 1 | 2 | 3 | 4 | 5 | 6;
 export type WriterId = "control-tower" | "signal-sync" | "manual";
-export type FieldName = "Queue" | "Review Date" | "Freshness" | "Notes";
+export type FieldName = "Queue" | "Review Date" | "PR Status" | "Notes";
 
 interface ActRules {
   queryBeforeWrite: boolean;
@@ -52,19 +52,19 @@ export const ACTS: Record<ActId, ActConfig> = {
     label: "drift and dry run",
     subtitle: "read first · write only what drifted",
     rules: { queryBeforeWrite: true, idempotencyKeys: true, remoteDeduplicates: true },
-    predictBeat: "The live pass rewrites — (a) everything, (b) the two drifted fields, (c) the whole page?",
+    predictBeat: "What does the live pass rewrite: (a) everything, (b) the two drifted fields, (c) the whole page?",
   },
   6: {
     label: "chaos mode",
     subtitle: "all toggles live",
     rules: { queryBeforeWrite: true, idempotencyKeys: true, remoteDeduplicates: true },
-    predictBeat: "What should the duplicates counter say after the run?",
+    predictBeat: "CHAOS is on: every receipt in this run gets lost, so every row is sent twice. What should the duplicates counter say after the run?",
   },
 };
 
 const PROJECTS = ["Project A", "Project B", "Project C"] as const;
 const TRANSIT_TICKS = 3;
-const FIELD_NAMES: FieldName[] = ["Queue", "Review Date", "Freshness", "Notes"];
+const FIELD_NAMES: FieldName[] = ["Queue", "Review Date", "PR Status", "Notes"];
 const CHAOS_FAILURES = ["ack", "duplicate", "drift"] as const;
 
 type FieldStatus = "clean" | "drift" | "manual";
@@ -166,6 +166,8 @@ interface DryRunState {
   failures: number;
   drifted: FieldName[];
   clean: number;
+  /** A live run uses up the dry run it rests on. */
+  spent: boolean;
 }
 
 interface EventEntry {
@@ -283,7 +285,7 @@ function initialFields(act: ActId): FieldState[] {
   const fields: Array<[FieldName, string, string, WriterId]> = [
     ["Queue", "Active Build", "Needs Review", "control-tower"],
     ["Review Date", "Today", "Yesterday", "control-tower"],
-    ["Freshness", "Fresh", "Stale", "signal-sync"],
+    ["PR Status", "Merged", "Open", "signal-sync"],
     ["Notes", "Operator note", "Operator note", "manual"],
   ];
   return fields.map(([name, local, remote, owner]) => {
@@ -318,7 +320,7 @@ export function createInitialState(act: ActId): SimState {
     fields: initialFields(act),
     sections: initialSections(),
     ladder: { active: 0, resolved: undefined, failed: [] },
-    dryRun: { complete: false, failures: 0, drifted: [], clean: 0 },
+    dryRun: { complete: false, failures: 0, drifted: [], clean: 0, spent: false },
     lastTick: 0,
     nextRemote: 1,
     nextPacket: 1,
@@ -387,7 +389,11 @@ export function setBurstSize(state: SimState, value: number): SimState {
   return { ...state, burstSize };
 }
 
+/** Hands a field to the other bot. A person's field never moves, and nothing moves while a writer
+ * still has a patch queued: that patch would land from a writer that no longer owns the field. */
 export function moveFieldOwnership(state: SimState, fieldName: FieldName, owner: Exclude<WriterId, "manual">): SimState {
+  if (state.fields.some((field) => field.name === fieldName && field.owner === "manual")) return event(state, `${fieldName} belongs to a person; no bot can take it`);
+  if (!isIdle(state)) return event(state, `writers are running: ${fieldName} can move once they finish`);
   const fields: FieldState[] = state.fields.map((field) => field.name === fieldName ? { ...field, owner, status: (field.local === field.remote ? "clean" : "drift") as FieldStatus } : field);
   return event({ ...state, fields, specialReady: false }, `${fieldName} ownership moved to ${owner}`);
 }
@@ -441,14 +447,34 @@ function beginLadderSync(state: SimState): SimState {
   });
 }
 
-function beginDryRun(state: SimState): SimState {
-  if (state.dryRun.complete && state.dryRun.failures > 0) {
-    return event({ ...state, specialReady: false }, "a broken preflight never escalates to writes");
-  }
-  const stage = state.dryRun.complete ? "dryPatch" : "dryRead";
-  return schedule(event({ ...state, pass: state.pass + 1, specialReady: false }, stage === "dryRead" ? `dry run ${state.pass + 1}: reads only` : `live run ${state.pass + 1}: patch drifted fields only`), {
+/** Always a read, whatever ran before it. */
+export function beginDryRun(state: SimState): SimState {
+  if (state.operations.length > 0) return event(state, "sync pass already in flight");
+  return schedule(event({ ...state, pass: state.pass + 1, specialReady: false }, `dry run ${state.pass + 1}: reads only`), {
     rowRef: "dry-run",
-    stage,
+    stage: "dryRead",
+    dueTick: state.lastTick + 1,
+  });
+}
+
+/** Why a live run may not start, or undefined when the last dry run finished clean and found work. */
+export function liveRunBlock(state: SimState): string | undefined {
+  const { complete, failures, drifted, spent } = state.dryRun;
+  if (!complete) return "live run waits: no dry run yet";
+  if (failures > 0) return "a broken preflight never escalates to writes";
+  if (spent) return "live run waits: run dry again first";
+  if (drifted.length === 0) return "live run waits: the dry run found nothing to write";
+  return undefined;
+}
+
+/** The only way act 5 writes. */
+export function beginLiveRun(state: SimState): SimState {
+  if (state.operations.length > 0) return event(state, "sync pass already in flight");
+  const block = liveRunBlock(state);
+  if (block) return event({ ...state, specialReady: false }, block);
+  return schedule(event({ ...state, pass: state.pass + 1, specialReady: false }, `live run ${state.pass + 1}: patch drifted fields only`), {
+    rowRef: "dry-run",
+    stage: "dryPatch",
     dueTick: state.lastTick + 1,
   });
 }
@@ -467,7 +493,7 @@ export function beginSync(state: SimState): SimState {
   if (state.act === 1 || state.act === 3) return beginPageSync(state);
   if (state.act === 2) return beginFieldSync(state);
   if (state.act === 4) return beginLadderSync(state);
-  if (state.act === 5) return beginDryRun(state);
+  if (state.act === 5) return state.dryRun.complete ? beginLiveRun(state) : beginDryRun(state);
   return beginBurst(state);
 }
 
@@ -475,7 +501,9 @@ export function beginSync(state: SimState): SimState {
 export function killProcess(state: SimState): SimState {
   const canKill = state.act === 3 && state.operations.some((operation) => operation.stage === "sendAck" || operation.stage === "ackArrived");
   if (!canKill) return event(state, "kill switch waiting: create a page first, then stop before its receipt docks");
-  return event({ ...state, operations: [], packets: [], halted: true }, "✕ process stopped after create, before receipt writeback");
+  // A lookup still on the wire dies with the process, or its sign would stay up once the pass is idle.
+  const transitions = state.transitions.filter((motion) => motion.kind !== "query");
+  return event({ ...state, operations: [], packets: [], transitions, halted: true }, "✕ process stopped after create, before receipt writeback");
 }
 
 function advancePage(state: SimState, operation: Operation): SimState {
@@ -490,10 +518,10 @@ function advancePage(state: SimState, operation: Operation): SimState {
       const found = state.remote.find((remote) => remote.syncKey === row.syncKey);
       if (found) {
         const recovered = !row.receipt;
-        const text = recovered ? `row ${row.id}: key hit — recover by writing the receipt only` : `row ${row.id}: duplicate delivery bounced off key ${row.syncKey}`;
+        const text = recovered ? `row ${row.id}: key hit, so recover by writing the receipt only` : `row ${row.id}: duplicate delivery bounced off key ${row.syncKey}`;
         return queueReceipt(event(state, text), operation, found.id, recovered);
       }
-      return schedule(event(state, `row ${row.id}: key miss — create is allowed`), { ...operation, stage: "sendWrite", dueTick: state.lastTick });
+      return schedule(event(state, `row ${row.id}: key miss, so create is allowed`), { ...operation, stage: "sendWrite", dueTick: state.lastTick });
     }
     case "sendWrite": {
       const emitted = emitMotion(state, "write", row.id, 0, 1);
@@ -513,7 +541,7 @@ function advancePage(state: SimState, operation: Operation): SimState {
       const drop = state.toggles.dropOneAck;
       const emitted = emitMotion(state, "ack", row.id, 1, drop ? 0.5 : 0, drop);
       const afterToggle = drop ? { ...emitted.state, toggles: { ...emitted.state.toggles, dropOneAck: false } } : emitted.state;
-      return schedule(event(afterToggle, drop ? `row ${row.id}: receipt packet is crossing the wire — it will be lost` : `row ${row.id}: receipt packet sent`), { ...operation, stage: drop ? "ackLost" : "ackArrived", dueTick: state.lastTick + TRANSIT_TICKS, packetId: emitted.motionId });
+      return schedule(event(afterToggle, drop ? `row ${row.id}: receipt packet is crossing the wire. It will be lost` : `row ${row.id}: receipt packet sent`), { ...operation, stage: drop ? "ackLost" : "ackArrived", dueTick: state.lastTick + TRANSIT_TICKS, packetId: emitted.motionId });
     }
     case "ackLost":
       return event(removePacket(state, operation.packetId), `row ${row.id}: ✕ ack lost; the write landed but the receipt slot is still empty`);
@@ -542,40 +570,32 @@ function advanceField(state: SimState, operation: Operation): SimState {
 
 function advanceLadder(state: SimState): SimState {
   const { markersCorrupted, firewallBlocks, transportError } = state.toggles;
+  if (!markersCorrupted && !firewallBlocks && !transportError) {
+    return { ...event(state, "rung 1 · no-op: normalized sections already equal"), ladder: { active: 1, resolved: 1, failed: [] }, specialReady: true };
+  }
+  // Only a rung that was tried and refused is struck out.
   const failed: number[] = [];
-  const fail = (rung: number): void => {
-    if (!failed.includes(rung)) failed.push(rung);
-  };
-  let active = 1;
-  let resolved = 1;
+  let rung = 2;
   let next = state;
   if (markersCorrupted || firewallBlocks) {
-    fail(2);
-    active = 2;
-    resolved = 3;
-    next = event(next, "rung 2 · swap: markers are not trustworthy");
+    failed.push(2);
+    rung = 3;
+    next = event(next, markersCorrupted ? "rung 2 · swap: markers are not trustworthy" : "rung 2 · swap: blocked by the firewall");
   }
-  if (markersCorrupted) {
-    if (markersCorrupted) next = event(next, "rung 3 · replace: guard passed; no child pages dropped");
-    active = 3;
-    resolved = 3;
-  }
+  if (markersCorrupted) next = event(next, "rung 3 · replace: guard passed; no child pages dropped");
   if (firewallBlocks) {
-    fail(3);
-    active = 4;
-    resolved = 4;
+    failed.push(3);
+    rung = 4;
     next = event(next, "403 packet: the request was unpalatable");
-    if (firewallBlocks && !transportError) next = event(next, "rung 4 · insert: anchored after the heading");
+    next = event(next, "rung 4 · insert: anchored after the heading");
   }
   if (transportError) {
-    fail(4);
-    active = 5;
-    resolved = 5;
-    next = event(next, "write packet landed; response died in transit");
+    // The write landed, so its rung is not struck out. Only the answer was lost.
+    next = event(next, `rung ${rung} · ${["swap", "replace", "insert"][rung - 2]}: write landed; response died in transit`);
     next = event(next, "rung 5 · read-back: normalized-equal · read_back_converged");
+    rung = 5;
   }
-  if (!markersCorrupted && !firewallBlocks && !transportError) next = event(next, "rung 1 · no-op: normalized sections already equal");
-  return { ...next, ladder: { active, resolved, failed }, specialReady: true };
+  return { ...next, ladder: { active: rung, resolved: rung, failed }, specialReady: true };
 }
 
 function advanceDryRun(state: SimState, stage: "dryRead" | "dryPatch"): SimState {
@@ -584,13 +604,12 @@ function advanceDryRun(state: SimState, stage: "dryRead" | "dryPatch"): SimState
     const failures = state.toggles.readFailure ? 1 : 0;
     const clean = state.fields.length - drifted.length;
     const statuses = state.fields.map((field) => field.owner === "manual" ? { ...field, status: "manual" as const } : { ...field, status: drifted.includes(field.name) ? "drift" as const : "clean" as const });
-    const next = { ...state, fields: statuses, dryRun: { complete: true, failures, drifted, clean }, driftCount: drifted.length, specialReady: true };
+    const next = { ...state, fields: statuses, dryRun: { complete: true, failures, drifted, clean, spent: false }, driftCount: drifted.length, specialReady: true };
     return event(next, failures ? `dry run: ${clean} clean · ${drifted.length} drift · 1 read failed` : `dry run: ${clean} clean · ${drifted.length} drift`);
   }
-  if (state.dryRun.failures > 0) return event({ ...state, specialReady: false }, "a broken preflight never escalates to writes");
   const drifted = new Set(state.dryRun.drifted);
   const fields = state.fields.map((field) => drifted.has(field.name) ? { ...field, remote: field.local, status: "clean" as const, manuallyEdited: false } : field);
-  return event({ ...state, fields, driftCount: 0, specialReady: true }, `live run: patched ${state.dryRun.drifted.length} drifted field${state.dryRun.drifted.length === 1 ? "" : "s"}`);
+  return event({ ...state, fields, dryRun: { ...state.dryRun, spent: true }, driftCount: 0, specialReady: true }, `live run: patched ${state.dryRun.drifted.length} drifted field${state.dryRun.drifted.length === 1 ? "" : "s"}`);
 }
 
 function advanceBurst(state: SimState): SimState {
@@ -599,17 +618,24 @@ function advanceBurst(state: SimState): SimState {
     content: `Project ${String.fromCharCode(65 + (index % 3))} · burst ${state.pass}`,
     syncKey: `bridge:cc:burst:${state.pass}:${index}`,
   }));
-  let next: SimState = { ...state, remote: [...state.remote, ...rows], nextRemote: state.nextRemote + rows.length, pagesCreated: state.pagesCreated + rows.length, specialReady: true };
+  const failure = state.toggles.chaos ? CHAOS_FAILURES[(state.pass - 1) % CHAOS_FAILURES.length] : undefined;
+  // A lost receipt sends every row again; a duplicate delivery sends one row again.
+  const sentAgain = failure === "ack" ? rows : failure === "duplicate" ? rows.slice(0, 1) : [];
+  const remote = [...state.remote];
+  let hits = 0;
+  for (const row of [...rows, ...sentAgain]) {
+    if (remote.some((page) => page.syncKey === row.syncKey)) hits += 1;
+    else remote.push(row);
+  }
+  const created = remote.length - state.remote.length;
+  let next: SimState = { ...state, remote, nextRemote: state.nextRemote + created, pagesCreated: state.pagesCreated + created, specialReady: true };
   if (state.toggles.renameRemote) {
     next = event(next, "remote page renamed; key route held · title-matched row unrouted, retrying forever, nagging you");
     next = { ...next, unrouted: next.unrouted + 1 };
   }
-  if (state.toggles.chaos) {
-    const failure = CHAOS_FAILURES[(state.pass - 1) % CHAOS_FAILURES.length];
-    if (failure === "ack") next = event({ ...next, recovered: next.recovered + rows.length }, "chaos: ack drop recovered by key");
-    if (failure === "duplicate") next = event(next, "chaos: duplicate delivery bounced; duplicates 0");
-    if (failure === "drift") next = event({ ...next, driftCount: next.driftCount + 1 }, "chaos: drift surfaced in the HUD");
-  }
+  if (failure === "ack") next = event({ ...next, recovered: next.recovered + hits }, `chaos: every receipt lost, every row sent again; the key check recovered ${hits}`);
+  if (failure === "duplicate") next = event(next, `chaos: one row delivered twice; the key check bounced ${hits}`);
+  if (failure === "drift") next = event({ ...next, driftCount: next.driftCount + 1 }, "chaos: drift surfaced in the HUD");
   return next;
 }
 
@@ -639,6 +665,44 @@ export function isIdle(state: SimState): boolean {
   return state.operations.length === 0 && state.packets.length === 0;
 }
 
+/** Lets a pass run to its end at once. */
+function settleNow(state: SimState): SimState {
+  let next = state;
+  for (let tick = 0; tick < 500 && !isIdle(next); tick += 1) next = step(next, next.lastTick + 1);
+  return next;
+}
+
+/** The scene each question is about. What the reader tried before is set aside, so that the
+ * question, the pass and the answer always speak of the same thing. */
+export function predictionScene(act: ActId): SimState {
+  if (act === 1 || act === 3) return settleNow(beginSync(setDropOneAck(createFocusedState(act), true)));
+  const start = createInitialState(act);
+  if (act === 4) return setAct4Obstacle(start, "firewallBlocks", true);
+  if (act === 5) return settleNow(beginSync(handEditField(handEditField(start, "Queue"), "PR Status")));
+  if (act === 6) return setAct6Toggle(start, "chaos", true); // the first chaos run loses the receipts
+  return start;
+}
+
+/** What the record shows once a pass has settled, in the words the answers use. */
+export function outcomeOf(state: SimState): string {
+  const pages = state.remote.length;
+  if (state.act === 1 || state.act === 3) return pages === 1 ? "one page" : pages === 2 ? "two pages" : `${pages} pages`;
+  if (state.act === 2) return state.fields.find((field) => field.remote !== field.local)?.name ?? "none of them";
+  if (state.act === 4) return (state.ladder.resolved ?? 1) > 1 ? "try a blunter write shape" : "nothing; the page was already right";
+  if (state.act === 5) {
+    if (!state.dryRun.complete || state.dryRun.failures > 0) return "nothing";
+    const written = state.dryRun.drifted.filter((name) => state.fields.some((field) => field.name === name && field.remote === field.local));
+    return written.length === 2 ? "the two drifted fields" : `${written.length} drifted fields`;
+  }
+  return duplicateRemoteIds(state).size > 0 ? "duplicates" : "zero";
+}
+
+/** What a writer's badge says, read from the fields themselves. */
+export function ownedBy(state: SimState, writer: WriterId): string {
+  const names = state.fields.filter((field) => field.owner === writer).map((field) => field.name);
+  return names.length > 0 ? `owns ${names.join(" + ")}` : "owns nothing now";
+}
+
 export function duplicateRemoteIds(state: SimState): Set<string> {
   const seen = new Map<string, string[]>();
   for (const row of state.remote) {
@@ -657,6 +721,10 @@ if (typeof document !== "undefined") {
     if (!element) throw new Error(`missing element ${selector}`);
     return element;
   };
+
+  // The page ships these parts hidden so that, with scripts off, a reader sees the text
+  // explanation instead of dead controls.
+  document.querySelectorAll<HTMLElement>("[data-needs-script]").forEach((element) => { element.hidden = false; });
 
   const tabs = ([1, 2, 3, 4, 5, 6] as ActId[]).map((act) => $<HTMLButtonElement>(`#act-${act}-tab`));
   const beatLabel = $("#beat-label");
@@ -684,6 +752,7 @@ if (typeof document !== "undefined") {
   let beat = 0;
   let state = createInitialState(activeAct);
   let selectedPrediction: string | undefined;
+  let outcome: string | undefined; // read from the record when the pass settles, then kept
   let lastFrame = 0;
   let draggedField: FieldName | undefined;
   const packetNodes = new Map<string, HTMLElement>();
@@ -693,10 +762,24 @@ if (typeof document !== "undefined") {
     return state.remote.length === 1 && !state.outbox[0]?.receipt && isIdle(state);
   }
 
-  function revealReady(): boolean {
-    if (!selectedPrediction || !isIdle(state)) return false;
-    if (activeAct === 1 || activeAct === 3) return state.outbox[0]?.receipt !== undefined;
-    return state.specialReady;
+  const revealReady = (): boolean => outcome !== undefined;
+  // While a question is open nothing in the scene can change, so the answer fits the question. The
+  // reader can still walk away: Reset and the other acts throw the question out and start clean.
+  const questionOpen = (): boolean => beat === 2 && !revealReady();
+
+  function clearGuess(): void {
+    selectedPrediction = undefined;
+    outcome = undefined;
+  }
+
+  // Every render writes its parts again. Leaving a part alone when nothing in it changed keeps
+  // keyboard focus, and keeps a screen reader from hearing the same words on every tick.
+  const written = new WeakMap<HTMLElement, string>();
+  function fill(element: HTMLElement, html: string): boolean {
+    if (written.get(element) === html) return false;
+    written.set(element, html);
+    element.innerHTML = html;
+    return true;
   }
 
   function readyForNext(): boolean {
@@ -710,17 +793,19 @@ if (typeof document !== "undefined") {
   }
 
   function setAct(act: ActId): void {
+    if (act === activeAct) return; // already here: keep the place. Reset starts over.
     activeAct = act;
     beat = 0;
     state = createInitialState(act);
-    selectedPrediction = undefined;
+    clearGuess();
     clearWire();
     render();
   }
 
   function resetForBeat(): void {
-    selectedPrediction = undefined;
-    if (activeAct === 1 || activeAct === 3) state = beat === 0 ? createInitialState(activeAct) : createFocusedState(activeAct);
+    clearGuess();
+    if (beat === 0) state = createInitialState(activeAct);
+    else if (activeAct === 1 || activeAct === 3) state = createFocusedState(activeAct);
     clearWire();
   }
 
@@ -730,12 +815,19 @@ if (typeof document !== "undefined") {
       resetForBeat();
     } else if (beat === 1 && readyForNext()) {
       beat = 2;
-      selectedPrediction = undefined;
+      clearGuess();
+      state = predictionScene(activeAct);
+      clearWire();
     } else if (beat === 2 && revealReady()) {
       beat = 0;
       resetForBeat();
     }
     render();
+    // The button that was just pressed may have nothing to do now. Go to what comes next.
+    if (nextButton.disabled) {
+      const next = beat === 2 ? prediction.querySelector<HTMLElement>("[data-answer]") : beat === 1 ? toggleControls.querySelector<HTMLElement>("[data-toggle]") : syncButton;
+      next?.focus({ preventScroll: true });
+    }
   }
 
   function choosePrediction(answer: string): void {
@@ -831,62 +923,96 @@ function renderProjects(): void {
     }
   }
 
+  function dryStatus(): string {
+    const { complete, failures, drifted, clean, spent } = state.dryRun;
+    if (!complete) return "dry run not started";
+    if (spent) return "live run done · run dry again before the next one";
+    const note = failures ? " · 1 read failed · live run blocked" : drifted.length === 0 ? " · nothing to write" : "";
+    return `last dry run: ${clean} clean · ${drifted.length} drift${note}`;
+  }
+
   function renderSpecialPanels(): void {
-    specialLocal.replaceChildren();
-    specialRemote.replaceChildren();
+    let local = "";
+    let remote = "";
     if (activeAct === 2) {
-      specialLocal.innerHTML = `<div class="writer-grid"><div class="writer-lane" data-writer="control-tower" draggable="false"><strong>control-tower</strong><span class="writer-badge local-badge">owns Queue + Review Date</span></div><div class="writer-lane" data-writer="signal-sync" draggable="false"><strong>signal-sync</strong><span class="writer-badge remote-badge">owns Freshness</span></div><div class="writer-lane manual-lane" data-writer="manual" draggable="false"><strong>manual</strong><span class="writer-badge">✍ Notes</span></div></div><p class="drag-hint">drag a field chip to move ownership</p>${state.fields.map((field) => `<div class="field-chip" draggable="true" data-field="${field.name}"><strong>${field.name}</strong><span>${field.owner}</span></div>`).join("")}`;
-      specialRemote.innerHTML = `<div class="remote-field-groups"><strong>REMOTE fields</strong>${PROJECTS.map((project) => `<div class="remote-field-group"><b>${project}</b>${state.fields.map((field) => `<span class="field-line ${field.status}"><span>${field.name}</span><span>${field.remote}</span><em>${field.status}</em></span>`).join("")}</div>`).join("")}</div>`;
-      specialLocal.querySelectorAll<HTMLElement>(".field-chip").forEach((chip) => {
+      const busy = !isIdle(state) || questionOpen();
+      const lane = (writer: WriterId, badge: string): string => `<div class="writer-lane${writer === "manual" ? " manual-lane" : ""}" data-writer="${writer}"><strong>${writer}</strong><span class="writer-badge ${badge}">${writer === "manual" ? "✍ " : ""}${ownedBy(state, writer)}</span></div>`;
+      const chip = (field: FieldState): string => field.owner === "manual"
+        ? `<div class="field-chip manual"><strong>${field.name}</strong><span>a person's field; it stays put</span></div>`
+        : `<div class="field-chip" draggable="${!busy}" tabindex="0" role="button" data-field="${field.name}" aria-disabled="${busy}" aria-label="${field.name}, owned by ${field.owner}. ${busy ? "It can move once the writers finish." : "Press Enter to give it to the other writer."}"><strong>${field.name}</strong><span>${field.owner}</span></div>`;
+      local = `<div class="writer-grid">${lane("control-tower", "local-badge")}${lane("signal-sync", "remote-badge")}${lane("manual", "")}</div><p class="drag-hint">drag a field chip, or tap it, to move ownership</p>${state.fields.map(chip).join("")}`;
+      remote = `<div class="remote-field-groups"><strong>REMOTE fields</strong>${PROJECTS.map((project) => `<div class="remote-field-group"><b>${project}</b>${state.fields.map((field) => `<span class="field-line ${field.status}"><span>${field.name}</span><span>${field.remote}</span><em>${field.status}</em></span>`).join("")}</div>`).join("")}</div>`;
+    }
+    if (activeAct === 4) {
+      const ladder = ["no-op", "swap", "replace", "insert", "read-back"];
+      remote = `<div class="ladder"><strong>fallback ladder</strong>${ladder.map((rung, index) => `<div class="ladder-rung ${state.ladder.active === index + 1 ? "active" : ""} ${state.ladder.resolved === index + 1 ? "resolved" : ""} ${state.ladder.failed.includes(index + 1) ? "failed" : ""}"><span>${index + 1}</span>${rung}</div>`).join("")}</div>`;
+    }
+    if (activeAct === 5) {
+      local = `<p class="hand-edit-hint">hand-edit any REMOTE field; Notes is a person's field, so no run changes it</p>`;
+      remote = `<div class="field-table editable-fields"><strong>REMOTE fields · click to hand-edit</strong>${state.fields.map((field) => `<button class="field-line ${field.status}" type="button" data-edit-field="${field.name}" ${questionOpen() ? "disabled" : ""}><span>${field.name}</span><span>${field.remote}</span><em>${field.owner === "manual" ? "manual" : field.status}</em></button>`).join("")}</div><div class="dry-status">${dryStatus()}</div>`;
+    }
+    if (activeAct === 6) {
+      const duplicates = duplicateCount(state);
+      local = `<div class="hud"><strong>HUD</strong><span>pages: ${state.pagesCreated}</span><span>duplicates: ${duplicates}</span><span>recovered: ${state.recovered}</span><span>drift: ${state.driftCount}</span><span>unrouted: ${state.unrouted}</span></div>${state.unrouted ? `<p class="purgatory">unrouted, retrying forever, nagging you</p>` : ""}`;
+      remote = `<p class="rename-note">${state.toggles.renameRemote ? "key-carrying rows still route" : "key routing is ready"}</p>`;
+    }
+    if (fill(specialLocal, local)) {
+      specialLocal.querySelectorAll<HTMLElement>("[data-field]").forEach((chip) => {
         chip.addEventListener("dragstart", () => { draggedField = chip.dataset.field as FieldName; });
+        // Phones cannot drag and keyboards cannot either: a tap or Enter hands the field to the other writer.
+        const handOver = (): void => {
+          if (questionOpen()) return;
+          const field = state.fields.find((candidate) => candidate.name === chip.dataset.field);
+          if (!field) return;
+          state = moveFieldOwnership(state, field.name, field.owner === "control-tower" ? "signal-sync" : "control-tower");
+          render();
+        };
+        chip.addEventListener("click", handOver);
+        chip.addEventListener("keydown", (keyEvent) => {
+          if (keyEvent.key === "Enter" || keyEvent.key === " ") { keyEvent.preventDefault(); handOver(); }
+        });
       });
       specialLocal.querySelectorAll<HTMLElement>(".writer-lane").forEach((lane) => {
         lane.addEventListener("dragover", (dragEvent) => dragEvent.preventDefault());
         lane.addEventListener("drop", (dropEvent) => {
           dropEvent.preventDefault();
           const owner = lane.dataset.writer;
-          if (draggedField && (owner === "control-tower" || owner === "signal-sync")) state = moveFieldOwnership(state, draggedField, owner);
+          if (!questionOpen() && draggedField && (owner === "control-tower" || owner === "signal-sync")) state = moveFieldOwnership(state, draggedField, owner);
           draggedField = undefined;
           render();
         });
       });
     }
-    if (activeAct === 4) {
-      const ladder = ["no-op", "swap", "replace", "insert", "read-back"];
-      specialRemote.innerHTML = `<div class="ladder"><strong>fallback ladder</strong>${ladder.map((rung, index) => `<div class="ladder-rung ${state.ladder.active === index + 1 ? "active" : ""} ${state.ladder.resolved === index + 1 ? "resolved" : ""} ${state.ladder.failed.includes(index + 1) ? "failed" : ""}"><span>${index + 1}</span>${rung}</div>`).join("")}</div>`;
-    }
-    if (activeAct === 5) {
-      specialLocal.innerHTML = `<p class="hand-edit-hint">hand-edit any REMOTE field; Notes is unowned</p>`;
-      specialRemote.innerHTML = `<div class="field-table editable-fields"><strong>REMOTE fields · click to hand-edit</strong>${state.fields.map((field) => `<button class="field-line ${field.status}" type="button" data-edit-field="${field.name}"><span>${field.name}</span><span>${field.remote}</span><em>${field.owner === "manual" ? "unowned" : field.status}</em></button>`).join("")}</div><div class="dry-status">${state.dryRun.complete ? `${state.dryRun.clean} clean · ${state.dryRun.drifted.length} drift${state.dryRun.failures ? " · 1 read failed" : ""}` : "dry run not started"}</div>`;
+    if (fill(specialRemote, remote)) {
       specialRemote.querySelectorAll<HTMLButtonElement>("[data-edit-field]").forEach((button) => button.addEventListener("click", () => { state = handEditField(state, button.dataset.editField as FieldName); render(); }));
-    }
-    if (activeAct === 6) {
-      const duplicates = duplicateCount(state);
-      specialLocal.innerHTML = `<div class="hud"><strong>HUD</strong><span>pages: ${state.pagesCreated}</span><span>duplicates: ${duplicates}</span><span>recovered: ${state.recovered}</span><span>drift: ${state.driftCount}</span><span>unrouted: ${state.unrouted}</span></div>${state.unrouted ? `<p class="purgatory">unrouted, retrying forever, nagging you</p>` : ""}`;
-      specialRemote.innerHTML = `<p class="rename-note">${state.toggles.renameRemote ? "key-carrying rows still route" : "key routing is ready"}</p>`;
     }
   }
 
   function renderToggles(): void {
     const controls: string[] = [];
-    if (activeAct === 1 || activeAct === 3) controls.push(`<button class="toggle" type="button" data-toggle="drop" aria-pressed="${state.toggles.dropOneAck}">✕ drop one ack</button>`);
+    const off = questionOpen() ? "disabled" : "";
+    if (activeAct === 1 || activeAct === 3) controls.push(`<button class="toggle" type="button" data-toggle="drop" aria-pressed="${state.toggles.dropOneAck}" ${off}>✕ drop one ack</button>`);
     if (activeAct === 3) {
-      controls.push(`<button class="toggle" type="button" data-toggle="duplicate" aria-pressed="${state.toggles.duplicateDelivery}">↯ duplicate delivery</button>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="duplicate" aria-pressed="${state.toggles.duplicateDelivery}" ${off}>↯ duplicate delivery</button>`);
       const canKill = state.operations.some((operation) => operation.stage === "sendAck" || operation.stage === "ackArrived");
-      controls.push(`<button class="toggle kill" type="button" data-toggle="kill" ${canKill ? "" : "disabled"}>✕ kill process mid-write</button>`);
+      controls.push(`<button class="toggle kill" type="button" data-toggle="kill" ${canKill && !off ? "" : "disabled"}>✕ kill process mid-write</button>`);
     }
     if (activeAct === 4) {
-      controls.push(`<button class="toggle" type="button" data-toggle="markers" aria-pressed="${state.toggles.markersCorrupted}">markers corrupted</button>`);
-      controls.push(`<button class="toggle" type="button" data-toggle="firewall" aria-pressed="${state.toggles.firewallBlocks}">firewall blocks the patch</button>`);
-      controls.push(`<button class="toggle" type="button" data-toggle="transport" aria-pressed="${state.toggles.transportError}">transport error</button>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="markers" aria-pressed="${state.toggles.markersCorrupted}" ${off}>markers corrupted</button>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="firewall" aria-pressed="${state.toggles.firewallBlocks}" ${off}>firewall blocks the patch</button>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="transport" aria-pressed="${state.toggles.transportError}" ${off}>transport error</button>`);
     }
-    if (activeAct === 5) controls.push(`<button class="toggle" type="button" data-toggle="read" aria-pressed="${state.toggles.readFailure}">make one read fail</button>`);
+    if (activeAct === 5) controls.push(`<button class="toggle" type="button" data-toggle="read" aria-pressed="${state.toggles.readFailure}" ${off}>make one read fail</button>`);
     if (activeAct === 6) {
-      controls.push(`<button class="toggle" type="button" data-toggle="rename" aria-pressed="${state.toggles.renameRemote}">rename remote page</button>`);
-      controls.push(`<button class="toggle" type="button" data-toggle="chaos" aria-pressed="${state.toggles.chaos}">CHAOS</button>`);
-      controls.push(`<label class="burst-control">event burst <input type="range" min="1" max="20" value="${state.burstSize}" data-burst /></label>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="rename" aria-pressed="${state.toggles.renameRemote}" ${off}>rename remote page</button>`);
+      controls.push(`<button class="toggle" type="button" data-toggle="chaos" aria-pressed="${state.toggles.chaos}" ${off}>CHAOS</button>`);
+      controls.push(`<label class="burst-control">event burst <input type="range" min="1" max="20" data-burst ${off} /></label>`);
     }
-    toggleControls.innerHTML = controls.join("");
+    const rebuilt = fill(toggleControls, controls.join(""));
+    // A slider's live value is not in its markup, so it is set from the state every time.
+    const burst = toggleControls.querySelector<HTMLInputElement>("[data-burst]");
+    if (burst) burst.value = String(state.burstSize);
+    if (!rebuilt) return;
     toggleControls.querySelectorAll<HTMLButtonElement>("button[data-toggle]").forEach((button) => {
       button.addEventListener("click", () => {
         const toggle = button.dataset.toggle;
@@ -902,26 +1028,16 @@ function renderProjects(): void {
         render();
       });
     });
-    const burst = toggleControls.querySelector<HTMLInputElement>("[data-burst]");
     burst?.addEventListener("input", () => { state = setBurstSize(state, Number(burst.value)); renderSpecialPanels(); });
   }
 
   function predictionOptions(): string[] {
     if (activeAct === 1) return ["one page", "two pages", "an error"];
     if (activeAct === 3) return ["one page", "two pages", "an error"];
-    if (activeAct === 2) return ["Queue", "Freshness", "none of them"];
+    if (activeAct === 2) return ["Queue", "PR Status", "none of them"];
     if (activeAct === 4) return ["give up and alert", "try a blunter write shape", "wait and retry the same thing"];
     if (activeAct === 5) return ["everything", "the two drifted fields", "the whole page"];
     return ["duplicates", "zero", "unrouted"];
-  }
-
-  function correctPrediction(): string {
-    if (activeAct === 1) return "two pages";
-    if (activeAct === 3) return "one page";
-    if (activeAct === 2) return "none of them";
-    if (activeAct === 4) return "try a blunter write shape";
-    if (activeAct === 5) return "the two drifted fields";
-    return "zero";
   }
 
   function renderNarrative(): void {
@@ -937,25 +1053,26 @@ function renderProjects(): void {
             ? (beat === 0 ? "The most common outcome is the boring one; say so." : prompt)
             : activeAct === 5
               ? (beat === 0 ? "hand-edit two fields, then run dry." : prompt)
-              : "Rent the view. Own the truth.";
+              : (beat === 2 ? prompt : "Rent the view. Own the truth.");
     beatCopy.textContent = copy;
     const isPredictionBeat = beat === 2;
     prediction.hidden = !isPredictionBeat;
     if (isPredictionBeat) {
       const options = predictionOptions();
-      prediction.innerHTML = `<p>WHAT HAPPENS NEXT?</p><div class="prediction-options">${options.map((option) => `<button class="prediction-button" type="button" data-answer="${option}" ${selectedPrediction ? "disabled" : ""}>${option}</button>`).join("")}</div>${selectedPrediction ? `<p class="guess-note">your guess: ${selectedPrediction}</p>` : ""}`;
-      prediction.querySelectorAll<HTMLButtonElement>("button").forEach((button) => button.addEventListener("click", () => choosePrediction(button.dataset.answer ?? "")));
+      // The answers stay focusable after a choice, so the keyboard keeps its place.
+      const rebuilt = fill(prediction, `<p>WHAT HAPPENS NEXT?</p><div class="prediction-options">${options.map((option) => `<button class="prediction-button" type="button" data-answer="${option}" aria-pressed="${option === selectedPrediction}" aria-disabled="${Boolean(selectedPrediction)}">${option}</button>`).join("")}</div>${selectedPrediction ? `<p class="guess-note">your guess: ${selectedPrediction}</p>` : ""}`);
+      if (rebuilt) prediction.querySelectorAll<HTMLButtonElement>("button").forEach((button) => button.addEventListener("click", () => choosePrediction(button.dataset.answer ?? "")));
     }
     const showReveal = isPredictionBeat && revealReady();
     reveal.hidden = !showReveal;
     if (showReveal) {
-      const correct = selectedPrediction === correctPrediction();
-      if (activeAct === 1) reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "The record says two pages."}</strong> ${duplicateCount(state) > 0 ? "⚠ duplicate remains flagged on REMOTE." : ""}</p><p>"The write succeeded. Only the <em>receipt</em> was lost. The tool couldn't tell the difference, so it lied by repetition."</p>`;
-      else if (activeAct === 3) reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "The key check converges to one page."}</strong> The retry queried the key, found the existing page, and returned only a receipt. ✓ recovered</p><p>"You don't prevent the duplicate delivery. You make it converge."</p><p>"The receipt is the queue's proof it was drained — provenance pointing both directions."</p><p>"The real system shipped for months with rung 3 missing its key check. Here's the run that found it."</p>`;
-      else if (activeAct === 2) reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the owner badge decides."}</strong></p><p>"Concurrency control by org chart. Conflicts aren't resolved here. They're unemployable."</p>`;
-      else if (activeAct === 4) reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the ladder keeps descending."}</strong> The request wasn't wrong. It was <em>unpalatable</em>. Rung four exists because arguing with a firewall is not a strategy.</p><p>"Five ways to write one paragraph, tried politest-first. The ladder is what 'robust' actually looks like: not one perfect write, but a stack of acceptable ones."</p>`;
-      else if (activeAct === 5) reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the dry run names the drift."}</strong></p><p>"Run the whole thing dry and you get the most useful report infrastructure can produce: a map of everywhere the view has stopped telling the truth."</p>`;
-      else reveal.innerHTML = `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the HUD keeps the count honest."}</strong></p><p>"Rent the view. Own the truth."</p>`;
+      const correct = selectedPrediction === outcome;
+      if (activeAct === 1) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : `The record says ${outcome}.`}</strong> ${duplicateCount(state) > 0 ? "⚠ duplicate remains flagged on REMOTE." : ""}</p><p>"The write succeeded. Only the <em>receipt</em> was lost. The tool couldn't tell the difference, so it lied by repetition."</p>`);
+      else if (activeAct === 3) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "The key check converges to one page."}</strong> The retry queried the key, found the existing page, and returned only a receipt. ✓ recovered</p><p>"You don't prevent the duplicate delivery. You make it converge."</p><p>"The queue holds a receipt proving it was drained, pointing at the exact downstream artifact. Provenance in both directions."</p><p>"The real build-log sync ran for months without this key check. Reading the code found the gap."</p>`);
+      else if (activeAct === 2) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the owner badge decides."}</strong></p><p>"Concurrency control by org chart. Conflicts aren't resolved here. They're unemployable."</p>`);
+      else if (activeAct === 4) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the ladder keeps descending."}</strong> The request wasn't wrong. It was <em>unpalatable</em>. Rung four exists because arguing with a firewall is not a strategy.</p><p>"Five ways to write one paragraph, tried politest-first. The ladder is what 'robust' actually looks like: not one perfect write, but a stack of acceptable ones."</p>`);
+      else if (activeAct === 5) fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the dry run names the drift."}</strong></p><p>"Run the whole thing dry and you get the most useful report infrastructure can produce: a map of everywhere the view has stopped telling the truth."</p>`);
+      else fill(reveal, `<p><strong>${correct ? "✓" : "✗"} ${correct ? "Correct." : "the HUD keeps the count honest."}</strong></p><p>"Rent the view. Own the truth."</p>`);
     }
     if (activeAct === 1 || activeAct === 3) {
       if (beat === 0) { nextButton.textContent = "set up a lost receipt →"; nextButton.disabled = false; }
@@ -970,8 +1087,35 @@ function renderProjects(): void {
     }
   }
 
+  // A rebuilt control loses keyboard focus. Remember which one had it and hand it to the new copy.
+  const FOCUS_KEYS: ReadonlyArray<readonly [string, string]> = [["toggle", "data-toggle"], ["editField", "data-edit-field"], ["answer", "data-answer"], ["field", "data-field"]];
+  function focusSelector(element: Element | null): string | undefined {
+    if (!(element instanceof HTMLElement)) return undefined;
+    for (const [key, attribute] of FOCUS_KEYS) {
+      const value = element.dataset[key];
+      if (value !== undefined) return `[${attribute}="${value}"]`;
+    }
+    return undefined;
+  }
+
+  // A run button switches off while its pass runs, which drops focus. Give it back afterwards.
+  let parked: HTMLButtonElement | undefined;
+
   function render(): void {
-    tabs.forEach((tab, index) => tab.setAttribute("aria-selected", String(activeAct === index + 1)));
+    const selector = focusSelector(document.activeElement);
+    parked = [syncButton, againButton].find((button) => button === document.activeElement) ?? parked;
+    paint();
+    if (selector && !document.activeElement?.matches(selector)) document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+    if (document.activeElement !== document.body && document.activeElement !== parked) parked = undefined;
+    if (!parked || document.activeElement !== document.body) return;
+    if (!parked.disabled) parked.focus({ preventScroll: true });
+    // In act 5 the live run may have to wait for another dry run, so the focus goes to that button.
+    else if (!againButton.disabled) againButton.focus({ preventScroll: true });
+  }
+
+  function paint(): void {
+    if (selectedPrediction && !revealReady() && isIdle(state)) outcome = outcomeOf(state);
+    tabs.forEach((tab, index) => tab.setAttribute("aria-pressed", String(activeAct === index + 1)));
     beatLabel.textContent = `ACT ${activeAct} · BEAT ${beat + 1} OF 3`;
     ruleLabel.textContent = ACTS[activeAct].subtitle;
     renderProjects();
@@ -981,26 +1125,30 @@ function renderProjects(): void {
     renderPackets();
     renderToggles();
     renderNarrative();
-    eventLog.innerHTML = state.events.map((entry) => `<li>t${entry.tick} · ${entry.text}</li>`).join("") || "<li>ready: choose a sync pass</li>";
+    fill(eventLog, state.events.map((entry) => `<li>t${entry.tick} · ${entry.text}</li>`).join("") || "<li>ready: choose a sync pass</li>");
     const inFlight = !isIdle(state);
-    const dryBlocked = activeAct === 5 && state.dryRun.complete && state.dryRun.failures > 0;
+    const liveBlocked = activeAct === 5 && state.dryRun.complete && liveRunBlock(state) !== undefined;
     syncButton.textContent = activeAct === 5 ? (state.dryRun.complete ? "▶ live run" : "▶ dry run") : activeAct === 2 ? "▶ run both writers" : activeAct === 4 ? "▶ run fallback ladder" : activeAct === 6 ? "▶ run burst" : "▶ run one sync pass";
     againButton.textContent = activeAct === 5 ? "⟳ dry run again" : "⟳ run again";
-    syncButton.disabled = inFlight || dryBlocked || (beat === 2 && Boolean(selectedPrediction));
-    againButton.disabled = inFlight || (beat === 2 && Boolean(selectedPrediction));
+    // In the last beat the answer starts the pass, so the run buttons wait.
+    syncButton.disabled = inFlight || liveBlocked || beat === 2;
+    againButton.disabled = inFlight || beat === 2;
   }
 
   tabs.forEach((tab, index) => tab.addEventListener("click", () => setAct((index + 1) as ActId)));
   syncButton.addEventListener("click", () => { state = beginSync(state); render(); });
-  againButton.addEventListener("click", () => { state = beginSync(state); render(); });
-  resetButton.addEventListener("click", () => { state = createInitialState(activeAct); beat = 0; selectedPrediction = undefined; clearWire(); render(); });
+  againButton.addEventListener("click", () => { state = activeAct === 5 ? beginDryRun(state) : beginSync(state); render(); });
+  resetButton.addEventListener("click", () => { state = createInitialState(activeAct); beat = 0; clearGuess(); clearWire(); render(); });
   nextButton.addEventListener("click", nextBeat);
 
   function frame(now: number): void {
     if (now - lastFrame >= SIM_SPEED_MS) {
       lastFrame = now;
-      state = step(state, state.lastTick + 1);
-      render();
+      // Nothing moves while idle, so leave the page alone: a rebuild would also drop keyboard focus.
+      if (!isIdle(state)) {
+        state = step(state, state.lastTick + 1);
+        render();
+      }
     }
     requestAnimationFrame(frame);
   }
