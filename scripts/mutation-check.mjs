@@ -1,18 +1,24 @@
 #!/usr/bin/env node
 // Removes one safety check at a time, in a throwaway copy of the repo, and
-// expects the tests that guard it to fail. Each patch in tests/mutations/
-// removes exactly one check. A patch that no longer applies is an error, and
-// so is a "failure" that is not a real failed test (such as a syntax error).
+// expects the test that guards it to fail. Each patch in tests/mutations/
+// removes exactly one check. A patch that no longer matches exactly one place
+// is an error, and so is a run in which the named test did not fail.
 //
 //   npm run mutation:check            run all patches, a few at a time
 //   npm run mutation:check -- 03 05   run only patches whose name starts so
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { listRepoFiles, makeCopy } from "./mutation-workspace.mjs";
+import {
+	applyOnce,
+	childEnv,
+	listRepoFiles,
+	makeCopy,
+	newReportPath,
+} from "./mutation-workspace.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const patchDir = path.join(root, "tests", "mutations");
@@ -20,53 +26,49 @@ const patchDir = path.join(root, "tests", "mutations");
 const FILES = listRepoFiles(root);
 const CONCURRENCY = Number(process.env.MUTATION_CONCURRENCY ?? 4);
 
-// patch name -> test files that must catch it
+// patch name -> [test file, words from the name of the test that must fail]
 const MUTATIONS = {
-	"01-publisher-page-replace-guard": ["tests/publisher-delete-guards.test.ts"],
+	"01-publisher-page-replace-guard": [
+		"tests/publisher-delete-guards.test.ts",
+		"on a page destination refuses a replacement",
+	],
 	"02-publisher-datasource-replace-guard": [
 		"tests/publisher-delete-guards.test.ts",
+		"on a data_source destination refuses a replacement",
 	],
-	"03-markdown-child-reference-guard": ["tests/safe-update.test.ts"],
-	"04-weekly-support-drift-boundary": ["tests/weekly-refresh.test.ts"],
-	"05-weekly-confirm-full-live": ["tests/weekly-refresh-confirmation.test.ts"],
+	"03-markdown-child-reference-guard": [
+		"tests/safe-update.test.ts",
+		"throws when a child database block would be removed",
+	],
+	"04-weekly-support-drift-boundary": [
+		"tests/weekly-refresh.test.ts",
+		"blocks weekly live before any child when support drift needs separate authority",
+	],
+	"05-weekly-confirm-full-live": [
+		"tests/weekly-refresh-confirmation.test.ts",
+		"refuses to run live without --confirm-full-live",
+	],
 	"06-hygiene-archive-prestate": [
 		"tests/notion-hygiene-archive-prestate.test.ts",
+		"refuses an archive when provider properties changed after approval",
 	],
 	"07-hygiene-properties-prestate": [
 		"tests/notion-hygiene-archive-prestate.test.ts",
+		"refuses property replacement when provider state changed after approval",
 	],
 	"08-hygiene-markdown-prestate": [
 		"tests/notion-hygiene-archive-prestate.test.ts",
+		"refuses markdown replacement when content changed after approval",
 	],
-	"09-publish-dry-run-live-conflict": ["tests/cli.test.ts"],
+	"09-publish-dry-run-live-conflict": [
+		"tests/cli.test.ts",
+		"rejects conflicting publish mode flags",
+	],
 	"10-publisher-write-verification-fail": [
 		"tests/publisher-write-verification.test.ts",
+		"when verifyWrites is fail",
 	],
 };
-
-// Nothing that could reach Notion or GitHub may be in the environment.
-const SECRET_NAME =
-	/(^|_)(NOTION|GITHUB|GH)(_|$)|TOKEN|SECRET|API_KEY|PASSWORD|CREDENTIAL/i;
-function cleanEnv() {
-	const env = {};
-	for (const [key, value] of Object.entries(process.env)) {
-		if (!SECRET_NAME.test(key)) env[key] = value;
-	}
-	env.CI = "1";
-	return env;
-}
-const ENV = cleanEnv();
-const leaked = Object.keys(ENV).filter((key) => SECRET_NAME.test(key));
-if (leaked.length > 0) {
-	console.error(
-		`refusing to run: credential-like variables remain: ${leaked.join(", ")}`,
-	);
-	process.exit(2);
-}
-const removed = Object.keys(process.env).length - Object.keys(ENV).length;
-console.log(
-	`env: no Notion or GitHub credentials (${removed} variable(s) removed for the child runs)`,
-);
 
 async function inCopy(use) {
 	const dir = makeCopy(root, FILES);
@@ -77,16 +79,16 @@ async function inCopy(use) {
 	}
 }
 
-function run(cmd, args, cwd) {
+function vitest(args, cwd) {
 	if (path.resolve(cwd) === root) {
 		throw new Error("tests must run in a copy, not in the checkout");
 	}
 	return new Promise((resolve) => {
-		const child = spawn(cmd, args, {
-			cwd,
-			env: ENV,
-			stdio: ["ignore", "pipe", "pipe"],
-		});
+		const child = spawn(
+			process.execPath,
+			[path.join(cwd, "node_modules", "vitest", "vitest.mjs"), "run", ...args],
+			{ cwd, env: childEnv(cwd), stdio: ["ignore", "pipe", "pipe"] },
+		);
 		let out = "";
 		child.stdout.on("data", (d) => (out += d));
 		child.stderr.on("data", (d) => (out += d));
@@ -94,67 +96,37 @@ function run(cmd, args, cwd) {
 	});
 }
 
-function vitestArgs(files, outputFile) {
-	return [
-		"vitest",
-		"run",
-		...files,
-		"--reporter=json",
-		`--outputFile=${outputFile}`,
-		"--coverage.enabled=false",
-	];
-}
-
 async function mutate(name) {
-	const patch = path.join(patchDir, `${name}.patch`);
+	const [file, guard] = MUTATIONS[name];
 	return inCopy(async (dir) => {
-		const applied = spawnSync("git", ["apply", "--check", patch], {
-			cwd: dir,
-			encoding: "utf8",
-		});
-		if (applied.status !== 0) {
-			return {
-				name,
-				state: "ERROR",
-				detail: `patch does not apply: ${applied.stderr.trim()}`,
-			};
-		}
-		spawnSync("git", ["apply", patch], { cwd: dir });
-		const outputFile = path.join(dir, "result.json");
-		const { code } = await run(
-			"npx",
-			vitestArgs(MUTATIONS[name], outputFile),
+		const problem = applyOnce(path.join(patchDir, `${name}.patch`), dir);
+		if (problem) return { name, state: "ERROR", detail: problem };
+		const report = newReportPath(dir);
+		const { code } = await vitest(
+			[file, "--reporter=json", `--outputFile=${report}`],
 			dir,
 		);
-		let report;
+		let failed;
 		try {
-			report = JSON.parse(readFileSync(outputFile, "utf8"));
+			failed = JSON.parse(readFileSync(report, "utf8")).testResults.flatMap(
+				(result) =>
+					result.assertionResults
+						.filter((test) => test.status === "failed")
+						.map((test) => test.fullName),
+			);
 		} catch {
-			return {
-				name,
-				state: "ERROR",
-				detail: "no test report (the copy did not run)",
-			};
+			return { name, state: "ERROR", detail: "no test report" };
 		}
-		const failed = report.testResults.flatMap((file) =>
-			file.assertionResults
-				.filter((test) => test.status === "failed")
-				.map((test) => test.fullName),
-		);
-		if (failed.length === 0) {
-			return code === 0
-				? { name, state: "SURVIVED", detail: "all guarding tests still pass" }
-				: {
-						name,
-						state: "ERROR",
-						detail: "run failed with no failed test (broken patch?)",
-					};
+		if (failed.some((test) => test.includes(guard))) {
+			return { name, state: "CAUGHT", detail: `by "${guard}"` };
 		}
-		return {
-			name,
-			state: "CAUGHT",
-			detail: `${failed.length} failing; first: ${failed[0]}`,
-		};
+		return code === 0
+			? { name, state: "SURVIVED", detail: "all guarding tests still pass" }
+			: {
+					name,
+					state: "ERROR",
+					detail: `"${guard}" did not fail; failing: ${failed.join("; ") || "no test"}`,
+				};
 	});
 }
 
@@ -175,10 +147,8 @@ async function main() {
 	}
 
 	// The same tests must be green with nothing removed.
-	const files = [...new Set(names.flatMap((n) => MUTATIONS[n]))];
-	const baseline = await inCopy((dir) =>
-		run("npx", vitestArgs(files, path.join(dir, "result.json")), dir),
-	);
+	const files = [...new Set(names.map((n) => MUTATIONS[n][0]))];
+	const baseline = await inCopy((dir) => vitest(files, dir));
 	if (baseline.code !== 0) {
 		console.error(`baseline is not green:\n${baseline.out.slice(-2000)}`);
 		process.exit(2);
@@ -207,9 +177,7 @@ async function main() {
 	let floorHeld = true;
 	if (filters.length === 0) {
 		// The full suite, with the coverage floor from vitest.config.ts.
-		const floor = await inCopy((dir) =>
-			run("npx", ["vitest", "run", "--coverage"], dir),
-		);
+		const floor = await inCopy((dir) => vitest(["--coverage"], dir));
 		floorHeld = floor.code === 0;
 		console.log(
 			floorHeld
