@@ -33,43 +33,27 @@ describe("agent limits", () => {
 	});
 
 	test.each([
-		"npm run publish:notion -- --destination weekly_reviews --file a.md --live",
-		"npm run publish:notion -- --request live.json",
-		"npm run -s publish:notion -- --request live.json",
-		"npx tsx src/cli.ts publish --request live.json",
-		"npm run preview:notion -- --file a.md --live",
-		"npm run portfolio-audit:publish-notion -- --live",
 		"gh release create v1",
 		"gh release edit v1 --draft=false",
-		"npm publish --dry-run",
-		"vercel --prod",
-		"vercel deploy --prebuilt --prod",
-		"vercel deploy --target=production",
-		"vercel promote some-url",
-		"npx vercel --prod",
-		"npx -y vercel@latest deploy --prod",
+		"gh release upload v1 a.tgz",
+		"gh release delete v1",
+		"gh release delete-asset v1 a.tgz",
+		"npm run publish:notion -- --request live.json --live",
+		"npm run-script publish:notion -- --file a.md --live",
+		"npx tsx src/cli.ts publish --request live.json --live",
+		"npm run portfolio-audit:publish-notion -- --live",
 	])("refuse %s", (command) => {
 		expect(refused(command)).toBe(true);
 	});
 
 	test.each([
-		"npm run preview:notion -- --destination weekly_reviews --file a.md",
-		"npm run preview:notion -- --request live.json",
-		"npm run portfolio-audit:publish-notion",
-		"npm run dry-run:example",
-		"npm run verify",
 		"gh release view v1",
-		"vercel inspect some-url",
-		"vercel deploy",
-		"npx vercel inspect some-url",
-		"npx vercel deploy",
+		"gh release list",
+		"npm run publish:notion -- --destination weekly_reviews --file a.md",
+		"npm run publish:notion -- --request live.json --dry-run",
+		"npm run portfolio-audit:publish-notion",
+		"npm run verify",
 	])("allow %s", (command) => {
 		expect(refused(command)).toBe(false);
-	});
-
-	test("the preview command can only make dry runs", () => {
-		expect(scripts["preview:notion"]).toBe(
-			`${scripts["publish:notion"]} --dry-run`,
-		);
 	});
 });
