@@ -11,7 +11,7 @@ Use this file when deciding whether a legacy script should be migrated, kept as 
 Preferred operator surface:
 
 - `notion-os ...`
-- modern npm aliases such as `control-tower:sync`, `governance:audit`, `signals:sync`, `bridge-db:sync`, and `rollout:operational`
+- modern npm aliases such as `control-tower:sync`, `governance:audit`, `signals:sync`, and `rollout:operational`
 
 Legacy `portfolio-audit:*` script names remain compatibility aliases where they still matter, but they are no longer the recommended default surface.
 
@@ -95,11 +95,6 @@ These commands are part of the durable shared CLI surface and should stay discov
 - `rollout operational`
 - `rollout cohort`
 - `rollout vercel-readiness`
-
-### Bridge DB
-
-- `bridge-db sync`
-- `bridge-db status`
 
 ### Maintenance
 
