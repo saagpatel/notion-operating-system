@@ -310,7 +310,7 @@ credentials, call Notion, or provide scheduler proof.
 | `npm run typecheck`                                                        | TypeScript type checking                                                                                 |
 | `make check`                                                               | Lint, format check, typecheck, tests, build, and three CLI/install smokes                                |
 | `npm test`                                                                 | Run Vitest tests                                                                                         |
-| `npm run verify`                                                           | Typecheck, mutation check with the full tests and coverage floor, build, three CLI/install smokes        |
+| `npm run verify`                                                           | Typecheck, full tests, mutation check and coverage floor of the last commit, build, three smokes         |
 | `npm run verify:fresh-clone`                                               | Fresh-machine confidence check                                                                           |
 | `npm run doctor`                                                           | Verify local setup                                                                                       |
 
