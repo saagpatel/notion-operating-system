@@ -256,10 +256,10 @@ test("selector-only views cannot establish title ownership", () => {
 			complete: false,
 			text: "",
 		});
-		expect(pageIdentity({ ...page, properties })?.title).toBe(page.title);
+		expect(pageIdentity({ ...page, properties })).toBeUndefined();
 		expect(selectorText({ properties }, name)).toEqual({
-			complete: true,
-			text: "alpha",
+			complete: false,
+			text: "",
 		});
 	}
 });
@@ -399,4 +399,29 @@ test("a frozen registration can retry with its original properties", () => {
 	const retry = { ...page };
 	recordHydratedTitle(retry, cell);
 	expect(pageIdentity(retry)?.title).toBe(page.title);
+});
+
+test("a winning title marker cannot acquire a missing selector from another page", () => {
+	for (const name of ["Project Key", "Local Path"] as const) {
+		const a = fixture(),
+			b = fixture();
+		b.page.id = "b".repeat(32);
+		Object.assign(a.page.properties, {
+			[name]: { type: "rich_text", rich_text: [{ plain_text: "foreign" }] },
+		});
+		recordHydratedTitle(a.page, a.cell);
+		recordHydratedTitle(b.page, b.cell);
+		const mixed = {
+			...b.page,
+			properties: { ...a.page.properties, ...b.page.properties },
+		};
+		expect(selectorText(mixed, name).complete).toBe(false);
+		const { lookup } = indexIdentities(
+			[{ key: "foreign", path: "foreign", title: b.page.title }],
+			(x) => x,
+		);
+		const result = joinProjectPages([mixed], lookup);
+		expect(result).toHaveLength(1);
+		expect(result[0]?.state).not.toBe("matched");
+	}
 });
