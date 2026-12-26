@@ -283,7 +283,11 @@ export async function fetchAllPages(
 				if (!isDeepStrictEqual(identified.get(page.id), current)) return false;
 				identified.delete(page.id);
 			} else {
-				const i = anonymous.findIndex((row) => isDeepStrictEqual(row, page));
+				const i = anonymous.findIndex(
+					(row) =>
+						isDeepStrictEqual(row, page) &&
+						isDeepStrictEqual(evidence(row), current),
+				);
 				if (i < 0) return false;
 				anonymous.splice(i, 1);
 			}

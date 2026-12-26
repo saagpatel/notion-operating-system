@@ -2060,3 +2060,80 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 		expect(() => snapshotPages(issued, projectSchema.id)).toThrow(/unchanged/);
 	}
 });
+
+test("anonymous pagination compares original selector IDs even when both cells become missing", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const anonymous = (id: string) => ({
+		parent: { data_source_id: projectSchema.id },
+		in_trash: false,
+		properties: {
+			Name: { id: "title", type: "title", title: [] },
+			"Project Key": {
+				type: "rich_text",
+				id,
+				rich_text: [{ plain_text: "alpha" }],
+			},
+		},
+	});
+	const request = vi
+		.fn()
+		.mockResolvedValueOnce({
+			results: [anonymous("B")],
+			has_more: true,
+			next_cursor: "next",
+		})
+		.mockResolvedValueOnce({ results: [], has_more: false })
+		.mockResolvedValueOnce({ results: [anonymous("C")], has_more: false });
+	await expect(
+		fetchProjectInventory(
+			{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+			projectSchema.id,
+			"Name",
+			withColumns("Project Key"),
+			true,
+			"snapshot",
+		),
+	).rejects.toThrow(/changed during pagination/);
+});
+test("unversioned title previews can reserve but cannot identify a project", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const { pageIdentity } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	for (const id of [undefined, "a".repeat(32)]) {
+		const page = {
+			id,
+			parent: { data_source_id: projectSchema.id },
+			in_trash: false,
+			properties: {
+				Name: {
+					id: "title",
+					type: "title",
+					has_more: !id,
+					title: Array.from({ length: id ? 25 : 1 }, (_, i) => ({
+						plain_text: i ? "" : "Alpha",
+					})),
+				},
+			},
+		};
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce({ results: [page], has_more: false });
+		const read = (mode?: "snapshot") =>
+			fetchProjectInventory(
+				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+				projectSchema.id,
+				"Name",
+				projectSchema,
+				true,
+				mode,
+			);
+		const [preview] = await read("snapshot");
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(preview).toMatchObject({ title: "Alpha", titlePartial: true });
+		expect(pageIdentity(preview!)).toBeUndefined();
+		request.mockResolvedValueOnce({ results: [page], has_more: false });
+		await expect(read()).rejects.toThrow();
+	}
+});
