@@ -745,15 +745,11 @@ export async function fetchAllPages(
 					if (
 						options.snapshotOnly &&
 						(!isDeepStrictEqual(
-							rollup,
-							refreshed.properties["Build Session Count"],
+							blockerEvidence(blocker),
+							blockerEvidence(
+								refreshed.properties["Biggest Blocker"] as NotionPageProperty,
+							),
 						) ||
-							!isDeepStrictEqual(
-								blockerEvidence(blocker),
-								blockerEvidence(
-									refreshed.properties["Biggest Blocker"] as NotionPageProperty,
-								),
-							) ||
 							!isDeepStrictEqual(
 								sessions,
 								refreshed.properties["Build Sessions"],
@@ -769,10 +765,14 @@ export async function fetchAllPages(
 						});
 					if (
 						options.snapshotOnly &&
-						!isDeepStrictEqual(
-							projected(page.properties),
-							projected(refreshed.properties),
-						)
+						(!isDeepStrictEqual(
+							rollup,
+							refreshed.properties["Build Session Count"],
+						) ||
+							!isDeepStrictEqual(
+								projected(page.properties),
+								projected(refreshed.properties),
+							))
 					)
 						throw new Error("Project changed during title hydration");
 					if (
