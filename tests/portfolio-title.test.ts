@@ -347,3 +347,41 @@ test("preview and rich link mentions require a web destination", async () => {
 		}
 	}
 });
+test("all ID-bearing title variants validate before normalization", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const requestJson = vi.fn();
+	Object.assign(client, { http: { requestJson } });
+	for (const type of ["user", "page", "database", "custom_emoji"]) {
+		const reply = (id: string) => ({
+			property_item: { type: "title", id: "title" },
+			results: [
+				{
+					id: "title",
+					type: "title",
+					title: {
+						type: "mention",
+						plain_text: "same",
+						mention: { type, [type]: { id } },
+					},
+				},
+			],
+			has_more: false,
+		});
+		for (const id of ["not-an-id", "1".repeat(31), "1-".repeat(32)]) {
+			requestJson.mockReset().mockResolvedValue(reply(id));
+			await expect(client.retrieveFullTitle("page", "title")).rejects.toThrow(
+				/target/,
+			);
+			expect(requestJson).toHaveBeenCalledTimes(1);
+		}
+		const compact = "0123456789ab4def8123456789abcdef";
+		requestJson
+			.mockResolvedValueOnce(reply("01234567-89AB-4DEF-8123-456789ABCDEF"))
+			.mockResolvedValue(reply(compact));
+		expect(await client.retrieveFullTitle("page", "title")).toEqual([
+			reply(compact).results[0]!.title,
+		]);
+	}
+});
