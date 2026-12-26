@@ -140,10 +140,18 @@ function matchingDestination(
 	kind: "page" | "database",
 ) {
 	try {
+		if (
+			!/^(?:(?:https|notion):\/\/[^/]|\/[^/])/i.test(href) ||
+			/[\s\\]/.test(href)
+		)
+			return false;
 		const url = new URL(href, "https://www.notion.so/");
 		if (
-			!/(^|\.)notion\.(so|site|com)$/i.test(url.hostname) &&
-			url.protocol !== "notion:"
+			!["https:", "notion:"].includes(url.protocol) ||
+			url.username ||
+			url.password ||
+			url.port ||
+			!/(^|\.)notion\.(so|site|com)$/i.test(url.hostname)
 		)
 			return false;
 		const pageIds = kind === "page" ? url.searchParams.getAll("p") : [];
@@ -153,12 +161,18 @@ function matchingDestination(
 		const pattern =
 			/(?:^|-)([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 		if (
+			segment.includes("/") ||
 			!pattern.test(segment) ||
 			pageIds.length > 1 ||
 			(kind === "database" && url.searchParams.has("p"))
 		)
 			return false;
-		if (pageIds.length && !/^[0-9a-f-]{32,36}$/i.test(pageIds[0]!))
+		if (
+			pageIds.length &&
+			!/^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(
+				pageIds[0]!,
+			)
+		)
 			return false;
 		const targets = pageIds.length ? pageIds : [segment];
 		return targets.every((value) => {
@@ -189,7 +203,7 @@ function validDate(date: NonNullable<IdentityFragment["mention"]>["date"]) {
 	function instant(value: unknown) {
 		if (typeof value !== "string") return NaN;
 		const match =
-			/^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?)?$/.exec(
+			/^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?)?$/.exec(
 				value,
 			);
 		if (!match) return NaN;
