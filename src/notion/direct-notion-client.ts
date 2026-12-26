@@ -1,6 +1,7 @@
-import { exclusiveRollupPayload } from "./property-evidence.js";
-import { encodeNotionPathSegment, propertyKey } from "./property-evidence.js";
 import {
+	exclusiveRollupPayload,
+	encodeNotionPathSegment,
+	propertyKey,
 	marked,
 	incompleteEnvelope,
 	incompleteStatus,
@@ -708,6 +709,11 @@ function continuationMatches(
 		return false;
 	}
 }
+function exclusiveItem(item: object, type: string) {
+	return Object.keys(item).every((key) =>
+		["object", "id", "type", "request_status", "next_url", type].includes(key),
+	);
+}
 export class PageIdentityReader {
 	constructor(
 		private readonly http: {
@@ -750,6 +756,7 @@ export class PageIdentityReader {
 				markedPayload(prop) ||
 				marked(page.request_status) ||
 				prop?.type !== "relation" ||
+				!exclusiveItem(prop, "relation") ||
 				!same(prop.id) ||
 				!Array.isArray(page.results) ||
 				typeof page.has_more !== "boolean" ||
@@ -765,6 +772,7 @@ export class PageIdentityReader {
 					incompleteEnvelope(item) ||
 					markedPayload(item.relation) ||
 					item.type !== "relation" ||
+					!exclusiveItem(item, "relation") ||
 					!same(item.id) ||
 					ids.has(id)
 				)
@@ -831,6 +839,7 @@ export class PageIdentityReader {
 				incompleteEnvelope(item) ||
 				marked(response.request_status) ||
 				item?.type !== "rollup" ||
+				!exclusiveItem(item, "rollup") ||
 				typeof item.id !== "string" ||
 				encodeNotionPathSegment(item.id) !==
 					encodeNotionPathSegment(propertyId) ||
@@ -981,6 +990,7 @@ export class PageIdentityReader {
 				incompleteEnvelope(response) ||
 				markedPayload(response.property_item) ||
 				response.property_item?.type !== field ||
+				!exclusiveItem(response.property_item, field) ||
 				propertyKey(response.property_item.id) !== propertyKey(propertyId) ||
 				typeof response.has_more !== "boolean" ||
 				(response.request_status !== undefined &&
@@ -994,6 +1004,7 @@ export class PageIdentityReader {
 					incompleteEnvelope(raw) ||
 					markedPayload(raw[field]) ||
 					raw.type !== field ||
+					!exclusiveItem(raw, field) ||
 					(field === "title" ? "rich_text" : "title") in raw ||
 					"unsupported" in raw ||
 					"incomplete" in raw
