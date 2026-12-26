@@ -668,6 +668,7 @@ export async function fetchAllPages(
 						typeof sessions.has_more === "boolean" &&
 						Array.isArray(ids) &&
 						ids.length <= 25 &&
+						!(sessions.has_more && ids.length !== 25) &&
 						ids.every(Boolean) &&
 						new Set(ids).size === ids.length &&
 						!("unsupported" in sessions) &&

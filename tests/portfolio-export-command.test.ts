@@ -666,6 +666,15 @@ test("export preserves pages and withholds disputed attention even with incomple
 		fromEndpoint(50, 37);
 		await expect(run()).rejects.toThrow(/Decreasing rollup count/);
 		expect(await readFile(output)).toEqual(previousCount);
+		const short = counted({ type: "number", number: 2, function: "count" });
+		short.properties["Build Sessions"] = sessions(1, true);
+		query.mockResolvedValueOnce({ results: [short], has_more: false });
+		const callsBeforeShort = aggregate.mock.calls.length;
+		aggregate.mockResolvedValue(2);
+		await expect(run()).rejects.toThrow(/count relation/);
+		expect(aggregate).toHaveBeenCalledTimes(callsBeforeShort);
+		expect(await readFile(output)).toEqual(previousCount);
+		aggregate.mockReset();
 		const overstated = counted({
 			type: "number",
 			number: 50,
