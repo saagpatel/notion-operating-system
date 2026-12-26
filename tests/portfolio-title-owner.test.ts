@@ -124,6 +124,33 @@ test("an unrelated registered cell cannot supply a key in either order", () => {
 		{ Name: cell, "Project Key": key },
 		{ "Project Key": key, Name: cell },
 	]) {
+		const { lookup } = indexIdentities(
+			[{ key: "other", title: page.title, path: "demo" }],
+			(x) => x,
+		);
+		const keyed = {
+			...page,
+			id: "c".repeat(32),
+			properties: {
+				"Project Key": {
+					type: "rich_text",
+					rich_text: [{ plain_text: "other" }],
+				},
+			},
+		};
+		expect(joinProjectPages([keyed], lookup)[0]?.state).toBe("matched");
+		expect(
+			joinProjectPages([{ ...page, properties }, keyed], lookup)[1]?.state,
+		).toBe("ambiguous");
 		expect(pageIdentity({ ...page, properties })).toBeUndefined();
 	}
+});
+
+test("accepted copies stay bound after replacing the properties object", () => {
+	const { page, cell } = fixture();
+	recordHydratedTitle(page, cell);
+	const copy = { ...page };
+	expect(pageIdentity(copy)?.title).toBe(page.title);
+	Object.assign(copy, { properties: {} });
+	expect(pageIdentity(copy)).toBeUndefined();
 });
