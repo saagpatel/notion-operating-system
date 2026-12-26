@@ -1,0 +1,476 @@
+import { DirectNotionClient } from "../src/notion/direct-notion-client.js";
+import { expect, test, vi } from "vitest";
+const projectSchema = {
+	id: "5".repeat(32),
+	properties: { Name: { id: "title", type: "title" } },
+};
+function withColumns(...names: string[]) {
+	return {
+		...projectSchema,
+		properties: {
+			...projectSchema.properties,
+			...Object.fromEntries(
+				names.map((name) => [name, { type: "rich_text", id: name }]),
+			),
+		},
+	};
+}
+test("only snapshot inventories preserve anonymous rows and compare all properties across reads", async () => {
+	const { fetchProjectInventory, snapshotPages } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const request = vi.fn();
+	const read = (mode?: "snapshot") =>
+		fetchProjectInventory(
+			{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+			projectSchema.id,
+			"Name",
+			projectSchema,
+			true,
+			mode,
+		);
+	const make = (name: string) => ({
+		parent: { data_source_id: projectSchema.id },
+		in_trash: false,
+		url: "",
+		properties: {
+			Name: { type: "title", id: "title", title: [{ plain_text: "Same" }] },
+			"Current State": { type: "select", select: { name } },
+		},
+	});
+	const a = make("Paused"),
+		b = make("Active");
+	request.mockResolvedValueOnce({ results: [a], has_more: false });
+	await expect(read()).rejects.toThrow(/Missing project page id/);
+	request.mockResolvedValueOnce({ results: [], has_more: false });
+	const empty = await read("snapshot");
+	expect(snapshotPages(empty, projectSchema.id)).toEqual([]);
+	expect(() => snapshotPages(empty, "1".repeat(32))).toThrow(
+		/requested source/,
+	);
+	expect(() => snapshotPages([], projectSchema.id)).toThrow(/requested source/);
+	for (const id of [123, false]) {
+		request.mockResolvedValueOnce({ results: [{ ...a, id }], has_more: false });
+		await expect(read("snapshot")).rejects.toThrow(/Invalid project page id/);
+	}
+	for (const last of [a, b]) {
+		request
+			.mockResolvedValueOnce({
+				results: [a, a],
+				has_more: true,
+				next_cursor: "second",
+			})
+			.mockResolvedValueOnce({ results: [b], has_more: false })
+			.mockResolvedValueOnce({ results: [b, a, last], has_more: false });
+		if (last === a) await expect(read("snapshot")).resolves.toHaveLength(3);
+		else
+			await expect(read("snapshot")).rejects.toThrow(
+				/changed during pagination/,
+			);
+	}
+	for (const end of [a, b]) {
+		request
+			.mockResolvedValueOnce({
+				results: [a],
+				has_more: true,
+				next_cursor: "second",
+			})
+			.mockResolvedValueOnce({ results: [b], has_more: false })
+			.mockResolvedValueOnce({ results: [b, end], has_more: false });
+		if (end === b) {
+			await expect(read("snapshot")).rejects.toThrow(
+				/changed during pagination/,
+			);
+			continue;
+		}
+		const issued = await read("snapshot");
+		expect(snapshotPages(issued, projectSchema.id)).toHaveLength(2);
+		expect(() => snapshotPages(issued, "1".repeat(32))).toThrow(
+			/requested source/,
+		);
+		const original = issued[0]!;
+		issued[0] = structuredClone(original);
+		expect(() => snapshotPages(issued, projectSchema.id)).toThrow(/unchanged/);
+		issued[0] = original;
+		issued.pop();
+		expect(() => snapshotPages(issued, projectSchema.id)).toThrow(/unchanged/);
+	}
+});
+
+test("snapshot pagination compares original selector cells even when both cells become missing", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const anonymous = (id: string) => ({
+		parent: { data_source_id: projectSchema.id },
+		in_trash: false,
+		properties: {
+			Name: { id: "title", type: "title", title: [] },
+			"Project Key": {
+				type: "rich_text",
+				id,
+				rich_text: [{ plain_text: "alpha" }],
+			},
+		},
+	});
+	const selected = (name: string) => ({
+		...anonymous("B"),
+		properties: {
+			...anonymous("B").properties,
+			"Project Key": { type: "select", id: "Project Key", select: { name } },
+		},
+	});
+	for (const [first, second] of [
+		[anonymous("B"), anonymous("C")],
+		[selected("alpha"), selected("beta")],
+		[
+			{ ...selected("alpha"), id: "a".repeat(32) },
+			{ ...selected("beta"), id: "a".repeat(32) },
+		],
+	]) {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce({
+				results: [first],
+				has_more: true,
+				next_cursor: "next",
+			})
+			.mockResolvedValueOnce({ results: [], has_more: false })
+			.mockResolvedValueOnce({ results: [second], has_more: false });
+		await expect(
+			fetchProjectInventory(
+				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+				projectSchema.id,
+				"Name",
+				withColumns("Project Key"),
+				true,
+				"snapshot",
+			),
+		).rejects.toThrow(/changed during pagination/);
+	}
+});
+test("unversioned title previews can reserve but cannot identify a project", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const { pageIdentity, joinProjectPages, indexTruthProjects } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	for (const [id, last_edited_time] of [
+		[undefined, undefined],
+		["a".repeat(32), undefined],
+		["a".repeat(32), "   "],
+		["a".repeat(32), "invalid"],
+		["a".repeat(32), "2026-02-30T01:01:01Z"],
+	] as const) {
+		const page = {
+			id,
+			last_edited_time,
+			parent: { data_source_id: projectSchema.id },
+			in_trash: false,
+			properties: {
+				Name: {
+					id: "title",
+					type: "title",
+					has_more: !id,
+					title: Array.from({ length: id ? 25 : 1 }, (_, i) => ({
+						plain_text: i ? "" : "Alpha",
+					})),
+				},
+			},
+		};
+		const other = (char: string, title: string) => ({
+			...page,
+			id: char.repeat(32),
+			properties: {
+				Name: { type: "title", id: "title", title: [{ plain_text: title }] },
+			},
+		});
+		const request = vi.fn().mockResolvedValueOnce({
+			results: [page, other("b", "Alpha"), other("c", "Beta")],
+			has_more: false,
+		});
+		const read = (mode?: "snapshot") =>
+			fetchProjectInventory(
+				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+				projectSchema.id,
+				"Name",
+				projectSchema,
+				true,
+				mode,
+			);
+		const pages = await read("snapshot");
+		const [preview] = pages;
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(preview).toMatchObject({ title: "Alpha", titlePartial: true });
+		expect(pageIdentity(preview!)).toBeUndefined();
+		const index = indexTruthProjects({
+			projects: ["Alpha", "Beta"].map((name) => ({
+				identity: { path: name, display_name: name, project_key: name },
+			})),
+		});
+		expect(joinProjectPages(pages, index.lookup).map((m) => m.state)).toEqual([
+			"unknown",
+			"ambiguous",
+			"matched",
+		]);
+		if (!id) {
+			const anonymous = { ...other("a", "Alpha"), id: undefined };
+			request.mockResolvedValueOnce({
+				results: [anonymous, other("c", "Beta")],
+				has_more: false,
+			});
+			const issued = await read("snapshot");
+			expect(issued[0]?.titlePartial).toBeUndefined();
+			expect(pageIdentity(issued[0]!)).toEqual({ title: "Alpha" });
+			expect(
+				joinProjectPages(issued, index.lookup).map((m) => m.state),
+			).toEqual(["ambiguous", "matched"]);
+			request.mockResolvedValueOnce({ results: [page], has_more: false });
+			await expect(read()).rejects.toThrow(/Missing project page id/);
+		} else {
+			const client = Object.create(
+				DirectNotionClient.prototype,
+			) as DirectNotionClient;
+			const revision = vi.fn().mockResolvedValue({
+				id,
+				parentDataSourceId: projectSchema.id,
+				inTrash: false,
+				properties: page.properties,
+			});
+			const hydrate = vi.fn().mockResolvedValue(page.properties.Name.title);
+			Object.assign(client, {
+				queryDataSourcePages: async () => ({
+					results: [page],
+					has_more: false,
+				}),
+				retrieveFullTitle: hydrate,
+				retrievePageState: revision,
+			});
+			await expect(
+				fetchProjectInventory(
+					client,
+					projectSchema.id,
+					"Name",
+					projectSchema,
+					true,
+				),
+			).rejects.toThrow(/Project changed during title hydration/);
+			expect(hydrate).toHaveBeenCalledTimes(1);
+			expect(revision).toHaveBeenCalledTimes(1);
+		}
+	}
+});
+
+const mismatchedEmoji = (url: string) => ({
+	type: "rich_text",
+	id: "wrong",
+	rich_text: [
+		{
+			type: "mention",
+			plain_text: "Icon",
+			mention: {
+				type: "custom_emoji",
+				custom_emoji: { id: "1".repeat(32), url },
+			},
+		},
+	],
+});
+function supportedEmoji(url: string, change = false) {
+	const cell = mismatchedEmoji(url);
+	cell.id = "Project Key";
+	if (change) cell.rich_text[0]!.mention.custom_emoji.id = "2".repeat(32);
+	return cell;
+}
+test("only snapshot reads issue receipts and refresh must agree on raw selectors", async () => {
+	const { fetchProjectInventory, snapshotPages } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const id = "a".repeat(32);
+	let supported = false,
+		change = false;
+	let emojiMismatch = false;
+	const properties = (name: string) => ({
+		Name: {
+			type: "title",
+			id: "title",
+			title: Array.from({ length: 25 }, () => ({ plain_text: "a" })),
+		},
+		"Project Key": supported
+			? supportedEmoji(name, change && name === "beta")
+			: emojiMismatch
+				? mismatchedEmoji(name)
+				: { type: "select", id: "Project Key", select: { name } },
+	});
+	let revision = "   ",
+		value = "alpha";
+	const refresh = vi.fn(async () => ({
+		id,
+		parentDataSourceId: projectSchema.id,
+		inTrash: false,
+		lastEditedTime: revision,
+		properties: properties(value),
+	}));
+	Object.assign(client, {
+		queryDataSourcePages: async () => ({
+			results: [
+				{
+					id,
+					in_trash: false,
+					parent: { data_source_id: projectSchema.id },
+					properties: properties("alpha"),
+					last_edited_time: revision,
+				},
+			],
+			has_more: false,
+		}),
+		retrieveFullTitle: async () => properties("alpha").Name.title,
+		retrievePageState: refresh,
+	});
+	const read = (mode?: "snapshot") =>
+		fetchProjectInventory(
+			client,
+			projectSchema.id,
+			"Name",
+			withColumns("Project Key"),
+			true,
+			mode,
+		);
+	const maintenance = await read();
+	expect(() => snapshotPages(maintenance, projectSchema.id)).toThrow(
+		/requested source/,
+	);
+	expect(refresh).toHaveBeenCalledTimes(2);
+	revision = "2026-03-01T01:01:01Z";
+	expect(snapshotPages(await read("snapshot"), projectSchema.id)).toHaveLength(
+		1,
+	);
+	value = "beta";
+	await expect(read("snapshot")).rejects.toThrow(
+		/changed during title hydration/,
+	);
+	emojiMismatch = true;
+	await expect(read("snapshot")).rejects.toThrow(
+		/changed during title hydration/,
+	);
+	supported = true;
+	await expect(read("snapshot")).resolves.toHaveLength(1);
+	change = true;
+	await expect(read("snapshot")).rejects.toThrow(
+		/changed during title hydration/,
+	);
+});
+
+test("snapshot ignores artwork but compares even unsupported database cells exactly", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const file = (path: string, sig: string) => ({
+		type: "files",
+		files: [
+			{
+				type: "file",
+				name: "same",
+				file: { url: "https://example.invalid/" + path + "?revision=" + sig },
+			},
+		],
+	});
+	const link = (target: string) => ({
+		type: "rich_text",
+		rich_text: [
+			{
+				type: "text",
+				plain_text: "same",
+				href: "https://example.invalid/",
+				text: {
+					content: "same",
+					link: { url: "https://example.invalid/" + target },
+				},
+			},
+		],
+	});
+	for (const id of [undefined, "a".repeat(32)]) {
+		const page = (cell: unknown) => ({
+			id,
+			parent: { data_source_id: projectSchema.id },
+			in_trash: false,
+			properties: {
+				Name: { id: "title", type: "title", title: [] },
+				"Project Key": cell,
+			},
+		});
+		const read = (a: unknown, b: unknown, field?: string) => {
+			const wrap = (v: unknown) =>
+				field ? { ...page(undefined), [field]: v } : page(v);
+
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce({
+					results: [wrap(a)],
+					has_more: true,
+					next_cursor: "next",
+				})
+				.mockResolvedValueOnce({ results: [], has_more: false })
+				.mockResolvedValueOnce({ results: [wrap(b)], has_more: false });
+			return fetchProjectInventory(
+				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+				projectSchema.id,
+				"Name",
+				withColumns("Project Key"),
+				true,
+				"snapshot",
+			);
+		};
+		if (!id)
+			for (const field of ["cover", "icon"]) {
+				const attachment = (path: string, sig: string) => ({
+					...file(path, sig).files[0],
+				});
+				await expect(
+					read(attachment("one", "old"), attachment("one", "new"), field),
+				).resolves.toHaveLength(1);
+				await expect(
+					read(attachment("one", "old"), attachment("two", "new"), field),
+				).resolves.toHaveLength(1);
+			}
+		if (!id) {
+			const emoji = (id: string, url: string) => ({
+				type: "custom_emoji",
+				custom_emoji: { id: id.repeat(32), url },
+			});
+			await expect(
+				read(emoji("1", "old"), emoji("1", "new"), "icon"),
+			).resolves.toHaveLength(1);
+			await expect(
+				read(emoji("1", "old"), emoji("2", "new"), "icon"),
+			).resolves.toHaveLength(1);
+		}
+		await expect(
+			read(file("folder/../report.pdf", "old"), file("report.pdf", "new")),
+		).rejects.toThrow(/changed during pagination/);
+		const rotated = read(supportedEmoji("a"), supportedEmoji("b"));
+		if (id) await expect(rotated).resolves.toHaveLength(1);
+		else await expect(rotated).rejects.toThrow(/changed during pagination/);
+		await expect(
+			read(supportedEmoji("a"), supportedEmoji("b", true)),
+		).rejects.toThrow(/changed during pagination/);
+		const policy = (v: string) => ({
+			type: "files",
+			files: [
+				{ file: { url: "https://example.invalid/download?policy=" + v } },
+			],
+		});
+		await expect(
+			read(mismatchedEmoji("a"), mismatchedEmoji("b")),
+		).rejects.toThrow(/changed during pagination/);
+		await expect(read(policy("alpha"), policy("beta"))).rejects.toThrow(
+			/changed during pagination/,
+		);
+		await expect(read(file("one", "old"), file("one", "new"))).rejects.toThrow(
+			/changed during pagination/,
+		);
+		await expect(read(file("one", "old"), file("two", "new"))).rejects.toThrow(
+			/changed during pagination/,
+		);
+		await expect(read(link("one"), link("two"))).rejects.toThrow(
+			/changed during pagination/,
+		);
+	}
+});
