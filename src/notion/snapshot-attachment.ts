@@ -22,7 +22,7 @@ export function snapshotCell(cell: unknown): unknown {
 				)
 					return item;
 				const icon: Record<string, unknown> = { ...item.mention.custom_emoji };
-				delete icon.url;
+				if (typeof icon.url === "string" && icon.url.trim()) delete icon.url;
 				return { ...item, mention: { ...item.mention, custom_emoji: icon } };
 			}),
 		};
@@ -41,14 +41,12 @@ export function stableAttachment(entry: unknown) {
 		typeof entry !== "object" ||
 		Array.isArray(entry) ||
 		!("type" in entry) ||
-		"external" in entry
+		Object.keys(entry).some(
+			(key) => !["type", "name", "caption", entry.type].includes(key),
+		)
 	)
 		return entry;
 	if (
-		!("file" in entry) &&
-		entry &&
-		typeof entry === "object" &&
-		"type" in entry &&
 		entry.type === "custom_emoji" &&
 		"custom_emoji" in entry &&
 		entry.custom_emoji &&
@@ -58,7 +56,7 @@ export function stableAttachment(entry: unknown) {
 		normalizedReferenceId(entry.custom_emoji.id)
 	) {
 		const icon: Record<string, unknown> = { ...entry.custom_emoji };
-		delete icon.url;
+		if (typeof icon.url === "string" && icon.url.trim()) delete icon.url;
 		return { ...entry, custom_emoji: icon };
 	}
 
@@ -74,7 +72,13 @@ export function stableAttachment(entry: unknown) {
 	)
 		return entry;
 	const file: Record<string, unknown> = { ...entry.file };
-	if (typeof file.url !== "string") return entry;
+	if (
+		typeof file.url !== "string" ||
+		Object.keys(file).some((k) => k !== "url" && k !== "expiry_time") ||
+		("expiry_time" in file &&
+			(typeof file.expiry_time !== "string" || !file.expiry_time.trim()))
+	)
+		return entry;
 	const stable = stableObject(file.url);
 	if (stable === undefined) return entry;
 	file.url = stable;
@@ -87,10 +91,17 @@ export function stableAttachment(entry: unknown) {
 function stableObject(raw: string) {
 	if (/[\s\\#]|%(?![\da-fA-F]{2})/.test(raw)) return;
 	const match =
-		/^https:\/\/([a-z0-9][a-z0-9.-]+[a-z0-9])\.s3(?:[.-]([a-z]{2}(?:-gov)?-[a-z]+-\d))?\.amazonaws\.com\/([^?]+)\?(.+)$/.exec(
+		/^https:\/\/([a-z0-9][a-z0-9-]+[a-z0-9])\.s3(?:[.-]([a-z]{2}(?:-gov)?-[a-z]+-\d))?\.amazonaws\.com\/([^?]+)\?(.+)$/.exec(
 			raw,
 		);
-	if (!match || match[1]!.includes("..") || match[1]!.length > 63) return;
+	if (
+		!match ||
+		/^(?:xn--|sthree-|amzn-s3-demo-)|(?:-s3alias|--ol-s3|--x-s3|--table-s3)$/.test(
+			match[1]!,
+		) ||
+		match[1]!.length > 63
+	)
+		return;
 	const fields = new Map<string, string>();
 	const remaining: string[] = [];
 	for (const pair of match[4]!.split("&")) {

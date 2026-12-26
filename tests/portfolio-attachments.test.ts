@@ -44,6 +44,8 @@ test("only signing metadata can vary on the same S3 key", () => {
 			"fixture.s3.amazonaws.com/folder/../report.pdf",
 			"s3.amazonaws.com/bucket",
 		],
+		["fixture.s3", "192.168.1.1.s3"],
+		["fixture.s3", "xn--fixture.s3"],
 		["Expires=60", "Expires=bad"],
 		["-Signature", "-%53ignature"],
 		["20260101T", "20260230T"],
@@ -59,8 +61,14 @@ test("only signing metadata can vary on the same S3 key", () => {
 	expect(stableAttachment(hosted("one", "a", "&p=%2B+&v=1&v=2"))).toMatchObject(
 		{ file: { url: "https://fixture.s3.amazonaws.com/one?p=%2B+&v=1&v=2" } },
 	);
+	const mixed = { ...file, file_upload: { id: "upload" } };
+	expect(stableAttachment(mixed)).toStrictEqual(mixed);
 	const ordinary = {
-		file: { url: "https://example.invalid/download?policy=alpha" },
+		type: "file",
+		file: {
+			url: "https://example.invalid/download?policy=alpha",
+			expiry_time: "unchanged",
+		},
 	};
 	expect(stableAttachment(ordinary)).toEqual(ordinary);
 });
@@ -68,6 +76,18 @@ test("emoji icons require a valid stable identity before ignoring asset rotation
 	const icon = (id: string, url: string) =>
 		stableAttachment({ type: "custom_emoji", custom_emoji: { id, url } });
 	const a = "1".repeat(32);
+	for (const example of [
+		{
+			type: "custom_emoji",
+			custom_emoji: { id: a, url: { error: "missing" } },
+		},
+		{
+			type: "custom_emoji",
+			custom_emoji: { id: a, url: "old" },
+			file_upload: {},
+		},
+	])
+		expect(stableAttachment(example)).toStrictEqual(example);
 	expect(icon(a, "old")).toEqual(icon(a, "new"));
 	expect(icon(a, "old")).not.toEqual(icon("2".repeat(32), "old"));
 	expect(icon("bad", "old")).not.toEqual(icon("bad", "new"));
@@ -87,6 +107,12 @@ test("emoji asset metadata is volatile only on validated mentions", () => {
 			href: "https://example.invalid",
 			text: { link: { url: "https://example.invalid" } },
 		};
+		const malformed = structuredClone(valid);
+		Object.assign(malformed.mention.custom_emoji, {
+			url: { error: "missing" },
+		});
+		const mixed = { type, [type]: [malformed] };
+		expect(snapshotCell(mixed)).toStrictEqual(mixed);
 		const cell = { type, [type]: [valid, invalid, link] };
 		expect(snapshotCell(cell)).toStrictEqual({
 			type,
