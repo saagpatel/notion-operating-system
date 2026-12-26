@@ -193,6 +193,12 @@ export class DirectNotionClient implements NotionApi {
 			propertyId,
 		);
 	}
+	public async retrieveFullRichText(pageId: string, propertyId: string) {
+		return new PageIdentityReader(this.http).retrieveFullRichText(
+			pageId,
+			propertyId,
+		);
+	}
 	public async retrievePagePropertyItems(input: {
 		pageId: string;
 		propertyId: string;
@@ -668,7 +674,18 @@ export class PageIdentityReader {
 			throw new Error("Project changed during title hydration");
 		return first;
 	}
-	private async readTitleItems(pageId: string, propertyId: string) {
+	public async retrieveFullRichText(pageId: string, propertyId: string) {
+		const read = () => this.readTitleItems(pageId, propertyId, "rich_text");
+		const first = await read();
+		if (!isDeepStrictEqual(first, await read()))
+			throw new Error("Project changed during rich text hydration");
+		return first;
+	}
+	private async readTitleItems(
+		pageId: string,
+		propertyId: string,
+		field: "title" | "rich_text" = "title",
+	) {
 		const seen = new Set<string>();
 		let cursor: string | undefined;
 		const title: TitleItem[] = [];
@@ -685,6 +702,7 @@ export class PageIdentityReader {
 					id?: string;
 					type?: string;
 					title?: IdentityFragment;
+					rich_text?: IdentityFragment;
 				}>;
 				has_more?: boolean;
 				next_cursor?: string | null;
@@ -699,7 +717,7 @@ export class PageIdentityReader {
 			);
 			if (
 				!Array.isArray(response.results) ||
-				response.property_item?.type !== "title" ||
+				response.property_item?.type !== field ||
 				response.property_item.id !== propertyId ||
 				typeof response.has_more !== "boolean" ||
 				(response.request_status !== undefined &&
@@ -707,10 +725,18 @@ export class PageIdentityReader {
 						response.request_status.incomplete_reason != null))
 			)
 				throw new Error("Incomplete project title response");
-			for (const item of response.results) {
+			for (const raw of response.results) {
+				if (
+					!raw ||
+					raw.type !== field ||
+					(field === "title" ? "rich_text" : "title") in raw ||
+					"unsupported" in raw ||
+					"incomplete" in raw
+				)
+					throw new Error("Invalid project title fragment");
+				const item = { id: raw.id, title: raw[field] };
 				if (
 					item.id !== propertyId ||
-					item.type !== "title" ||
 					typeof item.title?.plain_text !== "string"
 				)
 					throw new Error("Invalid project title fragment");
