@@ -9,7 +9,6 @@ vi.mock("../src/portfolio-audit/project-page-proof.js", () => ({
 import { expect, test } from "vitest";
 import {
 	indexTruthProjects,
-	withLocalOwners,
 	joinProjectPages,
 	selectorText,
 } from "../src/portfolio-audit/portfolio-truth.js";
@@ -143,9 +142,12 @@ test("the resolver decides whether shared or blank-title dotted prefixes can cla
 			[other, exact],
 		]) {
 			expect(
-				joinProjectPages(pages, (selector) => twins.lookup(selector, "repo"))[
-					pages.indexOf(exact)
-				]?.state,
+				joinProjectPages(
+					pages,
+					twins.withLocalOwners([
+						{ relativePath: "repo", projectName: "Twin" },
+					]),
+				)[pages.indexOf(exact)]?.state,
 			).toBe(title === "Twin" ? "ambiguous" : "matched");
 			expect(
 				joinProjectPages(pages, twins.lookup)[pages.indexOf(exact)]?.state,
@@ -160,7 +162,7 @@ test("the resolver decides whether shared or blank-title dotted prefixes can cla
 		],
 	});
 	for (const variant of ["blank", "partial", "both"]) {
-		b.title = variant === "blank" ? "" : "O";
+		b.title = variant === "blank" ? "" : "Loc";
 		Object.assign(b.properties.Name, {
 			has_more: variant !== "blank",
 			title: [{ plain_text: b.title }],
@@ -178,10 +180,13 @@ test("the resolver decides whether shared or blank-title dotted prefixes can cla
 					"repo",
 				),
 			]) {
-				const result = joinProjectPages(pages, (selector) =>
-					truth.lookup(selector, spelling),
+				const resolve = truth.withLocalOwners([
+					{ relativePath: spelling, projectName: "Local" },
+				]);
+				const result = joinProjectPages(pages, resolve);
+				expect(result[pages.indexOf(a)]?.state).toBe(
+					variant === "blank" ? "matched" : "ambiguous",
 				);
-				expect(result[pages.indexOf(a)]?.state).toBe("ambiguous");
 				expect(result[pages.indexOf(b)]?.state).toBe("unknown");
 			}
 			expect(
@@ -224,12 +229,12 @@ test("a complete dotted path can only reserve its literal and corroborated repai
 	const exact = page("a", "Published", "repo"),
 		tools = page("b", "Tools", "repo.tools");
 	const local = { relativePath: "./repo/", projectName: "Local" };
-	const resolve = withLocalOwners(index, [
+	const resolve = index.withLocalOwners([
 		local,
 		{ relativePath: "repo.tools", projectName: "Tools" },
 	]);
 	expect(
-		withLocalOwners(index, [
+		index.withLocalOwners([
 			local,
 			{ relativePath: "repo", projectName: "Other" },
 		])({ key: "repo" }).state,
@@ -312,14 +317,26 @@ test("local literal ownership vetoes legacy punctuation repair", () => {
 			{ identity: { project_key: "key", path: "repo", display_name: "Alpha" } },
 		],
 	});
+	const resolve = truth.withLocalOwners([
+		{ relativePath: "./repo/", projectName: "Local" },
+	]);
 	for (const selector of [
 		{ title: "Alpha", path: "repo." },
 		{ key: "key", path: "./repo./" },
 	]) {
 		for (const local of ["repo.", "./repo./"])
-			expect(truth.lookup(selector, local).state).toBe("unknown");
-		expect(truth.lookup(selector, "./repo/").state).toBe("matched");
+			expect(
+				truth.withLocalOwners([
+					{ relativePath: "repo", projectName: "Local" },
+					{ relativePath: local, projectName: "Alpha" },
+				])(selector).state,
+			).toBe("unknown");
+		expect(resolve(selector).state).toBe("matched");
 	}
-	expect(truth.lookup({ path: "repo." }, "./repo/").state).toBe("matched");
-	expect(truth.lookup({ path: "repo." }, "").state).toBe("unknown");
+	expect(resolve({ path: "repo.", title: "Local" }).state).toBe("matched");
+	expect(resolve({ path: "repo." }).state).toBe("unknown");
+	// @ts-expect-error A path-only adapter cannot authorize a repair.
+	expect(truth.lookup({ path: "repo." }, "repo").state).toBe("unknown");
+	// @ts-expect-error Bound resolvers accept no extra evidence either.
+	expect(resolve({ path: "repo." }, "repo").state).toBe("unknown");
 });
