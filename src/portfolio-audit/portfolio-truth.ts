@@ -148,6 +148,14 @@ export function joinProjectPages<T>(
 				continue;
 			}
 			const cell = object(value);
+			// Formula and rollup values can veto a claim, never grant one.
+			if (typeof cell.number === "number" && Number.isFinite(cell.number))
+				result.push(String(cell.number));
+			for (const flag of [cell.boolean, cell.checkbox])
+				if (typeof flag === "boolean") result.push(String(flag));
+			if (typeof cell.start === "string") result.push(cell.start);
+			if (typeof cell.number === "number" && typeof cell.prefix === "string")
+				result.push(cell.prefix + "-" + String(cell.number));
 			if (Array.isArray(cell.array) && cell.array.length >= 25)
 				prefixes.push("");
 			if (cell.type === "incomplete" || cell.incomplete !== undefined)
@@ -197,6 +205,11 @@ export function joinProjectPages<T>(
 				"url",
 				"email",
 				"phone_number",
+				"date",
+				"unique_id",
+				"people",
+				"created_by",
+				"last_edited_by",
 			]) {
 				if (Object.hasOwn(cell, key)) pending.push(cell[key]);
 			}

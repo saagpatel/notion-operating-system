@@ -477,3 +477,29 @@ test("blank selectors retain title claims and capped rollups are incomplete", as
 		}
 	}
 });
+test("numeric claims can veto but never receive authority", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [
+			project("42", "one", "Alpha"),
+			project("other", "other", "Other"),
+		],
+	});
+	const a = page("1", "Alpha", "one");
+	const formula = page("2", "Old");
+	Object.assign(formula.properties, {
+		"Project Key": { type: "formula", formula: { type: "number", number: 42 } },
+	});
+	for (const pair of [
+		[a, formula],
+		[formula, a],
+	]) {
+		const matches = joinProjectPages(
+			[...pair, page("3", "Other", "other")],
+			truth.lookup,
+		);
+		expect(matches.slice(0, 2).every((m) => !m.row)).toBe(true);
+		expect(matches[2]?.state).toBe("matched");
+	}
+});

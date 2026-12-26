@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test, vi, expect } from "vitest";
 import { runExportProjectSnapshotCommand } from "../src/notion/export-project-snapshot.js";
+const revision = vi.hoisted(() => vi.fn());
 const hydrate = vi.hoisted(() => vi.fn());
 const query = vi.hoisted(() => vi.fn());
 vi.mock("../src/cli/command-summary.js", () => ({
@@ -22,6 +23,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		async retrieveDataSource() {
 			return { titlePropertyName: "Name" };
 		}
+		retrievePageState = revision;
 		retrieveFullTitle = hydrate;
 		queryDataSourcePages = query;
 	},
@@ -61,6 +63,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 		function page(n: number, name: string, fields: Record<string, unknown>) {
 			return {
 				id: String(n).repeat(32),
+				last_edited_time: "2026-01-01T00:00:00Z",
 				url: "",
 				properties: {
 					Name: { type: "title", title: [{ plain_text: name }] },
@@ -85,6 +88,28 @@ test("export preserves pages and withholds disputed attention even with incomple
 					})),
 				},
 			});
+			const current = {
+				id: capped.id,
+				lastEditedTime: capped.last_edited_time,
+				properties: capped.properties,
+			};
+			if (full === "team-alpha") {
+				revision.mockResolvedValueOnce({
+					...current,
+					lastEditedTime: "2026-01-02T00:00:00Z",
+					properties: { ...current.properties, "Project Key": rich("other") },
+				});
+				query.mockResolvedValueOnce({
+					results: [capped, other],
+					has_more: false,
+				});
+				await expect(run()).rejects.toThrow(/changed during/);
+				await expect(readFile(output)).rejects.toMatchObject({
+					code: "ENOENT",
+				});
+				hydrate.mockResolvedValueOnce(full);
+			}
+			revision.mockResolvedValueOnce(current);
 			query.mockResolvedValueOnce({
 				results: [capped, other],
 				has_more: false,

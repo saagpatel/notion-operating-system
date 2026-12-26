@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Client } from "@notionhq/client";
 import { normalizeNotionId } from "../utils/notion-id.js";
 import { DirectNotionClient } from "./direct-notion-client.js";
@@ -191,6 +192,20 @@ export async function fetchAllPages(
 				(title.has_more || title.title.length >= 25)
 			) {
 				const complete = await client.retrieveFullTitle(page.id, title.id);
+				const refreshed = await client.retrievePageState(page.id);
+				if (
+					!page.last_edited_time ||
+					refreshed.lastEditedTime !== page.last_edited_time ||
+					normalizeNotionId(refreshed.id) !== normalizeNotionId(page.id) ||
+					[titlePropertyName, "Project Key", "Local Path"].some(
+						(name) =>
+							!isDeepStrictEqual(
+								refreshed.properties[name],
+								(page.properties as Record<string, unknown>)[name],
+							),
+					)
+				)
+					throw new Error("Project changed during title hydration");
 				if (
 					!title.title.every((item) => typeof item?.plain_text === "string") ||
 					!complete.startsWith(
