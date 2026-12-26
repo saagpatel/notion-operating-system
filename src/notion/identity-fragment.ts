@@ -20,6 +20,21 @@ export interface IdentityFragment {
 		};
 	};
 }
+function webDestination(value: string) {
+	if (
+		!/^https?:\/\/[^/]/i.test(value) ||
+		/[\s\\]/.test(value) ||
+		!URL.canParse(value)
+	)
+		return false;
+	const url = new URL(value);
+	return (
+		(url.protocol === "https:" || url.protocol === "http:") &&
+		Boolean(url.hostname) &&
+		!url.username &&
+		!url.password
+	);
+}
 export function validReference(
 	fragment: IdentityFragment,
 	allowRedacted = false,
@@ -106,7 +121,7 @@ export function validReference(
 		case "link_mention":
 			return (
 				typeof m.link_mention?.href === "string" &&
-				URL.canParse(m.link_mention.href) &&
+				webDestination(m.link_mention.href) &&
 				(fragment.href == null || fragment.href === m.link_mention.href)
 			);
 		case "template_mention": {
@@ -122,7 +137,7 @@ export function validReference(
 		case "link_preview":
 			return (
 				typeof m.link_preview?.url === "string" &&
-				URL.canParse(m.link_preview.url) &&
+				webDestination(m.link_preview.url) &&
 				(fragment.href == null || fragment.href === m.link_preview.url)
 			);
 		case "date":
@@ -205,7 +220,8 @@ function validDate(date: NonNullable<IdentityFragment["mention"]>["date"]) {
 	if (!date) return false;
 	const zone = date.time_zone;
 	if (zone != null) {
-		if (typeof zone !== "string" || !zone.trim()) return false;
+		if (typeof zone !== "string" || !/^[A-Za-z][A-Za-z0-9_+./-]*$/.test(zone))
+			return false;
 		try {
 			new Intl.DateTimeFormat("en", { timeZone: zone });
 		} catch {
