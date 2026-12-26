@@ -2136,12 +2136,10 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 				Name: { type: "title", id: "title", title: [{ plain_text: title }] },
 			},
 		});
-		const request = vi
-			.fn()
-			.mockResolvedValueOnce({
-				results: [page, other("b", "Alpha"), other("c", "Beta")],
-				has_more: false,
-			});
+		const request = vi.fn().mockResolvedValueOnce({
+			results: [page, other("b", "Alpha"), other("c", "Beta")],
+			has_more: false,
+		});
 		const read = (mode?: "snapshot") =>
 			fetchProjectInventory(
 				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
