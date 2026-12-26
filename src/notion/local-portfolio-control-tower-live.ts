@@ -137,20 +137,44 @@ export function consumeProjectPage(page: DataSourcePageRef) {
 	return proof;
 }
 
+// Bind even an empty enumeration to its source. Keep the original members
+// private so replacing or removing a row cannot mint a live-read receipt.
+const issuedInventories = new WeakMap<
+	DataSourcePageRef[],
+	{ source: string; members: DataSourcePageRef[] }
+>();
+export function snapshotPages(pages: DataSourcePageRef[], source: string) {
+	const issued = issuedInventories.get(pages);
+	if (
+		!issued ||
+		issued.source !== normalizeNotionId(source) ||
+		issued.members.length !== pages.length ||
+		issued.members.some((page, i) => page !== pages[i])
+	)
+		throw new Error(
+			"Snapshot requires an unchanged inventory from the requested source",
+		);
+	return issued.members.slice();
+}
 // Entry point for exact portfolio joins. General-purpose fetchAllPages
 // calls can project or filter data and cannot establish uniqueness.
-export function fetchProjectInventory(
+export async function fetchProjectInventory(
 	client: Client | DirectNotionClient,
 	dataSourceId: string,
 	titlePropertyName: string,
 	projectSchema: NonNullable<FetchAllPagesOptions["projectSchema"]>,
 	retainPartialSelectors = false,
 ) {
-	return fetchAllPages(client, dataSourceId, titlePropertyName, {
+	const pages = await fetchAllPages(client, dataSourceId, titlePropertyName, {
 		exactProjectIdentity: true,
 		projectSchema,
 		retainPartialSelectors,
 	});
+	issuedInventories.set(pages, {
+		source: normalizeNotionId(dataSourceId),
+		members: pages.slice(),
+	});
+	return pages;
 }
 
 export async function fetchAllPages(

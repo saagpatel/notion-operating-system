@@ -2,7 +2,10 @@ import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test, vi, expect } from "vitest";
-import { runExportProjectSnapshotCommand } from "../src/notion/export-project-snapshot.js";
+import {
+	buildProjectSnapshot,
+	runExportProjectSnapshotCommand,
+} from "../src/notion/export-project-snapshot.js";
 const revision = vi.hoisted(() => vi.fn());
 const hydrate = vi.hoisted(() => vi.fn());
 const query = vi.hoisted(() => vi.fn());
@@ -308,6 +311,49 @@ test("export preserves pages and withholds disputed attention even with incomple
 							r.attention_authority.state,
 					),
 				).toEqual([null, null, key.type === "rollup" ? null : "parked"]);
+			}
+		}
+		const undated = { ...a, last_edited_time: undefined };
+		for (const results of [[undated], [undated, other]]) {
+			query.mockResolvedValueOnce({ results, has_more: false });
+			await run();
+			const data = JSON.parse(await readFile(output, "utf8"));
+			expect(data.project_count).toBe(results.length);
+			expect(data.projects[0].source_last_edited_at).toBeNull();
+			expect(data.source.watermark).toBe(
+				results.length === 1 ? null : other.last_edited_time,
+			);
+		}
+		const { fetchProjectInventory } =
+			await import("../src/notion/local-portfolio-control-tower-live.js");
+		const { loadLocalPortfolioControlTowerConfig } =
+			await import("../src/notion/local-portfolio-control-tower.js");
+		const config = await loadLocalPortfolioControlTowerConfig();
+		const { DirectNotionClient } =
+			await import("../src/notion/direct-notion-client.js");
+		const client = new DirectNotionClient("fixture");
+		const schema = await client.retrieveDataSource(parentDataSourceId);
+		for (const results of [[], [a]]) {
+			query.mockResolvedValueOnce({ results, has_more: false });
+			const pages = await fetchProjectInventory(
+				client,
+				parentDataSourceId,
+				"Name",
+				schema,
+				true,
+			);
+			const build = (dataSourceId: string) =>
+				buildProjectSnapshot({
+					pages,
+					dataSourceId,
+					today: "2026-01-01",
+					config,
+				});
+			expect(build(parentDataSourceId).project_count).toBe(results.length);
+			expect(() => build("9".repeat(32))).toThrow(/requested source/);
+			if (pages.length) {
+				pages.pop();
+				expect(() => build(parentDataSourceId)).toThrow(/unchanged inventory/);
 			}
 		}
 	} finally {

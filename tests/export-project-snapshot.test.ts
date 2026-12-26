@@ -566,3 +566,12 @@ vi.mock("../src/portfolio-audit/project-page-proof.js", () => ({
 	pageProof: () => "inline",
 	completeInventory: () => true,
 }));
+
+// Synthetic records test formatting separately from reader issuance.
+vi.mock(
+	import("../src/notion/local-portfolio-control-tower-live.js"),
+	async (original) => ({
+		...(await original()),
+		snapshotPages: (pages) => pages,
+	}),
+);

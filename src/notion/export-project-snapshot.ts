@@ -25,6 +25,7 @@ import {
 } from "./local-portfolio-control-tower.js";
 import {
 	fetchProjectInventory,
+	snapshotPages,
 	type DataSourcePageRef,
 	toControlTowerProjectRecord,
 } from "./local-portfolio-control-tower-live.js";
@@ -181,8 +182,10 @@ export function buildProjectSnapshot(input: {
 	config: Awaited<ReturnType<typeof loadLocalPortfolioControlTowerConfig>>;
 	attentionAuthority?: PortfolioAttentionAuthority;
 }): ProjectSnapshot {
+	const dataSourceId = input.dataSourceId;
+	const pages = snapshotPages(input.pages, dataSourceId);
 	const generatedAt = input.generatedAt ?? new Date().toISOString();
-	const projects = input.pages.map((page) =>
+	const projects = pages.map((page) =>
 		applyDerivedSignals(
 			toControlTowerProjectRecord(page),
 			input.config,
@@ -192,19 +195,19 @@ export function buildProjectSnapshot(input: {
 	const authority = input.attentionAuthority;
 	const matches =
 		authority &&
-		joinProjectPages(input.pages, (selector) =>
+		joinProjectPages(pages, (selector) =>
 			resolveTruthProject(authority.truth, selector),
 		);
 	const entries = projects.map((project, index) =>
 		toSnapshotEntry(
 			project,
 			input.today,
-			input.pages[index]?.id ?? null,
-			input.pages[index]?.lastEditedTime ?? null,
+			pages[index]?.id ?? null,
+			pages[index]?.lastEditedTime ?? null,
 			matches?.[index]?.row?.derived.attention_state || null,
 		),
 	);
-	const watermark = input.pages.reduce<string | null>((latest, page) => {
+	const watermark = pages.reduce<string | null>((latest, page) => {
 		if (!page.lastEditedTime) return latest;
 		return latest === null || page.lastEditedTime > latest
 			? page.lastEditedTime
@@ -224,13 +227,13 @@ export function buildProjectSnapshot(input: {
 				reason:
 					"Notion API response does not expose a stable workspace identifier",
 			},
-			data_source_id: input.dataSourceId,
+			data_source_id: dataSourceId,
 			watermark,
 		},
 		live_read_receipt: {
 			state: "verified",
 			observed_at: generatedAt,
-			page_count: input.pages.length,
+			page_count: pages.length,
 		},
 		attention_authority_receipt: {
 			source: "GithubRepoAuditor",

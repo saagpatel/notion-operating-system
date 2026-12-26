@@ -961,10 +961,13 @@ test("malformed rich text keeps its readable prefix in either selector column", 
 	}
 });
 test("a hidden mention cannot erase a competing prefix", async () => {
-	const { joinProjectPages } =
+	const { joinProjectPages, selectorText } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	const truth = indexTruthProjects({
-		projects: [project("team-alpha", "team-alpha", "Alpha")],
+		projects: [
+			project("team-alpha", "team-alpha", "Alpha"),
+			project("other", "other", "Other"),
+		],
 	});
 	const a = page("1", "Alpha", "team-alpha");
 	for (const column of ["Project Key", "Local Path"]) {
@@ -974,18 +977,24 @@ test("a hidden mention cannot erase a competing prefix", async () => {
 				type: "rich_text",
 				rich_text: Array.from({ length: 26 }, (_, i) => ({
 					type: "mention",
-					mention: { type: "user" },
+					mention: { type: "user", user: { id: "1".repeat(32) } },
 					plain_text: i === 0 ? "team-" : i === 25 ? "Anonymous" : "",
 				})),
 			},
 		});
+		const other = page("3", "Other", "other");
+		expect(selectorText(bad, column as "Local Path" | "Project Key")).toEqual({
+			complete: false,
+			text: "team-",
+		});
 		for (const pair of [
-			[a, bad],
-			[bad, a],
-		])
-			expect(joinProjectPages(pair, truth.lookup)[pair.indexOf(a)]?.state).toBe(
-				"ambiguous",
-			);
+			[a, bad, other],
+			[other, bad, a],
+		]) {
+			const matches = joinProjectPages(pair, truth.lookup);
+			expect(matches[pair.indexOf(a)]?.state).toBe("ambiguous");
+			expect(matches[pair.indexOf(other)]?.state).toBe("matched");
+		}
 	}
 });
 test("a flattened title alone cannot prove a page match", async () => {
@@ -1006,3 +1015,12 @@ test("a flattened title alone cannot prove a page match", async () => {
 		expect(result[0]?.state).not.toBe("matched");
 	}
 });
+
+// Synthetic records test formatting separately from reader issuance.
+vi.mock(
+	import("../src/notion/local-portfolio-control-tower-live.js"),
+	async (original) => ({
+		...(await original()),
+		snapshotPages: (pages) => pages,
+	}),
+);
