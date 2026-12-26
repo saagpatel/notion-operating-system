@@ -186,6 +186,39 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		},
 	});
 	await expect(read()).rejects.toThrow(/changed during/);
+	for (const flag of ["in_trash", "archived"]) {
+		query.mockResolvedValueOnce({
+			results: [{ ...page, [flag]: "false" }],
+			has_more: false,
+		});
+		await expect(read()).rejects.toThrow(/lifecycle/);
+		query.mockResolvedValueOnce({
+			results: [{ ...page, [flag]: true }],
+			has_more: false,
+		});
+		expect(await read()).toEqual([]);
+	}
+	const plain = Array.from({ length: 26 }, () => ({
+		type: "text",
+		plain_text: "abc",
+	}));
+	const literal = {
+		Name: { type: "title", id: "title", title: plain, has_more: false },
+	};
+	query.mockResolvedValueOnce({
+		results: [{ ...page, properties: literal }],
+		has_more: false,
+	});
+	revision.mockResolvedValueOnce({
+		id: page.id,
+		lastEditedTime: page.last_edited_time,
+		properties: literal,
+	});
+	hydrate.mockResolvedValueOnce([
+		...plain,
+		{ type: "text", plain_text: "suffix" },
+	]);
+	await expect(read()).rejects.toThrow(/Inconsistent project title length/);
 	const mixed = Array.from({ length: 26 }, (_, i) => ({
 		type: "mention",
 		mention: { type: i === 25 ? "user" : "date" },

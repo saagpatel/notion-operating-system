@@ -212,6 +212,11 @@ export async function fetchAllPages(
 						throw new Error("Missing or repeated project page id");
 					seenPageIds.add(id);
 				}
+				if (options.exactProjectIdentity) {
+					for (const flag of ["in_trash", "archived"] as const)
+						if (Object.hasOwn(page, flag) && typeof page[flag] !== "boolean")
+							throw new Error("Invalid project lifecycle flag");
+				}
 				if (page.in_trash || page.archived) {
 					continue;
 				}
@@ -266,6 +271,13 @@ export async function fetchAllPages(
 						throw new Error("Project changed during title hydration");
 					if (title.has_more && complete.length <= title.title.length)
 						throw new Error("Incomplete project title hydration");
+					if (
+						!title.has_more &&
+						complete.length !== title.title.length &&
+						(title.has_more === false ||
+							title.title.filter(cappedReference).length < 25)
+					)
+						throw new Error("Inconsistent project title length");
 					let mentions = 0;
 					for (const [i, item] of title.title.entries()) {
 						const resolved = complete[i];
