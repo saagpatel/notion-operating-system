@@ -100,3 +100,30 @@ test("a competing title disputes the keyed match in both property orders", () =>
 		).toBe("ambiguous");
 	}
 });
+
+test("shallow copies cannot reuse a removed title", () => {
+	const { page, cell } = fixture();
+	recordHydratedTitle(page, cell);
+	const copy = { ...page };
+	Reflect.deleteProperty(page.properties, "Name");
+	expect(pageIdentity(page)).toBeUndefined();
+	expect(pageIdentity(copy)).toBeUndefined();
+});
+test("an unrelated registered cell cannot supply a key in either order", () => {
+	const { page, cell } = fixture();
+	const other = fixture();
+	other.page.id = "b".repeat(32);
+	recordHydratedTitle(page, cell);
+	recordHydratedTitle(other.page, other.cell);
+	const key = Object.assign(other.cell, {
+		id: "key",
+		type: "rich_text",
+		rich_text: [{ plain_text: "foreign" }],
+	});
+	for (const properties of [
+		{ Name: cell, "Project Key": key },
+		{ "Project Key": key, Name: cell },
+	]) {
+		expect(pageIdentity({ ...page, properties })).toBeUndefined();
+	}
+});
