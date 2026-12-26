@@ -58,7 +58,8 @@ export function validReference(
 			m === undefined &&
 			fragment.text === undefined &&
 			typeof fragment.equation?.expression === "string" &&
-			Boolean(fragment.equation.expression.trim())
+			Boolean(fragment.equation.expression.trim()) &&
+			fragment.plain_text === fragment.equation.expression
 		);
 	if (fragment.type === undefined || fragment.type === "text")
 		return (
@@ -77,6 +78,12 @@ export function validReference(
 		case "database": {
 			const payload = m[m.type];
 			const id = payload?.id;
+			if (
+				(m.type === "page" || m.type === "database") &&
+				fragment.href &&
+				!matchingDestination(fragment.href, id, m.type)
+			)
+				return false;
 			if (
 				allowRedacted &&
 				(m.type === "user" || m.type === "page") &&
@@ -122,5 +129,40 @@ export function validReference(
 			return typeof m.date?.start === "string" && Boolean(m.date.start.trim());
 		default:
 			return false;
+	}
+}
+
+// The final path component identifies a page or database. A database view
+// can instead open a particular page with the p query parameter.
+function matchingDestination(
+	href: string,
+	id: string | undefined,
+	kind: "page" | "database",
+) {
+	try {
+		const url = new URL(href, "https://www.notion.so/");
+		if (
+			!/(^|\.)notion\.(so|site|com)$/i.test(url.hostname) &&
+			url.protocol !== "notion:"
+		)
+			return true;
+		const pageIds = kind === "page" ? url.searchParams.getAll("p") : [];
+		const segment = decodeURIComponent(
+			url.pathname.replace(/\/+$/, "").split("/").at(-1) ?? "",
+		);
+		const pattern =
+			/(?:^|-)([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+		const targets = pageIds.length ? pageIds : [segment];
+		return targets.every((value) => {
+			const target = pattern.exec(value)?.[1];
+			if (!target) return !pageIds.length;
+			return (
+				typeof id === "string" &&
+				target.replaceAll("-", "").toLowerCase() ===
+					id.replaceAll("-", "").toLowerCase()
+			);
+		});
+	} catch {
+		return false;
 	}
 }

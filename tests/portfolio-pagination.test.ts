@@ -983,3 +983,51 @@ test("conflicting mention destinations never supply a selector or title", async 
 		).rejects.toThrow(/Inconsistent/);
 	}
 });
+test("equations and Notion destinations agree with the asserted identity", async () => {
+	const { selectorText } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const request = vi.fn();
+	const id = "01234567-89ab-4def-8123-456789abcdef";
+	const compact = id.replaceAll("-", "");
+	const other = "2".repeat(32);
+	const ref = (type: string, target: string, path: string) => ({
+		type: "mention",
+		plain_text: "Alpha",
+		href: "https://www.notion.so/" + path,
+		mention: { type, [type]: { id: target } },
+	});
+	for (const [fragment, valid] of [
+		[
+			{
+				type: "equation",
+				plain_text: "Alpha",
+				equation: { expression: "Beta" },
+			},
+			false,
+		],
+		[ref("page", id, "team/Alpha-" + other), false],
+		[ref("database", id, other + "?v=" + compact), false],
+		[ref("page", id, compact), true],
+		[ref("page", compact, "Alpha-" + id.toUpperCase()), true],
+		[ref("page", id, other + "?p=" + compact), true],
+		[ref("page", id, compact + "?p=" + other), false],
+	] as const) {
+		const properties = {
+			Name: { type: "title", title: [fragment] },
+			"Project Key": { type: "rich_text", rich_text: [fragment] },
+		};
+		expect(selectorText({ properties }, "Project Key").complete).toBe(valid);
+		request.mockResolvedValueOnce({
+			results: [{ id: "1".repeat(32), properties }],
+			has_more: false,
+		});
+		const read = fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"source",
+			"Name",
+			{ exactProjectIdentity: true },
+		);
+		if (valid) expect(await read).toHaveLength(1);
+		else await expect(read).rejects.toThrow(/Inconsistent/);
+	}
+});
