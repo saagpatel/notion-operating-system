@@ -441,7 +441,7 @@ export async function fetchAllPages(
 				// Retain the validated inline claim for conflict detection only.
 				const previewOnly =
 					options.snapshotOnly &&
-					(!page.id || !page.last_edited_time) &&
+					(!page.id || !snapshotRevision(page.last_edited_time)) &&
 					(title?.has_more || (title?.title?.length ?? 0) >= 25);
 
 				if (
@@ -584,6 +584,14 @@ export async function fetchAllPages(
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [
 						original,
+						options.snapshotOnly
+							? ["Project Key", "Local Path", titlePropertyName].map(
+									(name) =>
+										(raw.properties as Record<string, unknown> | undefined)?.[
+											name
+										],
+								)
+							: undefined,
 						preview,
 						verified,
 						...(["Project Key", "Local Path"] as const).map((name) => [
@@ -933,6 +941,19 @@ function colorize(
 
 function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
 	return item.href ?? null;
+}
+
+function snapshotRevision(value: unknown): boolean {
+	if (
+		typeof value !== "string" ||
+		!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(
+			value,
+		) ||
+		!Number.isFinite(Date.parse(value))
+	)
+		return false;
+	const date = value.slice(0, 10);
+	return new Date(date).toISOString().slice(0, 10) === date;
 }
 
 function selectorEvidence(

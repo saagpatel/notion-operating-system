@@ -2076,7 +2076,7 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 	}
 });
 
-test("anonymous pagination compares original selector IDs even when both cells become missing", async () => {
+test("snapshot pagination compares original selector cells even when both cells become missing", async () => {
 	const { fetchProjectInventory } =
 		await import("../src/notion/local-portfolio-control-tower-live.js");
 	const anonymous = (id: string) => ({
@@ -2101,6 +2101,10 @@ test("anonymous pagination compares original selector IDs even when both cells b
 	for (const [first, second] of [
 		[anonymous("B"), anonymous("C")],
 		[selected("alpha"), selected("beta")],
+		[
+			{ ...selected("alpha"), id: "a".repeat(32) },
+			{ ...selected("beta"), id: "a".repeat(32) },
+		],
 	]) {
 		const request = vi
 			.fn()
@@ -2128,9 +2132,16 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 		await import("../src/notion/local-portfolio-control-tower-live.js");
 	const { pageIdentity, joinProjectPages, indexTruthProjects } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
-	for (const id of [undefined, "a".repeat(32)]) {
+	for (const [id, last_edited_time] of [
+		[undefined, undefined],
+		["a".repeat(32), undefined],
+		["a".repeat(32), "   "],
+		["a".repeat(32), "invalid"],
+		["a".repeat(32), "2026-02-30T01:01:01Z"],
+	] as const) {
 		const page = {
 			id,
+			last_edited_time,
 			parent: { data_source_id: projectSchema.id },
 			in_trash: false,
 			properties: {
