@@ -87,7 +87,7 @@ test("a competing title disputes the keyed match in both property orders", () =>
 		},
 	};
 	const { lookup } = indexIdentities(
-		[{ key: "key", title: page.title }],
+		[{ key: "key", path: "demo", title: page.title }],
 		(x) => x,
 	);
 	expect(joinProjectPages([keyed], lookup)[0]?.state).toBe("matched");
