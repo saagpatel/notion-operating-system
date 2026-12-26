@@ -43,7 +43,7 @@ export function projectPath(value: string): string {
 // spelling from a complete property without aliasing padded names.
 function exactPage(page: DataSourcePageRef): DataSourcePageRef {
 	if (hasHydration(page)) return page;
-	for (const cell of Object.values(page.properties)) {
+	for (const cell of propertyCells(page.properties)) {
 		if (cell?.type !== "title" || !Array.isArray(cell.title)) continue;
 		if (cell.title.some((item) => typeof item?.plain_text !== "string"))
 			return page;
@@ -101,15 +101,21 @@ type PageView = Pick<DataSourcePageRef, "properties"> &
 function marker(page: object) {
 	return (page as PageView & { [requiredTitle]?: TitleCell })[requiredTitle];
 }
+function propertyCells(properties: PageView["properties"]) {
+	return Object.entries(properties)
+		.filter(([key, value]) => key !== needsProof || (value as unknown) !== true)
+		.map(([, value]) => value);
+}
 function hasHydration(page: PageView) {
 	return (
 		marked(page) ||
+		marked(page.properties) ||
 		seenHydration.has(page) ||
 		requiredTitle in page ||
 		requiredTitle in page.properties ||
 		hydratedPages.has(page) ||
 		hydratedProperties.has(page.properties) ||
-		Object.values(page.properties).some(
+		propertyCells(page.properties).some(
 			(value) =>
 				marked(value) || hydratedTitles.has(value) || selectorOwners.has(value),
 		)
@@ -139,7 +145,8 @@ function retainRequirement(page: object, cell: TitleCell | null) {
 	return true;
 }
 function intact(page: PageView) {
-	const cells = Object.values(page.properties).filter((value) =>
+	seenHydration.add(page);
+	const cells = propertyCells(page.properties).filter((value) =>
 		hydratedTitles.has(value),
 	);
 	const cell = cells[0];
@@ -167,7 +174,7 @@ function intact(page: PageView) {
 	const record = hydratedTitles.get(cell);
 	if (
 		!record ||
-		Object.values(page.properties).some(
+		propertyCells(page.properties).some(
 			(value) =>
 				((marked(value) && value !== cell) || selectorOwners.has(value)) &&
 				selectorOwners.get(value) !== cell,
@@ -190,6 +197,16 @@ function intact(page: PageView) {
 	)
 		return false;
 	if (!retainRequirement(page.properties, cell)) return false;
+	try {
+		Object.defineProperty(page.properties, needsProof, {
+			value: true,
+			enumerable: true,
+			configurable: false,
+			writable: false,
+		});
+	} catch {
+		return false;
+	}
 	hydratedPages.set(page, cell);
 	hydratedProperties.set(page.properties, cell);
 	return true;
@@ -198,7 +215,7 @@ function uniqueTitle(page: PageView, cell: TitleCell, name: string) {
 	return (
 		Object.hasOwn(page.properties, name) &&
 		page.properties[name] === cell &&
-		Object.values(page.properties).filter(
+		propertyCells(page.properties).filter(
 			(other) => other?.type === "title" || other?.id === cell.id,
 		).length === 1
 	);
@@ -243,6 +260,7 @@ export async function recordHydratedTitle(
 	const originals = identitySelectors(page);
 	const targets = new Set([
 		page,
+		page.properties,
 		cell,
 		...originals.flat().filter((x) => x && typeof x === "object"),
 	]);
@@ -280,11 +298,11 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 	if (hasHydration(page))
 		return intact(page) && "id" in page && "title" in page ? undefined : "";
 	if (
-		Object.values(page.properties).filter((cell) => cell?.type === "title")
+		propertyCells(page.properties).filter((cell) => cell?.type === "title")
 			.length !== 1
 	)
 		return "";
-	for (const cell of Object.values(page.properties)) {
+	for (const cell of propertyCells(page.properties)) {
 		if (cell?.type !== "title") continue;
 		if (
 			!Array.isArray(cell.title) ||
@@ -317,7 +335,7 @@ export function selectorText(
 	if (candidate?.id === "title") return { complete: false, text: "" };
 	if (
 		candidate?.id !== undefined &&
-		Object.values(page.properties).filter((other) => other?.id === candidate.id)
+		propertyCells(page.properties).filter((other) => other?.id === candidate.id)
 			.length !== 1
 	)
 		return { complete: false, text: "" };

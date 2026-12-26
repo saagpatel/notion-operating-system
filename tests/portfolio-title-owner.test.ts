@@ -494,3 +494,39 @@ test("verified wrappers stay restricted when cloned after a property swap", asyn
 	expect(result).toHaveLength(1);
 	expect(result[0]?.state).not.toBe("matched");
 });
+test("a rejected frozen wrapper stays rejected when all cells change", async () => {
+	const { page, cell } = fixture();
+	await recordHydratedTitle(page, cell);
+	const wrapper = Object.freeze({
+		id: page.id,
+		title: page.title,
+		url: "",
+		properties: { Name: cell },
+	});
+	expect(pageIdentity(wrapper)).toBeUndefined();
+	Object.assign(wrapper.properties, {
+		Name: { type: "title", title: [{ plain_text: page.title }] },
+		"Project Key": {
+			type: "rich_text",
+			rich_text: [{ plain_text: "foreign" }],
+		},
+	});
+	expect(pageIdentity(wrapper)).toBeUndefined();
+});
+test("a properties-only clone cannot shed the proof requirement", async () => {
+	const { page, cell } = fixture();
+	await recordHydratedTitle(page, cell);
+	Object.assign(page.properties, {
+		Name: { type: "title", title: [{ plain_text: page.title }] },
+		"Project Key": {
+			type: "rich_text",
+			rich_text: [{ plain_text: "foreign" }],
+		},
+	});
+	expect(
+		selectorText(
+			{ properties: structuredClone(page.properties) },
+			"Project Key",
+		).complete,
+	).toBe(false);
+});
