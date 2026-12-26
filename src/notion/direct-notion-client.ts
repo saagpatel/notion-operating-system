@@ -297,7 +297,12 @@ export class DirectNotionClient implements NotionApi {
 					title.push({
 						type: "text",
 						plain_text: item.title.plain_text,
-						...(href ? { href } : {}),
+						...(href
+							? {
+									href,
+									text: { content: item.title.plain_text, link: { url: href } },
+								}
+							: {}),
 					});
 					continue;
 				}
