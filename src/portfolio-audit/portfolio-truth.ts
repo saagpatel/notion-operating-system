@@ -148,6 +148,8 @@ export function joinProjectPages<T>(
 				continue;
 			}
 			const cell = object(value);
+			if (Array.isArray(cell.array) && cell.array.length >= 25)
+				prefixes.push("");
 			if (cell.type === "incomplete" || cell.incomplete !== undefined)
 				prefixes.push("");
 			if (
@@ -214,14 +216,18 @@ export function joinProjectPages<T>(
 	}
 	const partialKeys: string[] = [],
 		partialPaths: string[] = [];
+	const titleOnly = new Set<DataSourcePageRef>();
 	for (const page of pages) {
-		for (const key of claims(page.properties["Project Key"], partialKeys, true))
-			reserve(keys, key.trim(), page);
-		for (const raw of claims(
+		const keyClaims = claims(page.properties["Project Key"], partialKeys, true);
+		const pathClaims = claims(
 			page.properties["Local Path"],
 			partialPaths,
 			false,
-		)) {
+		);
+		if (!keyClaims.some((k) => k.trim()) && !pathClaims.some((p) => p.trim()))
+			titleOnly.add(page);
+		for (const key of keyClaims) reserve(keys, key.trim(), page);
+		for (const raw of pathClaims) {
 			const path = projectPath(raw);
 			reserve(paths, path, page);
 			if (!path.endsWith(".")) continue;
@@ -250,9 +256,9 @@ export function joinProjectPages<T>(
 	});
 	// A partial conflict must not make the other candidate appear unique.
 	const unresolvedTitles = new Set(
-		selectors.flatMap((s, i) =>
-			s?.title && !s.key && !s.path && matches[i]?.state === "ambiguous"
-				? [s.title]
+		pages.flatMap((page, i) =>
+			titleOnly.has(page) && matches[i]?.state !== "matched"
+				? [exactTitle(page.title)]
 				: [],
 		),
 	);

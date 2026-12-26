@@ -437,3 +437,43 @@ test("an unresolved title-only page reserves every namesake, but verified keys c
 		).map((m) => m.state),
 	).toEqual(["unknown", "ambiguous", "matched"]);
 });
+test("blank selectors retain title claims and capped rollups are incomplete", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [first, second, project("extra", "elsewhere", "Other")],
+	});
+	const a = page("1", "Twin", "", "key-a");
+	const capped = page("2", "Old");
+	Object.assign(capped.properties, {
+		"Project Key": {
+			type: "rollup",
+			rollup: {
+				type: "array",
+				array: Array.from({ length: 25 }, (_, i) => ({
+					type: "formula",
+					formula: { string: String(i) },
+				})),
+			},
+		},
+	});
+	for (const disputed of [
+		page("3", "Twin", "", " "),
+		page("4", "Twin", " "),
+		capped,
+	]) {
+		for (const pair of [
+			[a, disputed],
+			[disputed, a],
+		]) {
+			const matches = joinProjectPages(
+				[...pair, page("5", "Other", "elsewhere")],
+				truth.lookup,
+			);
+			expect(matches.slice(0, 2).every((m) => !m.row)).toBe(true);
+			expect(matches[2]?.state).toBe(
+				disputed === capped ? "ambiguous" : "matched",
+			);
+		}
+	}
+});
