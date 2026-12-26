@@ -725,8 +725,8 @@ test("a flattened title alone cannot prove a page match", async () => {
 	]) {
 		const detached = { ...full, properties };
 		expect(pageIdentity(detached)).toBeUndefined();
-		expect(joinProjectPages([detached], truth.lookup)[0]?.state).not.toBe(
-			"matched",
-		);
+		const result = joinProjectPages([detached], truth.lookup);
+		expect(result).toHaveLength(1);
+		expect(result[0]?.state).not.toBe("matched");
 	}
 });
