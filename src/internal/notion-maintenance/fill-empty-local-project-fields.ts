@@ -1,3 +1,4 @@
+import { activityDate } from "../../portfolio-audit/portfolio-truth.js";
 import { planRegistryBackfill } from "../../portfolio-audit/registry-backfill.js";
 import "../../config/load-default-env.js";
 
@@ -69,12 +70,6 @@ interface FieldPlan {
 	pageId: string;
 	properties: Record<string, unknown>;
 	updatedFields: string[];
-}
-
-interface LatestBuildEvidence {
-	date: string;
-	label: string;
-	source: "build_session" | "workflow_run" | "fallback";
 }
 
 interface LiveProjectSnapshot {
@@ -247,8 +242,7 @@ async function main(): Promise<void> {
 
 	for (const [i, page] of pages.entries()) {
 		const match = matches[i];
-		if (!match) continue;
-		const intelligence = match.row;
+		const intelligence = match?.row;
 		const live = readLiveProjectSnapshot(page);
 		const project = toIntelligenceProjectRecord(page);
 		const summary = buildExternalSignalSummary({
@@ -279,24 +273,26 @@ async function main(): Promise<void> {
 			}),
 			summary,
 		);
-		const latestBuild = deriveLatestBuildEvidence({
-			buildSessions: buildSessionsByProjectId.get(page.id) ?? [],
-			workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
-			live,
-			intelligence,
-			summary,
-			today: flags.today,
-		});
-		const plan = buildFieldPlan(
-			page,
-			match.properties,
-			live,
-			intelligence,
+		const buildProperties = buildDateProperties(
+			live.lastBuildSessionDate,
 			flags.today,
-			recommendation,
-			summary,
-			latestBuild,
+			{
+				buildSessions: buildSessionsByProjectId.get(page.id) ?? [],
+				workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
+			},
 		);
+		const plan = match
+			? buildFieldPlan(
+					page,
+					match.properties,
+					live,
+					intelligence,
+					flags.today,
+					recommendation,
+					summary,
+					buildProperties,
+				)
+			: linkedBuildPlan(page, buildProperties);
 		if (!plan) {
 			continue;
 		}
@@ -345,6 +341,15 @@ async function main(): Promise<void> {
 	console.log(JSON.stringify(output, null, 2));
 }
 
+export function linkedBuildPlan(
+	page: DataSourcePageRef,
+	properties: Record<string, unknown>,
+): FieldPlan | null {
+	const updatedFields = Object.keys(properties);
+	return updatedFields.length
+		? { pageId: page.id, title: page.title, properties, updatedFields }
+		: null;
+}
 function buildFieldPlan(
 	page: DataSourcePageRef,
 	registryProperties: Record<string, unknown>,
@@ -353,7 +358,7 @@ function buildFieldPlan(
 	today: string,
 	recommendation: ProjectRecommendation,
 	summary: ExternalSignalSummary,
-	latestBuild: LatestBuildEvidence,
+	buildProperties: Record<string, unknown>,
 ): FieldPlan | null {
 	const properties: Record<string, unknown> = {};
 	const updatedFields: string[] = [];
@@ -722,14 +727,8 @@ function buildFieldPlan(
 		live.latestExternalActivity,
 		summary.latestExternalActivity || intelligence?.lastActive || today,
 	);
-	fillDate(
-		properties,
-		updatedFields,
-		"Last Build Session Date",
-		live.lastBuildSessionDate,
-		latestBuild.date,
-	);
-
+	Object.assign(properties, buildProperties);
+	updatedFields.push(...Object.keys(buildProperties));
 	fillNumber(
 		properties,
 		updatedFields,
@@ -1348,50 +1347,26 @@ function groupWorkflowRunsByProjectId(
 		}, new Map());
 }
 
-function deriveLatestBuildEvidence(input: {
-	buildSessions: ControlTowerBuildSessionRecord[];
-	workflowRuns: ExternalSignalEventRecord[];
-	live: LiveProjectSnapshot;
-	intelligence?: ProjectIntelligenceRow;
-	summary: ExternalSignalSummary;
-	today: string;
-}): LatestBuildEvidence {
-	const latestBuildSession = input.buildSessions
-		.map((session) => ({
-			date: session.sessionDate,
-			label: session.title || "Build session",
-		}))
-		.filter((entry) => entry.date)
-		.sort((left, right) => right.date.localeCompare(left.date))[0];
-	const latestWorkflowRun = input.workflowRuns
-		.map((event) => ({
-			date: event.occurredAt,
-			label: event.summary || "GitHub workflow run",
-		}))
-		.filter((entry) => entry.date)
-		.sort((left, right) => right.date.localeCompare(left.date))[0];
-
-	if (latestBuildSession && latestWorkflowRun) {
-		return latestWorkflowRun.date > latestBuildSession.date
-			? { ...latestWorkflowRun, source: "workflow_run" }
-			: { ...latestBuildSession, source: "build_session" };
-	}
-	if (latestBuildSession) {
-		return { ...latestBuildSession, source: "build_session" };
-	}
-	if (latestWorkflowRun) {
-		return { ...latestWorkflowRun, source: "workflow_run" };
-	}
-
-	return {
-		date:
-			input.summary.latestExternalActivity ||
-			input.live.lastActive ||
-			input.intelligence?.lastActive ||
-			input.today,
-		label: "No recorded build session yet",
-		source: "fallback",
-	};
+export function buildDateProperties(
+	current: string,
+	today: string,
+	input: {
+		buildSessions: Pick<ControlTowerBuildSessionRecord, "sessionDate">[];
+		workflowRuns: Pick<ExternalSignalEventRecord, "occurredAt">[];
+	},
+): Record<string, unknown> {
+	const observed = today < TODAY ? today : TODAY;
+	const dates = [
+		...input.buildSessions.map((session) => session.sessionDate),
+		...input.workflowRuns.map((run) => run.occurredAt),
+	];
+	const latest = dates.reduce<string>((best, value) => {
+		const day = activityDate(value, observed);
+		return day && day > best ? day : best;
+	}, "");
+	return !current.trim() && latest
+		? { "Last Build Session Date": datePropertyValue(latest) }
+		: {};
 }
 
 function firstNonEmpty(...values: Array<string | undefined>): string {

@@ -2,6 +2,7 @@ import type { DataSourcePageRef } from "../notion/local-portfolio-control-tower-
 import type { ProjectIntelligenceRow } from "./project-intelligence.js";
 import {
 	joinProjectPages,
+	pageIdentity,
 	projectPath,
 	type TruthIndex,
 } from "./portfolio-truth.js";
@@ -13,28 +14,16 @@ export function planRegistryBackfill(
 		lookupTruth: TruthIndex["lookup"];
 	},
 ) {
-	const matches = joinProjectPages<ProjectIntelligenceRow>(
-		pages,
-		(selector) => {
-			const resolved = dataset.lookupTruth(selector);
-			if (resolved.state !== "matched") return { state: resolved.state };
-			const path = resolved.row.identity.path;
-			const candidates = dataset.projects.filter(
-				(p) => p.relativePath === path,
-			);
-			if (candidates.length !== 1 || projectPath(selector.path ?? "") !== path)
-				return { state: "unknown" };
-			return {
-				state: "matched",
-				row: candidates[0]!,
-				identity: resolved.identity,
-			};
-		},
-	);
+	const matches = joinProjectPages(pages, dataset.lookupTruth);
 	return matches.map((match, i) => {
 		const page = pages[i]!;
-		if (!match.row) return undefined;
-		const row = match.row;
+		const selector = pageIdentity(page);
+		if (!match.row || !selector) return undefined;
+		const path = match.row.identity.path;
+		const candidates = dataset.projects.filter((p) => p.relativePath === path);
+		if (candidates.length !== 1 || projectPath(selector.path ?? "") !== path)
+			return undefined;
+		const row = candidates[0]!;
 		const properties: Record<string, unknown> = {};
 		for (const [name, value] of [
 			["Primary Tool", row.primaryTool],

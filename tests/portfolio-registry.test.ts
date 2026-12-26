@@ -165,6 +165,23 @@ test("dataset publishes separate registry values for namesakes in both input ord
 					},
 				);
 			const pages = await read([page("a", left), page("b", right)]);
+			const disputed = await read([page("a", left), page("b", left + ".")]);
+			for (const group of [disputed, [...disputed].reverse()])
+				expect(planRegistryBackfill(group, dataset)).toEqual([
+					undefined,
+					undefined,
+				]);
+			const { buildDateProperties, linkedBuildPlan } =
+				await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+			const missing = await read([page("c", "")]);
+			expect(planRegistryBackfill(missing, dataset)).toEqual([undefined]);
+			const evidence = buildDateProperties("", "2025-01-03", {
+				buildSessions: [{ sessionDate: "2025-01-01" }],
+				workflowRuns: [],
+			});
+			expect(linkedBuildPlan(missing[0]!, evidence)?.properties).toEqual({
+				"Last Build Session Date": { date: { start: "2025-01-01" } },
+			});
 			for (const order of [pages, [...pages].reverse()]) {
 				const plans = planRegistryBackfill(order, dataset);
 				expect(
