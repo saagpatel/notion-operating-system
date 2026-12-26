@@ -1217,3 +1217,88 @@ test("a final refresh cannot certify a moved or trashed project", async () => {
 		expect(reads).toBe(2);
 	}
 });
+test("SDK and direct transports share pagination and page membership checks", async () => {
+	const source = "5".repeat(32);
+	const title = Array.from({ length: 25 }, () => ({
+		type: "text",
+		plain_text: "A",
+		text: { content: "A", link: null },
+	}));
+	const page = {
+		id: "1".repeat(32),
+		last_edited_time: "2026-01-01",
+		properties: { Name: { id: "title", type: "title", title } },
+		parent: { type: "data_source_id", data_source_id: source },
+		in_trash: false,
+	};
+	const request = vi.fn(async ({ path, method, query }) => {
+		if (method === "post") return { results: [page], has_more: false };
+		if (path === "pages/" + page.id) return page;
+		expect(path).toBe("pages/" + page.id + "/properties/title");
+		const next = query.start_cursor === "second";
+		return {
+			results: (next ? title.slice(15) : title.slice(0, 15)).map((title) => ({
+				type: "title",
+				id: "title",
+				title,
+			})),
+			property_item: { id: "title", type: "title" },
+			has_more: !next,
+			next_cursor: next ? null : "second",
+		};
+	});
+	const run = () =>
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			source,
+			"Name",
+			{ exactProjectIdentity: true },
+		);
+	expect((await run())[0]?.title).toBe("A".repeat(25));
+	expect(request).toHaveBeenCalledTimes(12);
+	for (const t of [title, title.slice(0, 1)]) {
+		request.mockReset().mockResolvedValue({
+			results: [
+				{
+					...page,
+					id: "malformed",
+					properties: { Name: { ...page.properties.Name, title: t } },
+				},
+			],
+			has_more: false,
+		});
+		await expect(run()).rejects.toThrow(/page id/);
+		expect(request).toHaveBeenCalledTimes(1);
+	}
+});
+test("trashed pages can establish a known selector column", async () => {
+	const Name = { type: "title", title: [{ plain_text: "Alpha" }] };
+	const request = vi.fn().mockResolvedValue({
+		has_more: false,
+		results: [
+			{ id: "1".repeat(32), properties: { Name } },
+			{
+				id: "2".repeat(32),
+				in_trash: true,
+				properties: {
+					Name,
+					"Project Key": { type: "rich_text", rich_text: [] },
+				},
+			},
+		],
+	});
+	const run = (retainPartialSelectors: boolean) =>
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"5".repeat(32),
+			"Name",
+			{ exactProjectIdentity: true, retainPartialSelectors },
+		);
+	await expect(run(false)).rejects.toThrow(/Missing project selector/);
+	const { selectorText } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	expect(selectorText((await run(true))[0]!, "Project Key")).toEqual({
+		complete: false,
+		text: "",
+	});
+});
