@@ -782,24 +782,20 @@ function singularResult(value: unknown): boolean {
 			"id" in payload &&
 			!!normalizedReferenceId(payload.id)
 		);
-	if (type !== "title" && type !== "rich_text") return false;
-	return (Array.isArray(payload) ? payload : [payload]).every(
-		(part) =>
-			!!part &&
-			typeof part === "object" &&
-			!Array.isArray(part) &&
-			Object.keys(part).every((key) =>
-				[
-					"type",
-					"plain_text",
-					"href",
-					"annotations",
-					"text",
-					"mention",
-					"equation",
-				].includes(key),
-			) &&
-			validReference(part),
+	if (
+		type !== "title" ||
+		!payload ||
+		typeof payload !== "object" ||
+		Array.isArray(payload)
+	)
+		return false;
+	const part = payload as IdentityFragment;
+	if (part.type === "text" && typeof part.text?.content !== "string")
+		return false;
+	return (
+		Object.keys(payload).every((k) =>
+			["type", "plain_text", "href", "annotations", part.type].includes(k),
+		) && validReference(part)
 	);
 }
 export class PageIdentityReader {
