@@ -248,6 +248,36 @@ export async function fetchAllPages(
 			uniqueCellId(properties, expected.id)
 		);
 	}
+	function verifyCounts(input: unknown) {
+		if (!options.snapshotOnly) return;
+		const bag = input as Record<string, NotionPageProperty> | undefined;
+		for (const name of [
+			"Build Session Count",
+			"Related Research Count",
+			"Supporting Skills Count",
+			"Linked Tool Count",
+		]) {
+			const column = schema?.properties[name];
+			if (!column && (!bag || !Object.hasOwn(bag, name))) continue;
+			const cell = bag?.[name];
+			const result = cell?.rollup;
+			if (
+				!cell ||
+				cell.type !== "rollup" ||
+				(column && !matchesColumn(bag, name, cell)) ||
+				(cell.has_more !== undefined && cell.has_more !== false) ||
+				"incomplete" in cell ||
+				"unsupported" in cell ||
+				result?.type !== "number" ||
+				"incomplete" in result ||
+				"unsupported" in result ||
+				typeof result.number !== "number" ||
+				!Number.isSafeInteger(result.number) ||
+				result.number < 0
+			)
+				throw new Error("Unverified snapshot count: " + name);
+		}
+	}
 	const reader = () =>
 		client instanceof DirectNotionClient
 			? client
@@ -482,6 +512,7 @@ export async function fetchAllPages(
 					(raw as { parent?: unknown }).parent === undefined
 				)
 					throw new Error("Missing project parent");
+				verifyCounts(page.properties);
 				let title = (
 					page.properties as Record<string, NotionPageProperty> | undefined
 				)?.[titlePropertyName];
@@ -517,6 +548,7 @@ export async function fetchAllPages(
 					const client = reader();
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
+					verifyCounts(refreshed.properties);
 					const projected = (properties: unknown) =>
 						toControlTowerProjectRecord({
 							id: page.id,

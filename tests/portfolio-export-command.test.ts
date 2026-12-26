@@ -239,6 +239,23 @@ test("export preserves pages and withholds disputed attention even with incomple
 				hydrate.mockResolvedValueOnce(parts);
 				await expect(run()).rejects.toThrow(/changed during title hydration/);
 				expect(await readFile(output)).toEqual(previous);
+				revision.mockResolvedValueOnce({
+					...current,
+					properties: {
+						...current.properties,
+						"Build Session Count": {
+							type: "rollup",
+							rollup: { type: "incomplete" },
+						},
+					},
+				});
+				query.mockResolvedValueOnce({
+					results: [capped, other],
+					has_more: false,
+				});
+				hydrate.mockResolvedValueOnce(parts);
+				await expect(run()).rejects.toThrow(/Unverified snapshot count/);
+				expect(await readFile(output)).toEqual(previous);
 				hydrate.mockResolvedValueOnce(parts);
 			}
 			revision.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
@@ -410,6 +427,33 @@ test("export preserves pages and withholds disputed attention even with incomple
 				.mockResolvedValueOnce({ results: [other], has_more: false })
 				.mockResolvedValueOnce({ results: [other, next], has_more: false });
 			await expect(run()).rejects.toThrow(/changed during pagination/);
+			expect(await readFile(output)).toEqual(prior);
+		}
+		const counted = (rollup: unknown) => ({
+			...a,
+			properties: {
+				...a.properties,
+				"Build Session Count": { type: "rollup", rollup },
+			},
+		});
+		for (const rollup of [
+			{ type: "incomplete" },
+			{ type: "unsupported" },
+			{ type: "number", number: null },
+			{ type: "number", number: -1 },
+		]) {
+			query
+				.mockResolvedValueOnce({
+					results: [counted({ type: "number", number: 0 })],
+					has_more: true,
+					next_cursor: "next",
+				})
+				.mockResolvedValueOnce({ results: [other], has_more: false })
+				.mockResolvedValueOnce({
+					results: [counted(rollup), other],
+					has_more: false,
+				});
+			await expect(run()).rejects.toThrow(/Unverified snapshot count/);
 			expect(await readFile(output)).toEqual(prior);
 		}
 		const undated = { ...a, last_edited_time: undefined };
