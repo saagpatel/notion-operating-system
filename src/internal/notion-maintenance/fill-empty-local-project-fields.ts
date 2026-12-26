@@ -355,16 +355,29 @@ export function healthProperties(
 	current: string,
 	row: Pick<ProjectIntelligenceRow, "projectHealthNotes"> | undefined,
 	fallback: string,
-) {
-	const properties: Record<string, unknown> = {};
-	fillRichText(
-		properties,
-		[],
-		"Project Health Notes",
-		current,
-		firstNonEmpty(row?.projectHealthNotes, fallback),
-	);
-	return properties;
+): Record<string, unknown> {
+	if (current.trim()) return {};
+	const text = ensureSentence(firstNonEmpty(row?.projectHealthNotes, fallback));
+	if (!text) return {};
+	const chunks: string[] = [];
+	let part = "";
+	for (const point of text) {
+		if (part.length + point.length > 2000) {
+			chunks.push(part);
+			if (chunks.length === 19) {
+				part = "…";
+				break;
+			}
+			part = "";
+		}
+		part += point;
+	}
+	chunks.push(part);
+	return {
+		"Project Health Notes": {
+			rich_text: chunks.flatMap((value) => richTextValue(value).rich_text),
+		},
+	};
 }
 function buildFieldPlan(
 	page: DataSourcePageRef,
