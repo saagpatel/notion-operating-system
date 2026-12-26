@@ -250,3 +250,44 @@ test("a complete dotted path can only reserve its literal and corroborated repai
 			}
 		}
 });
+
+test("unresolved local aliases propagate through title-only claims in either order", () => {
+	const index = indexTruthProjects({
+		projects: ["Alpha", "Beta", "Delta"].map((name) => ({
+			identity: { path: name, display_name: name, project_key: name },
+		})),
+	});
+	const pages = ["Alpha", "Beta", "Gamma", "Delta"].map((title) => ({
+		id: title,
+		url: "",
+		title,
+		properties: {
+			Name: { type: "title", title: [{ plain_text: title }] },
+			"Local Path": {
+				type: "rich_text",
+				rich_text: title === "Alpha" ? [{ plain_text: title }] : [],
+			},
+		},
+	}));
+	for (const order of [pages, [...pages].reverse()]) {
+		const matches = joinProjectPages(order, (selector) => {
+			const m = index.lookup(selector);
+			if (m.state !== "matched") return m;
+			return {
+				...m,
+				localTitle:
+					m.identity.title === "Alpha"
+						? "Beta"
+						: m.identity.title === "Beta"
+							? "Gamma"
+							: "Delta",
+			};
+		});
+		expect(pages.map((p) => matches[order.indexOf(p)]?.state)).toEqual([
+			"ambiguous",
+			"ambiguous",
+			"unknown",
+			"matched",
+		]);
+	}
+});
