@@ -44,6 +44,7 @@ export interface DirectNotionPageState {
 	inTrash?: boolean;
 	archived?: boolean;
 	parentType?: string;
+	rawParent?: unknown;
 	id: string;
 	url: string;
 	title?: string;
@@ -646,6 +647,7 @@ export class PageIdentityReader {
 			inTrash: response.in_trash,
 			archived: response.archived,
 			parentType: response.parent?.type,
+			rawParent: response.parent,
 			parent: normalizePageParent(response.parent),
 			parentDataSourceId: response.parent?.data_source_id
 				? normalizeNotionId(response.parent.data_source_id)

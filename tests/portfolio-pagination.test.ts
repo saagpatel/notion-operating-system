@@ -1252,6 +1252,7 @@ test("a final refresh cannot certify a moved or trashed project", async () => {
 		has_more: false,
 	};
 	for (const change of [
+		{ parent: { data_source_id: source, page_id: "1".repeat(32) } },
 		{ parent: { type: "data_source_id", data_source_id: "6".repeat(32) } },
 		{ in_trash: true, archived: true },
 		{ in_trash: true },
@@ -1406,4 +1407,61 @@ test("schema distinguishes omitted selectors and rejects unknown lifecycle", asy
 			exactProjectIdentity: true,
 		}),
 	).rejects.toThrow(/schema/);
+});
+
+test("exact reads snapshot their limits and reject contradictory parents and types", async () => {
+	const page = {
+		in_trash: false,
+		id: "1".repeat(32),
+		properties: {
+			Name: { type: "title", title: [{ plain_text: "Twin" }] },
+			"Project Key": { type: "rich_text", rich_text: [] },
+		},
+	};
+	const request = vi.fn().mockResolvedValue({
+		results: [page, { ...page, id: "2".repeat(32) }],
+		has_more: false,
+	});
+	const options = {
+		exactProjectIdentity: true,
+		projectSchema,
+		maxResults: undefined as number | undefined,
+	};
+	const client = { request } as unknown as Parameters<typeof fetchAllPages>[0];
+	const pending = fetchAllPages(client, projectSchema.id, "Name", options);
+	options.maxResults = 1;
+	expect(await pending).toHaveLength(2);
+	const mismatch = {
+		exactProjectIdentity: true,
+		projectSchema: {
+			...projectSchema,
+			properties: {
+				...projectSchema.properties,
+				"Project Key": { type: "select" },
+			},
+		},
+	};
+	await expect(
+		fetchAllPages(client, projectSchema.id, "Name", mismatch),
+	).rejects.toThrow(/schema/);
+	expect(
+		(
+			await fetchAllPages(client, projectSchema.id, "Name", {
+				...mismatch,
+				retainPartialSelectors: true,
+			})
+		)[0]?.properties["Project Key"]?.type,
+	).toBe("missing");
+	request.mockResolvedValueOnce({
+		results: [
+			{
+				...page,
+				parent: { data_source_id: projectSchema.id, page_id: page.id },
+			},
+		],
+		has_more: false,
+	});
+	await expect(
+		fetchAllPages(client, projectSchema.id, "Name", mismatch),
+	).rejects.toThrow(/parent/);
 });
