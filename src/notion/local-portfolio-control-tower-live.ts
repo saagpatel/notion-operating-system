@@ -98,6 +98,7 @@ export async function fetchAllPages(
 	options: FetchAllPagesOptions = {},
 ): Promise<DataSourcePageRef[]> {
 	const pages: DataSourcePageRef[] = [];
+	const seenPageIds = new Set<string>();
 	const seenCursors = new Set<string>();
 	let nextCursor: string | undefined;
 	const pageSize = Math.max(
@@ -158,6 +159,14 @@ export async function fetchAllPages(
 				throw new Error("Inconsistent project pagination");
 		}
 		for (const page of response.results ?? []) {
+			if (options.exactProjectIdentity) {
+				if (typeof page.id !== "string" || !page.id.trim())
+					throw new Error("Missing project page id");
+				const id = normalizeNotionId(page.id).replaceAll("-", "").toLowerCase();
+				if (!id || seenPageIds.has(id))
+					throw new Error("Missing or repeated project page id");
+				seenPageIds.add(id);
+			}
 			if (page.in_trash || page.archived) {
 				continue;
 			}

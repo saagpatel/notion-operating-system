@@ -261,7 +261,7 @@ export function joinProjectPages<T>(
 			path &&
 			partialPaths.some((prefix) => {
 				const root = pathRoot();
-				const variants = [path, "./" + path, root + path];
+				const variants = [path, "./" + path, root + path, root + "./" + path];
 				return variants.some((v) =>
 					[v, v + "/", v + ".", v + "./"].some((candidate) =>
 						candidate.startsWith(prefix),

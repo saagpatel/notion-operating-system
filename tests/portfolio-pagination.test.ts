@@ -30,4 +30,18 @@ test("requires complete project enumeration and preserves exact names", async ()
 		.mockResolvedValueOnce(part)
 		.mockResolvedValueOnce({ results: [page], has_more: false });
 	expect((await read())[0]?.title).toBe("Alpha ");
+	const moved = {
+		...page,
+		id: "01234567-89AB-CDEF-0123-456789ABCDEF",
+		properties: { Name: { type: "title", title: [{ plain_text: "Beta" }] } },
+	};
+	request
+		.mockResolvedValueOnce({ ...part, results: [page] })
+		.mockResolvedValueOnce({
+			results: [moved],
+			has_more: true,
+			next_cursor: "second",
+		})
+		.mockResolvedValueOnce({ results: [], has_more: false });
+	await expect(read()).rejects.toThrow(/repeated project page/);
 });

@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
 import {
 	indexTruthProjects,
@@ -325,9 +327,29 @@ test("reserves nested rollup options and incomplete rich-text prefixes in either
 			},
 		},
 		{ type: "rich_text", has_more: true, rich_text: [{ plain_text: "team-" }] },
+		{ type: "path" },
 	]) {
 		const incomplete = page("1", "Unclear");
-		Object.assign(incomplete.properties, { "Project Key": cell });
+		Object.assign(
+			incomplete.properties,
+			cell.type === "path"
+				? {
+						"Local Path": {
+							type: "rich_text",
+							has_more: true,
+							rich_text: [
+								{
+									plain_text:
+										path.resolve(
+											process.env.PROJECTS_ROOT ??
+												path.join(homedir(), "Projects"),
+										) + "/./lab/al",
+								},
+							],
+						},
+					}
+				: { "Project Key": cell },
+		);
 		const candidate = page("2", "Alpha", "lab/alpha");
 		for (const pair of [
 			[candidate, incomplete],
