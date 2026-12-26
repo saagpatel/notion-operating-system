@@ -1,3 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
+import {
+	type IdentityFragment,
+	validReference,
+	normalizedReferenceId,
+	dateTarget,
+} from "./identity-fragment.js";
+type TitleItem = IdentityFragment & { plain_text: string; href?: string };
 import type {
 	ContentUpdate,
 	CreatePageInput,
@@ -33,6 +41,10 @@ export interface NotionBlockChild {
 }
 
 export interface DirectNotionPageState {
+	inTrash?: boolean;
+	archived?: boolean;
+	parentType?: string;
+	rawParent?: unknown;
 	id: string;
 	url: string;
 	title?: string;
@@ -172,136 +184,15 @@ export class DirectNotionClient implements NotionApi {
 		};
 	}
 
-	public async retrievePageState(
-		pageId: string,
-	): Promise<DirectNotionPageState> {
-		const response = await this.http.requestJson<{
-			id: string;
-			url: string;
-			last_edited_time?: string;
-			parent?: { page_id?: string; data_source_id?: string };
-			properties?: Record<
-				string,
-				{ type?: string; title?: Array<{ plain_text?: string }> }
-			>;
-		}>(`/pages/${pageId}`);
-		const title = findPageTitle(response.properties);
-		return {
-			id: normalizeNotionId(response.id),
-			url: response.url,
-			title,
-			parent: normalizePageParent(response.parent),
-			parentDataSourceId: response.parent?.data_source_id
-				? normalizeNotionId(response.parent.data_source_id)
-				: undefined,
-			lastEditedTime: response.last_edited_time,
-			properties: response.properties ?? {},
-		};
+	public async retrievePageState(pageId: string) {
+		return new PageIdentityReader(this.http).retrievePageState(pageId);
 	}
-
-	public async retrieveFullTitle(
-		pageId: string,
-		propertyId: string,
-	): Promise<
-		Array<{
-			plain_text: string;
-			type?: string;
-			mention?: {
-				type?: string;
-				user?: { id?: string };
-				page?: { id?: string };
-			};
-		}>
-	> {
-		const first = await this.readTitleItems(pageId, propertyId);
-		if (
-			JSON.stringify(first) !==
-			JSON.stringify(await this.readTitleItems(pageId, propertyId))
-		)
-			throw new Error("Project changed during title hydration");
-		return first;
+	public async retrieveFullTitle(pageId: string, propertyId: string) {
+		return new PageIdentityReader(this.http).retrieveFullTitle(
+			pageId,
+			propertyId,
+		);
 	}
-	private async readTitleItems(pageId: string, propertyId: string) {
-		const seen = new Set<string>();
-		let cursor: string | undefined;
-		const title: Array<{
-			plain_text: string;
-			type?: string;
-			mention?: {
-				type?: string;
-				user?: { id?: string };
-				page?: { id?: string };
-			};
-		}> = [];
-		do {
-			const params = new URLSearchParams({ page_size: "100" });
-			if (cursor) params.set("start_cursor", cursor);
-			const response = await this.http.requestJson<{
-				results?: Array<{
-					type?: string;
-					title?: {
-						plain_text?: string;
-						type?: string;
-						mention?: {
-							type?: string;
-							user?: { id?: string };
-							page?: { id?: string };
-						};
-					};
-				}>;
-				has_more?: boolean;
-				next_cursor?: string | null;
-				request_status?: { type?: string; incomplete_reason?: unknown };
-			}>(
-				"/pages/" +
-					encodeNotionPathSegment(pageId) +
-					"/properties/" +
-					encodeNotionPathSegment(propertyId) +
-					"?" +
-					params.toString(),
-			);
-			if (
-				!Array.isArray(response.results) ||
-				typeof response.has_more !== "boolean" ||
-				(response.request_status !== undefined &&
-					(response.request_status?.type !== "complete" ||
-						response.request_status.incomplete_reason != null))
-			)
-				throw new Error("Incomplete project title response");
-			for (const item of response.results) {
-				if (item.type !== "title" || typeof item.title?.plain_text !== "string")
-					throw new Error("Invalid project title fragment");
-				title.push({
-					plain_text: item.title.plain_text,
-					...(item.title.mention?.type
-						? {
-								mention: {
-									type: item.title.mention.type,
-									...(item.title.mention.page
-										? { page: { id: item.title.mention.page.id } }
-										: {}),
-									...(item.title.mention.user
-										? { user: { id: item.title.mention.user.id } }
-										: {}),
-								},
-							}
-						: {}),
-					...(item.title.type ? { type: item.title.type } : {}),
-				});
-			}
-			if (!response.has_more) {
-				if (response.next_cursor != null)
-					throw new Error("Inconsistent project title pagination");
-				return title;
-			}
-			cursor = response.next_cursor ?? undefined;
-			if (typeof cursor !== "string" || !cursor.trim() || seen.has(cursor))
-				throw new Error("Incomplete project title pagination");
-			seen.add(cursor);
-		} while (cursor);
-		throw new Error("Incomplete project title");
-	}
-
 	public async retrievePagePropertyItems(input: {
 		pageId: string;
 		propertyId: string;
@@ -725,4 +616,203 @@ function richTextToPlainText(value: unknown): string | undefined {
 		.trim();
 
 	return plainText || undefined;
+}
+
+export class PageIdentityReader {
+	constructor(
+		private readonly http: {
+			requestJson<T extends object>(path: string): Promise<T>;
+		},
+	) {}
+	public async retrievePageState(
+		pageId: string,
+	): Promise<DirectNotionPageState> {
+		const response = await this.http.requestJson<{
+			id: string;
+			url: string;
+			last_edited_time?: string;
+			in_trash?: boolean;
+			archived?: boolean;
+			parent?: { type?: string; page_id?: string; data_source_id?: string };
+			properties?: Record<
+				string,
+				{ type?: string; title?: Array<{ plain_text?: string }> }
+			>;
+		}>(`/pages/${pageId}`);
+		const title = findPageTitle(response.properties);
+		return {
+			id: normalizeNotionId(response.id),
+			url: response.url,
+			title,
+			inTrash: response.in_trash,
+			archived: response.archived,
+			parentType: response.parent?.type,
+			rawParent: response.parent,
+			parent: normalizePageParent(response.parent),
+			parentDataSourceId: response.parent?.data_source_id
+				? normalizeNotionId(response.parent.data_source_id)
+				: undefined,
+			lastEditedTime: response.last_edited_time,
+			properties: response.properties ?? {},
+		};
+	}
+
+	public async retrieveFullTitle(
+		pageId: string,
+		propertyId: string,
+	): Promise<TitleItem[]> {
+		const first = await this.readTitleItems(pageId, propertyId);
+		if (
+			!isDeepStrictEqual(first, await this.readTitleItems(pageId, propertyId))
+		)
+			throw new Error("Project changed during title hydration");
+		return first;
+	}
+	private async readTitleItems(pageId: string, propertyId: string) {
+		const seen = new Set<string>();
+		let cursor: string | undefined;
+		const title: TitleItem[] = [];
+		do {
+			const params = new URLSearchParams({ page_size: "100" });
+			if (cursor) params.set("start_cursor", cursor);
+			const response = await this.http.requestJson<{
+				property_item?: {
+					type?: string;
+					id?: string;
+					next_url?: string | null;
+				};
+				results?: Array<{
+					id?: string;
+					type?: string;
+					title?: IdentityFragment;
+				}>;
+				has_more?: boolean;
+				next_cursor?: string | null;
+				request_status?: { type?: string; incomplete_reason?: unknown };
+			}>(
+				"/pages/" +
+					encodeNotionPathSegment(pageId) +
+					"/properties/" +
+					encodeNotionPathSegment(propertyId) +
+					"?" +
+					params.toString(),
+			);
+			if (
+				!Array.isArray(response.results) ||
+				response.property_item?.type !== "title" ||
+				response.property_item.id !== propertyId ||
+				typeof response.has_more !== "boolean" ||
+				(response.request_status !== undefined &&
+					(response.request_status?.type !== "complete" ||
+						response.request_status.incomplete_reason != null))
+			)
+				throw new Error("Incomplete project title response");
+			for (const item of response.results) {
+				if (
+					item.id !== propertyId ||
+					item.type !== "title" ||
+					typeof item.title?.plain_text !== "string"
+				)
+					throw new Error("Invalid project title fragment");
+				const href = item.title.href;
+				if (href != null && (typeof href !== "string" || !href.trim()))
+					throw new Error("Invalid project title link");
+				if (!validReference(item.title))
+					throw new Error(
+						"Unsupported project title fragment or invalid target",
+					);
+				const base = {
+					plain_text: item.title.plain_text,
+					...(href ? { href } : {}),
+				};
+				if (item.title.type === "equation") {
+					title.push({
+						...base,
+						type: "equation",
+						equation: item.title.equation,
+					});
+					continue;
+				}
+				const m = item.title.mention;
+				if (item.title.type === "text" && m === undefined) {
+					const text = item.title.text;
+					if (
+						!text ||
+						text.content !== item.title.plain_text ||
+						(text.link != null &&
+							(typeof text.link.url !== "string" || !text.link.url.trim())) ||
+						(text.link?.url ?? null) !== (href ?? null)
+					)
+						throw new Error("Invalid project title text");
+					title.push({
+						type: "text",
+						plain_text: item.title.plain_text,
+						...(href
+							? {
+									href,
+									text: { content: item.title.plain_text, link: { url: href } },
+								}
+							: {}),
+					});
+					continue;
+				}
+				if (item.title.type !== "mention" || !m?.type)
+					throw new Error("Unsupported project title fragment");
+				if (
+					m.type === "date" ||
+					m.type === "template_mention" ||
+					m.type === "link_preview" ||
+					m.type === "link_mention"
+				) {
+					const mention =
+						m.type === "link_mention"
+							? { type: m.type, link_mention: { href: m.link_mention?.href } }
+							: m.type === "date"
+								? { type: m.type, date: dateTarget(m.date) }
+								: { type: m.type, [m.type]: m[m.type] };
+					title.push({ ...base, type: "mention", mention });
+					continue;
+				}
+				if (
+					m.type !== "user" &&
+					m.type !== "page" &&
+					m.type !== "database" &&
+					m.type !== "custom_emoji"
+				)
+					throw new Error("Unsupported project title fragment");
+				const id = normalizedReferenceId(m[m.type]?.id);
+				if (!id) throw new Error("Missing project title reference target");
+				title.push({
+					type: "mention",
+					...(href ? { href } : {}),
+					plain_text: item.title.plain_text,
+					mention: {
+						type: m.type,
+						[m.type]: { id },
+					},
+				});
+			}
+			if (!response.has_more) {
+				if (
+					response.next_cursor != null ||
+					response.property_item.next_url != null
+				)
+					throw new Error("Inconsistent project title pagination");
+				return title;
+			}
+			cursor = response.next_cursor ?? undefined;
+			if (typeof cursor !== "string" || !cursor.trim() || seen.has(cursor))
+				throw new Error("Incomplete project title pagination");
+			const next = response.property_item.next_url;
+			if (next !== undefined) {
+				if (typeof next !== "string" || !URL.canParse(next))
+					throw new Error("Invalid project title pagination");
+				const cursors = new URL(next).searchParams.getAll("start_cursor");
+				if (cursors.length !== 1 || cursors[0] !== cursor)
+					throw new Error("Inconsistent project title pagination");
+			}
+			seen.add(cursor);
+		} while (cursor);
+		throw new Error("Incomplete project title");
+	}
 }
