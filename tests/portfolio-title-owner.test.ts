@@ -512,6 +512,16 @@ test("a rejected frozen wrapper stays rejected when all cells change", async () 
 		},
 	});
 	expect(pageIdentity(wrapper)).toBeUndefined();
+	const { lookup } = indexIdentities(
+		[{ key: "foreign", path: "demo", title: page.title }],
+		(x) => x,
+	);
+	for (const copy of [{ ...wrapper }, structuredClone(wrapper)]) {
+		expect(pageIdentity(copy)).toBeUndefined();
+		const joined = joinProjectPages([copy], lookup);
+		expect(joined).toHaveLength(1);
+		expect(joined[0]?.state).not.toBe("matched");
+	}
 });
 test("a properties-only clone cannot shed the proof requirement", async () => {
 	const { page, cell } = fixture();
@@ -529,4 +539,25 @@ test("a properties-only clone cannot shed the proof requirement", async () => {
 			"Project Key",
 		).complete,
 	).toBe(false);
+});
+test("real properties with marker-like names stay intact", async () => {
+	const field = "__requiresVerifiedPortfolioIdentity";
+	const real = { type: "rich_text", rich_text: [{ plain_text: "mine" }] };
+	const { page, cell } = fixture();
+	const ordinary = {
+		...page,
+		properties: {
+			Name: { type: "title", title: [{ plain_text: page.title }] },
+			[field]: real,
+		},
+	};
+	expect(pageIdentity(ordinary)?.title).toBe(page.title);
+	const properties = Object.assign(page.properties, {
+		[field]: real,
+		[field + "_"]: real,
+	});
+	await recordHydratedTitle(page, cell);
+	expect(pageIdentity(page)?.title).toBe(page.title);
+	expect(properties[field]).toBe(real);
+	expect(properties[field + "_"]).toBe(real);
 });

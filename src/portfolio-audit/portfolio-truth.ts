@@ -73,12 +73,31 @@ function identitySelectors(page: PageView) {
 }
 // A clone can retain a requirement, never the proof that satisfies it.
 const needsProof = "__requiresVerifiedPortfolioIdentity";
+// A provider property is always an object. Preserve every occupied column,
+// including those whose names resemble our clone-only boolean sentinel.
+function proofFlag(key: string, value: unknown) {
+	return key.startsWith(needsProof) && value === true;
+}
 function marked(value: unknown) {
 	return (
 		value !== null &&
 		typeof value === "object" &&
-		Object.hasOwn(value, needsProof)
+		Object.entries(value).some(([key, item]) => proofFlag(key, item))
 	);
+}
+function mark(target: object) {
+	let key = needsProof;
+	while (
+		Object.hasOwn(target, key) &&
+		!proofFlag(key, Reflect.get(target, key))
+	)
+		key += "_";
+	Object.defineProperty(target, key, {
+		value: true,
+		enumerable: true,
+		configurable: false,
+		writable: false,
+	});
 }
 const selectorOwners = new WeakMap<object, TitleCell>();
 const hydratedTitles = new WeakMap<
@@ -103,7 +122,7 @@ function marker(page: object) {
 }
 function propertyCells(properties: PageView["properties"]) {
 	return Object.entries(properties)
-		.filter(([key, value]) => key !== needsProof || (value as unknown) !== true)
+		.filter(([key, value]) => !proofFlag(key, value))
 		.map(([, value]) => value);
 }
 function hasHydration(page: PageView) {
@@ -158,12 +177,16 @@ function intact(page: PageView) {
 	// Clones drop the private symbol and object identity. Carry the need for
 	// verification on every accepted wrapper, including selector-only views.
 	try {
-		Object.defineProperty(page, needsProof, {
-			value: true,
-			enumerable: true,
-			configurable: false,
-			writable: false,
-		});
+		// A frozen wrapper can still expose a mutable bag holding registered cells.
+		// Mark that bag before touching the wrapper. Never mark unrelated ordinary bags.
+		if (
+			cells.length ||
+			propertyCells(page.properties).some(
+				(value) => selectorOwners.has(value) || marked(value),
+			)
+		)
+			mark(page.properties);
+		mark(page);
 	} catch {
 		return false;
 	}
@@ -197,16 +220,6 @@ function intact(page: PageView) {
 	)
 		return false;
 	if (!retainRequirement(page.properties, cell)) return false;
-	try {
-		Object.defineProperty(page.properties, needsProof, {
-			value: true,
-			enumerable: true,
-			configurable: false,
-			writable: false,
-		});
-	} catch {
-		return false;
-	}
 	hydratedPages.set(page, cell);
 	hydratedProperties.set(page.properties, cell);
 	return true;
@@ -272,11 +285,7 @@ export async function recordHydratedTitle(
 		throw new Error("Invalid hydrated snapshot");
 	if (!isDeepStrictEqual(selectors, originals))
 		throw new Error("Invalid selector snapshot");
-	for (const target of targets)
-		Object.defineProperty(target, needsProof, {
-			value: true,
-			enumerable: true,
-		});
+	for (const target of targets) mark(target);
 	Object.defineProperty(page.properties, requiredTitle, {
 		value: cell,
 		enumerable: true,
