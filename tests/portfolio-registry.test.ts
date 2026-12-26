@@ -497,3 +497,18 @@ test("dataset publishes separate registry values for namesakes in both input ord
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("a duplicate path also invalidates each otherwise unique key", () => {
+	const projects = ["first", "second"].map((key) => {
+		const item = row("same", key, "active");
+		item.identity.project_key = key;
+		return item;
+	});
+	const truth = indexTruthProjects({ projects });
+	for (const selector of [
+		{ path: "same" },
+		{ key: "first" },
+		{ key: "second" },
+	])
+		expect(truth.lookup(selector).state).toBe("ambiguous");
+});
