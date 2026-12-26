@@ -172,7 +172,11 @@ test("bind every session result to a stable property and representation", () => 
 	for (const type of ["number", "formula", "relation", "unknown", undefined])
 		expect(() => title.check({ id: "title", type })).toThrow();
 	title.check({ id: "title", type: "title" });
-	expect(() => new RollupSource(" ")).toThrow();
+	for (const id of ["", " ", "%20", "%09", " %20%09", "%E3%80%80"]) {
+		expect(() => new RollupSource(id)).toThrow();
+		expect(() => new RollupSource().check({ id, type: "number" })).toThrow();
+	}
+	new RollupSource("%74itle").check({ id: "title", type: "title" });
 	expect(() =>
 		new RollupSource().check({ id: "cost", type: "title" }),
 	).toThrow();
