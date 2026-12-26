@@ -224,15 +224,13 @@ test("export preserves pages and withholds disputed attention even with incomple
 				});
 				Object.assign(capped.properties, { "Build Session Count": count(1) });
 				Object.assign(current.properties, { "Build Session Count": count(1) });
-				revision
-					.mockResolvedValueOnce(current)
-					.mockResolvedValueOnce({
-						...current,
-						properties: {
-							...current.properties,
-							"Build Session Count": count(2),
-						},
-					});
+				revision.mockResolvedValueOnce(current).mockResolvedValueOnce({
+					...current,
+					properties: {
+						...current.properties,
+						"Build Session Count": count(2),
+					},
+				});
 				for (let i = 0; i < 2; i++)
 					query.mockResolvedValueOnce({
 						results: [capped, other],
