@@ -37,6 +37,15 @@ export function snapshotCell(cell: unknown): unknown {
 
 export function stableAttachment(entry: unknown) {
 	if (
+		!entry ||
+		typeof entry !== "object" ||
+		Array.isArray(entry) ||
+		!("type" in entry) ||
+		"external" in entry
+	)
+		return entry;
+	if (
+		!("file" in entry) &&
 		entry &&
 		typeof entry === "object" &&
 		"type" in entry &&
@@ -56,6 +65,8 @@ export function stableAttachment(entry: unknown) {
 	if (
 		!entry ||
 		typeof entry !== "object" ||
+		entry.type !== "file" ||
+		"custom_emoji" in entry ||
 		!("file" in entry) ||
 		!entry.file ||
 		typeof entry.file !== "object" ||
@@ -63,46 +74,75 @@ export function stableAttachment(entry: unknown) {
 	)
 		return entry;
 	const file: Record<string, unknown> = { ...entry.file };
-	if (typeof file.url !== "string" || !URL.canParse(file.url)) return entry;
-	const url = new URL(file.url);
-	if (url.protocol !== "https:" || url.pathname === "/") return entry;
-	// Only canonical S3 presigned objects. Keep all parameters on other URLs.
-	if (
-		!/(^|\.)s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(url.hostname) ||
-		url.username ||
-		url.password ||
-		url.port
-	)
-		return entry;
-	const signed = [
-		"Algorithm",
-		"Credential",
-		"Date",
-		"Expires",
-		"SignedHeaders",
-		"Signature",
-		"Security-Token",
-	].map((name) => "X-Amz-" + name);
-	const q = url.searchParams;
-	if (
-		signed.some(
-			(name, i) => q.getAll(name).length > 1 || (i < 6 && !q.get(name)),
-		) ||
-		q.get("X-Amz-Algorithm") !== "AWS4-HMAC-SHA256" ||
-		!/^[a-f0-9]{64}$/.test(q.get("X-Amz-Signature") ?? "")
-	)
-		return entry;
-	// Keep the exact encoded key and unsigned fields. URL serialization
-	// would collapse dot segments in an otherwise distinct storage key.
-	const raw = file.url;
-	const split = raw.indexOf("?");
-	if (split < 0 || raw.includes("#") || /[\s\\]/.test(raw)) return entry;
-	const remaining = raw
-		.slice(split + 1)
-		.split("&")
-		.filter((pair) => !signed.includes(pair.split("=")[0]!));
-	file.url =
-		raw.slice(0, split) + (remaining.length ? "?" + remaining.join("&") : "");
+	if (typeof file.url !== "string") return entry;
+	const stable = stableObject(file.url);
+	if (stable === undefined) return entry;
+	file.url = stable;
 	delete file.expiry_time;
 	return { ...entry, file };
+}
+
+// Recognize the virtual-hosted, host-only S3 form used by the snapshot.
+// This is a structural comparison only. Unrecognized inputs retain all bytes.
+function stableObject(raw: string) {
+	if (/[\s\\#]|%(?![\da-fA-F]{2})/.test(raw)) return;
+	const match =
+		/^https:\/\/([a-z0-9][a-z0-9.-]+[a-z0-9])\.s3(?:[.-]([a-z]{2}(?:-gov)?-[a-z]+-\d))?\.amazonaws\.com\/([^?]+)\?(.+)$/.exec(
+			raw,
+		);
+	if (!match || match[1]!.includes("..") || match[1]!.length > 63) return;
+	const fields = new Map<string, string>();
+	const remaining: string[] = [];
+	for (const pair of match[4]!.split("&")) {
+		const n = pair.indexOf("=");
+		if (n <= 0) return;
+		const name = pair.slice(0, n);
+		if (name.includes("%")) return;
+		if (!name.startsWith("X-Amz-")) {
+			remaining.push(pair);
+			continue;
+		}
+		if (fields.has(name)) return;
+		const value = pair.slice(n + 1);
+		if (
+			!value ||
+			!/^X-Amz-(?:Algorithm|Credential|Date|Expires|SignedHeaders|Signature|Security-Token)$/.test(
+				name,
+			)
+		)
+			return;
+		fields.set(name, value);
+	}
+	const get = (k: string) => fields.get("X-Amz-" + k) ?? "";
+	const timestamp = get("Date"),
+		ttl = get("Expires");
+	if (
+		get("Algorithm") !== "AWS4-HMAC-SHA256" ||
+		get("SignedHeaders") !== "host" ||
+		!/^[a-f0-9]{64}$/.test(get("Signature")) ||
+		!/^\d{8}T\d{6}Z$/.test(timestamp) ||
+		!/^[1-9]\d{0,5}$/.test(ttl) ||
+		Number(ttl) > 604800
+	)
+		return;
+	const iso = timestamp.replace(
+		/^(....)(..)(..)T(..)(..)(..)Z$/,
+		"$1-$2-$3T$4:$5:$6.000Z",
+	);
+	if (!Number.isFinite(Date.parse(iso)) || new Date(iso).toISOString() !== iso)
+		return;
+	const scope =
+		/^[A-Z0-9]{20}\/(\d{8})\/([a-z]{2}(?:-gov)?-[a-z]+-\d)\/s3\/aws4_request$/.exec(
+			get("Credential").replace(/%2F/g, "/"),
+		);
+	if (
+		!scope ||
+		scope[1] !== timestamp.slice(0, 8) ||
+		(match[2] && scope[2] !== match[2])
+	)
+		return;
+	return (
+		raw.slice(0, raw.indexOf("?")) +
+		(remaining.length ? "?" + remaining.join("&") : "")
+	);
 }

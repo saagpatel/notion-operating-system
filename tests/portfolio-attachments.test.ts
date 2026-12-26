@@ -10,7 +10,7 @@ test("only signing metadata can vary on the same S3 key", () => {
 			url:
 				"https://fixture.s3.amazonaws.com/" +
 				key +
-				"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=fixture&X-Amz-Date=20260101T000000Z&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=" +
+				"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AAAAAAAAAAAAAAAAAAAA%2F20260101%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20260101T000000Z&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=" +
 				signature.repeat(64) +
 				extra,
 			expiry_time: signature,
@@ -30,6 +30,35 @@ test("only signing metadata can vary on the same S3 key", () => {
 	expect(cells(hosted("one", "a", "&policy=alpha"))).not.toEqual(
 		cells(hosted("one", "b", "&policy=beta")),
 	);
+	expect(cells(hosted("folder/..", "a"))).toEqual(
+		cells(hosted("folder/..", "b")),
+	);
+	const external = {
+		...file,
+		type: "external",
+		external: { url: "https://example.invalid/" },
+	};
+	expect(stableAttachment(external)).toStrictEqual(external);
+	for (const [from, to] of [
+		[
+			"fixture.s3.amazonaws.com/folder/../report.pdf",
+			"s3.amazonaws.com/bucket",
+		],
+		["Expires=60", "Expires=bad"],
+		["-Signature", "-%53ignature"],
+		["20260101T", "20260230T"],
+		["SignedHeaders=host", "SignedHeaders=bad"],
+		["aws4_request", "bad"],
+	] as const) {
+		const invalid = {
+			...file,
+			file: { ...file.file, url: file.file.url.replace(from, to) },
+		};
+		expect(stableAttachment(invalid)).toStrictEqual(invalid);
+	}
+	expect(stableAttachment(hosted("one", "a", "&p=%2B+&v=1&v=2"))).toMatchObject(
+		{ file: { url: "https://fixture.s3.amazonaws.com/one?p=%2B+&v=1&v=2" } },
+	);
 	const ordinary = {
 		file: { url: "https://example.invalid/download?policy=alpha" },
 	};
@@ -42,4 +71,33 @@ test("emoji icons require a valid stable identity before ignoring asset rotation
 	expect(icon(a, "old")).toEqual(icon(a, "new"));
 	expect(icon(a, "old")).not.toEqual(icon("2".repeat(32), "old"));
 	expect(icon("bad", "old")).not.toEqual(icon("bad", "new"));
+});
+test("emoji asset metadata is volatile only on validated mentions", () => {
+	for (const type of ["rich_text", "title"]) {
+		const mention = (id: string) => ({
+			type: "mention",
+			plain_text: "Icon",
+			mention: { type: "custom_emoji", custom_emoji: { id, url: "old" } },
+		});
+		const valid = mention("1".repeat(32)),
+			invalid = mention("bad");
+		const link = {
+			type: "text",
+			plain_text: "text",
+			href: "https://example.invalid",
+			text: { link: { url: "https://example.invalid" } },
+		};
+		const cell = { type, [type]: [valid, invalid, link] };
+		expect(snapshotCell(cell)).toStrictEqual({
+			type,
+			[type]: [
+				{
+					...valid,
+					mention: { ...valid.mention, custom_emoji: { id: "1".repeat(32) } },
+				},
+				invalid,
+				link,
+			],
+		});
+	}
 });
