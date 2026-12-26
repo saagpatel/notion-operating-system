@@ -369,6 +369,10 @@ export async function fetchAllPages(
 					throw new Error("Inconsistent project pagination");
 			}
 			for (const raw of response.results ?? []) {
+				const original =
+					options.snapshotOnly && !raw.id?.trim()
+						? structuredClone(raw)
+						: undefined;
 				const page = options.exactProjectIdentity
 					? structuredClone(raw)
 					: { ...raw };
@@ -577,6 +581,7 @@ export async function fetchAllPages(
 					completed.set(pages.length - 1, title);
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [
+						original,
 						preview,
 						verified,
 						...(["Project Key", "Local Path"] as const).map((name) => [

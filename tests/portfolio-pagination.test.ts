@@ -2076,30 +2076,42 @@ test("anonymous pagination compares original selector IDs even when both cells b
 			},
 		},
 	});
-	const request = vi
-		.fn()
-		.mockResolvedValueOnce({
-			results: [anonymous("B")],
-			has_more: true,
-			next_cursor: "next",
-		})
-		.mockResolvedValueOnce({ results: [], has_more: false })
-		.mockResolvedValueOnce({ results: [anonymous("C")], has_more: false });
-	await expect(
-		fetchProjectInventory(
-			{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
-			projectSchema.id,
-			"Name",
-			withColumns("Project Key"),
-			true,
-			"snapshot",
-		),
-	).rejects.toThrow(/changed during pagination/);
+	const selected = (name: string) => ({
+		...anonymous("B"),
+		properties: {
+			...anonymous("B").properties,
+			"Project Key": { type: "select", id: "Project Key", select: { name } },
+		},
+	});
+	for (const [first, second] of [
+		[anonymous("B"), anonymous("C")],
+		[selected("alpha"), selected("beta")],
+	]) {
+		const request = vi
+			.fn()
+			.mockResolvedValueOnce({
+				results: [first],
+				has_more: true,
+				next_cursor: "next",
+			})
+			.mockResolvedValueOnce({ results: [], has_more: false })
+			.mockResolvedValueOnce({ results: [second], has_more: false });
+		await expect(
+			fetchProjectInventory(
+				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+				projectSchema.id,
+				"Name",
+				withColumns("Project Key"),
+				true,
+				"snapshot",
+			),
+		).rejects.toThrow(/changed during pagination/);
+	}
 });
 test("unversioned title previews can reserve but cannot identify a project", async () => {
 	const { fetchProjectInventory } =
 		await import("../src/notion/local-portfolio-control-tower-live.js");
-	const { pageIdentity } =
+	const { pageIdentity, joinProjectPages, indexTruthProjects } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	for (const id of [undefined, "a".repeat(32)]) {
 		const page = {
@@ -2117,9 +2129,19 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 				},
 			},
 		};
+		const other = (char: string, title: string) => ({
+			...page,
+			id: char.repeat(32),
+			properties: {
+				Name: { type: "title", id: "title", title: [{ plain_text: title }] },
+			},
+		});
 		const request = vi
 			.fn()
-			.mockResolvedValueOnce({ results: [page], has_more: false });
+			.mockResolvedValueOnce({
+				results: [page, other("b", "Alpha"), other("c", "Beta")],
+				has_more: false,
+			});
 		const read = (mode?: "snapshot") =>
 			fetchProjectInventory(
 				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
@@ -2129,10 +2151,21 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 				true,
 				mode,
 			);
-		const [preview] = await read("snapshot");
+		const pages = await read("snapshot");
+		const [preview] = pages;
 		expect(request).toHaveBeenCalledTimes(1);
 		expect(preview).toMatchObject({ title: "Alpha", titlePartial: true });
 		expect(pageIdentity(preview!)).toBeUndefined();
+		const index = indexTruthProjects({
+			projects: ["Alpha", "Beta"].map((name) => ({
+				identity: { path: name, display_name: name, project_key: name },
+			})),
+		});
+		expect(joinProjectPages(pages, index.lookup).map((m) => m.state)).toEqual([
+			"unknown",
+			"ambiguous",
+			"matched",
+		]);
 		request.mockResolvedValueOnce({ results: [page], has_more: false });
 		await expect(read()).rejects.toThrow();
 	}
