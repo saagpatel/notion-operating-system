@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { isDirectExecution } from "../../cli/legacy.js";
+import { activityDate } from "../../portfolio-audit/portfolio-truth.js";
 import { recordCommandOutputSummary } from "../../cli/command-summary.js";
 import { resolveRequiredNotionToken } from "../../cli/context.js";
 import {
@@ -124,8 +126,12 @@ function loadTruthProjects(path: string): Map<string, TruthProject> {
 	return byTitle;
 }
 
-function dateOnly(value: string | undefined, fallback: string): string {
-	return value ? value.slice(0, 10) : fallback;
+export function activityProperties(project: TruthProject, observed: string) {
+	const day = activityDate(
+		project.derived?.last_meaningful_activity_at,
+		observed,
+	);
+	return day ? { "Last Active": datePropertyValue(day) } : {};
 }
 
 function collapseWhitespace(value: string | undefined): string {
@@ -155,8 +161,7 @@ function buildMarkdown(project: TruthProject, today: string): string {
 	].join("\n");
 }
 
-async function main(): Promise<void> {
-	const argv = process.argv.slice(2);
+export async function main(argv = process.argv.slice(2)): Promise<void> {
 	if (shouldShowHelp(argv)) {
 		console.log(
 			renderInternalScriptHelp({
@@ -189,6 +194,13 @@ async function main(): Promise<void> {
 	}
 
 	const flags = parseFlags(argv);
+	const today = losAngelesToday();
+	if (
+		!/^\d{4}-\d{2}-\d{2}$/.test(flags.today) ||
+		!activityDate(flags.today, flags.today)
+	)
+		throw new AppError("Expected a valid YYYY-MM-DD date for --today");
+	const observed = flags.today < today ? flags.today : today;
 	const token = resolveRequiredNotionToken(
 		"NOTION_TOKEN is required for Local Portfolio row creation",
 	);
@@ -250,12 +262,7 @@ async function main(): Promise<void> {
 						),
 						"Start Here": richTextValue(localPath(project)),
 						"Local Path": richTextValue(localPath(project)),
-						"Last Active": datePropertyValue(
-							dateOnly(
-								project.derived?.last_meaningful_activity_at,
-								flags.today,
-							),
-						),
+						...activityProperties(project, observed),
 					},
 					children: markdownToBlocks(buildMarkdown(project, flags.today)),
 				},
@@ -304,7 +311,8 @@ function markdownToBlocks(markdown: string): Array<Record<string, unknown>> {
 		});
 }
 
-main().catch((error) => {
-	console.error(error instanceof Error ? error.message : String(error));
-	process.exit(1);
-});
+if (isDirectExecution(import.meta.url))
+	main().catch((error) => {
+		console.error(error instanceof Error ? error.message : String(error));
+		process.exit(1);
+	});
