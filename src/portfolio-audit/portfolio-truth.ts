@@ -15,10 +15,11 @@ export type Match<T> =
 	| { state: "ambiguous" | "unknown"; row?: undefined };
 
 export function projectPath(value: string): string {
-	const root = process.env.PROJECTS_ROOT ?? path.join(homedir(), "Projects");
-	const local = value.startsWith(root + "/")
-		? value.slice(root.length + 1)
-		: value;
+	const root = path.resolve(
+		process.env.PROJECTS_ROOT ?? path.join(homedir(), "Projects"),
+	);
+	const prefix = root.endsWith("/") ? root : root + "/";
+	const local = value.startsWith(prefix) ? value.slice(prefix.length) : value;
 	const relative = local.replace(/^\.\//, "").replace(/\/$/, "");
 	if (
 		relative.split("/").some((part) => !part || part === "." || part === "..")
@@ -27,16 +28,24 @@ export function projectPath(value: string): string {
 	return relative;
 }
 
-export function pageIdentity(page: DataSourcePageRef): Identity {
-	const value = (name: string) =>
-		(page.properties[name]?.rich_text ?? [])
-			.map((item) => item.plain_text ?? "")
-			.join("");
-	return {
-		title: page.title.trim(),
-		key: value("Project Key").trim(),
-		path: value("Local Path"),
-	};
+export function pageIdentity(page: DataSourcePageRef): Identity | undefined {
+	function value(name: string) {
+		const cell = page.properties[name];
+		if (!cell) return "";
+		if (
+			cell.type !== "rich_text" ||
+			cell.has_more ||
+			!Array.isArray(cell.rich_text) ||
+			cell.rich_text.some((item) => typeof item?.plain_text !== "string")
+		)
+			return undefined;
+		return cell.rich_text.map((item) => item.plain_text).join("");
+	}
+	const key = value("Project Key"),
+		local = value("Local Path");
+	if (key === undefined || local === undefined || key !== key.trim())
+		return undefined;
+	return { title: page.title.trim(), key, path: local };
 }
 
 function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
@@ -89,6 +98,7 @@ export function joinProjectPages<T>(
 	const titles = groupBy(pages, (page) => page.title.trim());
 	const matches = pages.map((page): Match<T> => {
 		const selector = pageIdentity(page);
+		if (!selector) return { state: "unknown" };
 		if (
 			!selector.path &&
 			!selector.key &&
@@ -148,9 +158,11 @@ export function activityDate(
 	)
 		return null;
 	const day = value.slice(0, 10);
-	return day <= observed && new Date(day).toISOString().slice(0, 10) === day
-		? day
-		: null;
+	if (new Date(day).toISOString().slice(0, 10) !== day) return null;
+	const localDay = /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+		? losAngelesToday(new Date(value))
+		: day;
+	return localDay <= observed ? localDay : null;
 }
 
 const KNOWN_ATTENTION = new Set([

@@ -399,3 +399,71 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("uses Pacific dates across UTC midnight and respects date-only fields", () => {
+	for (const input of [
+		"2026-12-25T23:59:59Z",
+		"2026-12-26T02:00:00Z",
+		"2026-12-26T07:59:59+00:00",
+		"2026-12-25",
+	])
+		expect(activityDate(input, "2026-12-25")).toBe("2026-12-25");
+	expect(activityDate("2026-12-26T08:00:00Z", "2026-12-25")).toBeNull();
+});
+
+test("backfill binds the key and path together and refuses unreadable selectors", async () => {
+	const { identityBackfill } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const before = page("p", "Alpha");
+	const target = { projectKey: "a", relativePath: "old" };
+	const patch = identityBackfill(before, target);
+	expect(Object.keys(patch).sort()).toEqual(["Local Path", "Project Key"]);
+	expect(
+		identityBackfill(
+			{
+				...before,
+				properties: { "Local Path": before.properties["Local Path"] },
+			},
+			target,
+		),
+	).toEqual({});
+	const result = page(
+		"p",
+		"Alpha",
+		patch["Local Path"]!.rich_text[0]!.text.content,
+		patch["Project Key"]!.rich_text[0]!.text.content,
+	);
+	const moved = indexTruthProjects({
+		projects: [project("a", "new", "Alpha"), project("b", "old", "Beta")],
+	});
+	expect(joinProjectPages([result], moved.lookup)).toEqual([
+		{ state: "unknown" },
+	]);
+	const incompatible = {
+		...result,
+		properties: {
+			...result.properties,
+			"Project Key": { type: "select", select: { name: "a" } },
+		},
+	};
+	expect(joinProjectPages([incompatible], moved.lookup)).toEqual([
+		{ state: "unknown" },
+	]);
+	try {
+		const root = join(tmpdir(), "projects");
+		vi.stubEnv("PROJECTS_ROOT", root + "/");
+		const original = indexTruthProjects({
+			projects: [project("a", "old", "Alpha")],
+		});
+		expect(
+			joinProjectPages(
+				[page("p", "Alpha", join(root, "old"), "a")],
+				original.lookup,
+			)[0]?.state,
+		).toBe("matched");
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});

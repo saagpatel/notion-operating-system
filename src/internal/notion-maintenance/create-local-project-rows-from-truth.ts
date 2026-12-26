@@ -142,6 +142,8 @@ export function planTruthRows(
 		selected.add(project);
 		const existing = pages.filter((page) => {
 			const id = pageIdentity(page);
+			if (!id)
+				throw new AppError("Existing project page has an unreadable identity");
 			if (
 				id.title !== title &&
 				!(key && id.key === key) &&

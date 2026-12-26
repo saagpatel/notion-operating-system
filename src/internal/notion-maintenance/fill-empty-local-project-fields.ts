@@ -1,5 +1,6 @@
 import "../../config/load-default-env.js";
 
+import { pageIdentity } from "../../portfolio-audit/portfolio-truth.js";
 import { isDirectExecution } from "../../cli/legacy.js";
 import { createNotionSdkClient } from "../../notion/notion-sdk.js";
 
@@ -338,6 +339,23 @@ async function main(): Promise<void> {
 	console.log(JSON.stringify(output, null, 2));
 }
 
+// Each page carries the property types returned by the data source.
+export function identityBackfill(
+	page: DataSourcePageRef,
+	project: Pick<ProjectIntelligenceRow, "projectKey" | "relativePath">,
+): Record<string, ReturnType<typeof richTextValue>> {
+	const id = pageIdentity(page);
+	if (!id || !project.relativePath) return {};
+	const values: Record<string, ReturnType<typeof richTextValue>> = {};
+	if (project.projectKey && !id.key) {
+		if (page.properties["Project Key"]?.type !== "rich_text") return {};
+		values["Project Key"] = richTextValue(project.projectKey);
+	}
+	if (!id.path && page.properties["Local Path"]?.type === "rich_text")
+		values["Local Path"] = richTextValue(project.relativePath);
+	return values;
+}
+
 function buildFieldPlan(
 	page: DataSourcePageRef,
 	live: LiveProjectSnapshot,
@@ -423,9 +441,10 @@ function buildFieldPlan(
 		live.auditNotes,
 		deriveAuditNotes(live, intelligence),
 	);
-	if (!live.localPath && intelligence?.relativePath) {
-		properties["Local Path"] = richTextValue(intelligence.relativePath);
-		updatedFields.push("Local Path");
+	if (intelligence) {
+		const identity = identityBackfill(page, intelligence);
+		Object.assign(properties, identity);
+		updatedFields.push(...Object.keys(identity));
 	}
 	fillRichText(
 		properties,
