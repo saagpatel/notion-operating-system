@@ -152,3 +152,62 @@ test("the resolver decides whether blank-title dotted prefixes can claim a path"
 		}
 	}
 });
+
+test("a complete dotted path can only reserve its literal and corroborated repair", () => {
+	const project = (path: string, display_name: string) => ({
+		identity: { path, project_key: path, display_name },
+	});
+	const index = indexTruthProjects({
+		projects: [project("repo", "Published"), project("repo.tools", "Tools")],
+	});
+	const page = (
+		id: string,
+		title: string,
+		path: string,
+		partialTitle = false,
+		partialPath = false,
+	) => ({
+		id,
+		title,
+		url: "",
+		properties: {
+			Name: {
+				type: "title",
+				title: [{ plain_text: title }],
+				has_more: partialTitle,
+			},
+			"Local Path": {
+				type: "rich_text",
+				rich_text: [{ plain_text: path }],
+				has_more: partialPath,
+			},
+		},
+	});
+	const exact = page("a", "Published", "repo"),
+		tools = page("b", "Tools", "repo.tools");
+	for (const prefix of ["Loc", "Other"])
+		for (const partial of [true, false]) {
+			const claim = page("c", prefix, "repo.", true, partial);
+			for (const pages of [
+				[claim, exact, tools],
+				[tools, exact, claim],
+			]) {
+				const result = joinProjectPages(pages, (selector) => {
+					const m = index.lookup(
+						selector,
+						selector.title === "Local" ? "repo" : undefined,
+					);
+					return m.row?.identity.path === "repo"
+						? { ...m, localTitle: "Local" }
+						: m;
+				});
+				expect(result[pages.indexOf(claim)]?.state).toBe("unknown");
+				expect(result[pages.indexOf(exact)]?.state).toBe(
+					prefix === "Loc" ? "ambiguous" : "matched",
+				);
+				expect(result[pages.indexOf(tools)]?.state).toBe(
+					partial ? "ambiguous" : "matched",
+				);
+			}
+		}
+});

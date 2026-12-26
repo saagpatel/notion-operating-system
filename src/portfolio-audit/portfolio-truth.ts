@@ -256,6 +256,7 @@ export function joinProjectPages<T>(
 			prefix: string;
 			title: string;
 			truncated: string | undefined;
+			completePath?: string;
 		}[] = [];
 	const partialTitles: string[] = [],
 		allTitlePrefixes: string[] = [];
@@ -287,7 +288,12 @@ export function joinProjectPages<T>(
 		reserve(paths, path, page);
 		if (path.endsWith(".")) {
 			if (truncated !== undefined)
-				partialPaths.push({ prefix: local.text, title, truncated });
+				partialPaths.push({
+					prefix: local.text,
+					title,
+					truncated,
+					completePath: path,
+				});
 			const candidate = lookup({ title, path });
 			if (
 				candidate.state === "matched" &&
@@ -354,28 +360,33 @@ export function joinProjectPages<T>(
 			return { state: "ambiguous" };
 		if (
 			path &&
-			partialPaths.some(({ prefix, title, truncated }) => {
-				const root = pathRoot();
-				const variantsOf = (s: string) => [
-					s,
-					"./" + s,
-					root + s,
-					root + "./" + s,
-				];
-				const variants = variantsOf(path);
-				if (
-					suppliedPath &&
-					suppliedPath !== path &&
-					variantsOf(suppliedPath).some((v) => (v + "/").startsWith(prefix))
-				)
-					return true;
-				if (
-					variants.some(
-						(v) => v.startsWith(prefix) || (v + "/").startsWith(prefix),
+			partialPaths.some(({ prefix, title, truncated, completePath }) => {
+				if (completePath !== undefined) {
+					if (completePath !== path + ".") return false;
+				} else {
+					const root = pathRoot();
+					const variantsOf = (s: string) => [
+						s,
+						"./" + s,
+						root + s,
+						root + "./" + s,
+					];
+					const variants = variantsOf(path);
+					if (
+						suppliedPath &&
+						suppliedPath !== path &&
+						variantsOf(suppliedPath).some((v) => (v + "/").startsWith(prefix))
 					)
-				)
-					return true;
-				if (!variants.some((v) => (v + "./").startsWith(prefix))) return false;
+						return true;
+					if (
+						variants.some(
+							(v) => v.startsWith(prefix) || (v + "/").startsWith(prefix),
+						)
+					)
+						return true;
+					if (!variants.some((v) => (v + "./").startsWith(prefix)))
+						return false;
+				}
 				// A literal dotted project takes precedence over legacy punctuation.
 				const corroborates = (name?: string) => {
 					const dotted = lookup(
