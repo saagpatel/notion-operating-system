@@ -137,7 +137,8 @@ test("reserves identity claims even when the claiming page is stale", async () =
 	];
 	for (const projects of [twins, [...twins].reverse()])
 		expect(indexTruthProjects({ projects }).coverage).toMatchObject({
-			ambiguous: 2,
+			ambiguous: 1,
+			unknown: 1,
 			usable: 0,
 		});
 });
