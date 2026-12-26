@@ -223,6 +223,7 @@ test("property items reject missing destinations and invalid date ranges", async
 	});
 	for (const fragment of [
 		date("not-a-date"),
+		date("2026-01-01T12:00:00", undefined, "+05:30"),
 		date("2026-03-08T02:30:00", undefined, "America/Los_Angeles"),
 		date("2026-11-01T01:30:00", undefined, "America/Los_Angeles"),
 		date("2026-01-01T00:00:00.000002Z", "2026-01-01T00:00:00.000001Z"),
@@ -286,4 +287,40 @@ test("property items reject missing destinations and invalid date ranges", async
 	expect(item).toEqual(emoji(compact));
 	requestJson.mockResolvedValueOnce(wrap(emoji("1".repeat(32))));
 	await expect(read()).rejects.toThrow(/changed during/);
+});
+test("preview and rich link mentions require a web destination", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const requestJson = vi.fn();
+	Object.assign(client, { http: { requestJson } });
+	for (const type of ["link_preview", "link_mention"]) {
+		for (const href of [
+			"javascript:void(0)",
+			"data:,",
+			"https://example.invalid/path",
+		]) {
+			const fragment = {
+				type: "mention",
+				plain_text: "roadmap",
+				mention: {
+					type,
+					[type]: type === "link_preview" ? { url: href } : { href },
+				},
+			};
+			requestJson.mockReset().mockResolvedValue({
+				property_item: { type: "title", id: "title" },
+				results: [{ id: "title", type: "title", title: fragment }],
+				has_more: false,
+			});
+			const read = client.retrieveFullTitle("page", "title");
+			if (href.startsWith("https:")) expect(await read).toEqual([fragment]);
+			else {
+				await expect(read).rejects.toThrow(
+					/Unsupported project title fragment/,
+				);
+				expect(requestJson).toHaveBeenCalledTimes(1);
+			}
+		}
+	}
 });
