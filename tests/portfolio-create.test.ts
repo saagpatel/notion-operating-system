@@ -40,6 +40,8 @@ test("omits unknown activity at creation even when the command has a run date", 
 	const root = await mkdtemp(join(tmpdir(), "activity-"));
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2025-03-10T12:00:00Z"));
 		const file = join(root, "explicit.json");
 		for (const value of [
 			undefined,
@@ -48,6 +50,8 @@ test("omits unknown activity at creation even when the command has a run date", 
 			"invalid",
 			"2023-02-29",
 			"2024-02-29",
+			"2025-03-04",
+			"2025-03-05",
 		]) {
 			const project = {
 				identity: { project_key: "a", path: "demo", display_name: "Alpha" },
@@ -66,11 +70,12 @@ test("omits unknown activity at creation even when the command has a run date", 
 			]);
 			const post = request.mock.calls.at(-1)![0];
 			expect(post.method).toBe("post");
-			if (value === "2024-02-29")
+			if (value === "2024-02-29" || value === "2025-03-04")
 				expect(post.body.properties["Last Active"].date.start).toBe(value);
 			else expect(post.body.properties).not.toHaveProperty("Last Active");
 		}
 	} finally {
+		vi.useRealTimers();
 		log.mockRestore();
 		await rm(root, { recursive: true, force: true });
 	}

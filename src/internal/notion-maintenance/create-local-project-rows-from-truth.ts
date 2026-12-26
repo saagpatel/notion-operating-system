@@ -126,8 +126,11 @@ function loadTruthProjects(path: string): Map<string, TruthProject> {
 	return byTitle;
 }
 
-export function activityProperties(project: TruthProject) {
-	const day = activityDate(project.derived?.last_meaningful_activity_at);
+export function activityProperties(project: TruthProject, observed: string) {
+	const day = activityDate(
+		project.derived?.last_meaningful_activity_at,
+		observed,
+	);
 	return day ? { "Last Active": datePropertyValue(day) } : {};
 }
 
@@ -191,6 +194,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	}
 
 	const flags = parseFlags(argv);
+	const today = losAngelesToday();
+	if (
+		!/^\d{4}-\d{2}-\d{2}$/.test(flags.today) ||
+		!activityDate(flags.today, flags.today)
+	)
+		throw new AppError("Expected a valid YYYY-MM-DD date for --today");
+	const observed = flags.today < today ? flags.today : today;
 	const token = resolveRequiredNotionToken(
 		"NOTION_TOKEN is required for Local Portfolio row creation",
 	);
@@ -252,7 +262,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 						),
 						"Start Here": richTextValue(localPath(project)),
 						"Local Path": richTextValue(localPath(project)),
-						...activityProperties(project),
+						...activityProperties(project, observed),
 					},
 					children: markdownToBlocks(buildMarkdown(project, flags.today)),
 				},
