@@ -236,6 +236,35 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 		await import("../src/notion/direct-notion-client.js");
 	const requestJson = vi.fn();
 	const reader = new PageIdentityReader({ requestJson });
+	for (const extra of [
+		{ rollup: { type: "number", function: "count", number: 3 } },
+		{ number: 3 },
+		{},
+	]) {
+		requestJson.mockResolvedValueOnce({
+			object: "list",
+			type: "property_item",
+			request_id: "request",
+			next_cursor: null,
+			results: [
+				{
+					object: "property_item",
+					type: "title",
+					title: { plain_text: "entry" },
+				},
+			],
+			has_more: false,
+			property_item: {
+				id: "A%3AB",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+			},
+			...extra,
+		});
+		const read = reader.retrieveRollupCount("page", "A:B");
+		if (Object.keys(extra).length) await expect(read).rejects.toThrow(/rollup/);
+		else await expect(read).resolves.toBe(26);
+	}
 	for (const extra of [{ number: 3 }, { array: [] }, { relation: null }]) {
 		requestJson.mockResolvedValueOnce({
 			results: [],
@@ -287,7 +316,27 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 			},
 		},
 	});
-	const { properties } = await client.retrieveDataSource(id);
+	const schemaSnapshot = await client.retrieveDataSource(id);
+	const { DestinationSchema } = await import("../src/types.js");
+	const destination = {
+		alias: "fixture",
+		sourceUrl: "https://example.invalid/",
+		destinationType: "data_source",
+		mode: "create_new_page",
+	};
+	const { properties } = DestinationSchema.parse({
+		...destination,
+		schemaSnapshot: JSON.parse(JSON.stringify(schemaSnapshot)),
+	}).schemaSnapshot!;
+	expect(properties["Count"]?.rollup?.relation_property_id).toBe("a");
+	expect(properties["Sessions"]?.id).toBe("a");
+	const old = { name: "Name", type: "title", writable: true };
+	expect(
+		DestinationSchema.parse({
+			...destination,
+			schemaSnapshot: { ...schemaSnapshot, properties: { Name: old } },
+		}).schemaSnapshot?.properties["Name"],
+	).toEqual(old);
 	expect(properties["Sessions"]?.relation?.data_source_id).toBe(id);
 	expect(properties["Count"]?.rollup?.rollup_property_id).toBe("title");
 });
