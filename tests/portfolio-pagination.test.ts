@@ -89,14 +89,16 @@ test("requires complete project enumeration and preserves exact names", async ()
 			...page.properties,
 			[field]:
 				field === "Name"
-					? { id: "title", type: "title", title: capped }
+					? { type: "title", title: capped }
 					: { type: "rich_text", rich_text: capped },
 		};
 		request.mockResolvedValueOnce({
 			results: [{ ...page, properties }],
 			has_more: false,
 		});
-		await expect(read()).rejects.toThrow(/Unreadable project identity/);
+		await expect(read()).rejects.toThrow(
+			field === "Name" ? /title schema/ : /Unreadable project identity/,
+		);
 	}
 	const moved = {
 		...page,
@@ -456,6 +458,7 @@ test("compares link targets even when project labels match", async () => {
 			id: "3".repeat(32),
 			properties: {
 				Name: {
+					id: "title",
 					type: "title",
 					title: [
 						{
@@ -796,6 +799,7 @@ test("contradictory link metadata cannot agree across scans", async () => {
 			id: "3".repeat(32),
 			properties: {
 				Name: {
+					id: "title",
 					type: "title",
 					title: [{ type: "text", plain_text: "same", href, text: { link } }],
 				},
@@ -1158,7 +1162,11 @@ test("equations and Notion destinations agree with the asserted identity", async
 	] as const) {
 		const properties = {
 			Name: { id: "title", type: "title", title: [fragment] },
-			"Project Key": { type: "rich_text", rich_text: [fragment] },
+			"Project Key": {
+				id: "Project Key",
+				type: "rich_text",
+				rich_text: [fragment],
+			},
 		};
 		expect(selectorText({ properties }, "Project Key").complete).toBe(valid);
 		request.mockResolvedValueOnce({
@@ -1169,7 +1177,7 @@ test("equations and Notion destinations agree with the asserted identity", async
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			"5".repeat(32),
 			"Name",
-			{ exactProjectIdentity: true, projectSchema },
+			{ exactProjectIdentity: true, projectSchema: withColumns("Project Key") },
 		);
 		if (valid) expect(await read).toHaveLength(1);
 		else await expect(read).rejects.toThrow(/Inconsistent/);
@@ -1478,7 +1486,7 @@ test("exact reads snapshot their limits and reject contradictory parents and typ
 		id: "1".repeat(32),
 		properties: {
 			Name: { id: "title", type: "title", title: [{ plain_text: "Twin" }] },
-			"Project Key": { type: "rich_text", rich_text: [] },
+			"Project Key": { id: "Project Key", type: "rich_text", rich_text: [] },
 		},
 	};
 	const request = vi.fn().mockResolvedValue({
@@ -1487,7 +1495,7 @@ test("exact reads snapshot their limits and reject contradictory parents and typ
 	});
 	const options = {
 		exactProjectIdentity: true,
-		projectSchema,
+		projectSchema: withColumns("Project Key"),
 		maxResults: undefined as number | undefined,
 	};
 	const client = { request } as unknown as Parameters<typeof fetchAllPages>[0];
