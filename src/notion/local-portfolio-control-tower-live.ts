@@ -129,12 +129,28 @@ function projectParent(value: unknown, source: string) {
 
 const pendingTitles = new WeakMap<
 	DataSourcePageRef,
-	{ kind: "inline" | "complete"; inventory: ReadonlySet<DataSourcePageRef> }
+	{ kind: "inline" | "complete"; inventory: Readonly<{ size: number }> }
 >();
 export function consumeProjectPage(page: DataSourcePageRef) {
 	const proof = pendingTitles.get(page);
 	pendingTitles.delete(page);
 	return proof;
+}
+
+// Entry point for exact portfolio joins. General-purpose fetchAllPages
+// calls can project or filter data and cannot establish uniqueness.
+export function fetchProjectInventory(
+	client: Client | DirectNotionClient,
+	dataSourceId: string,
+	titlePropertyName: string,
+	projectSchema: NonNullable<FetchAllPagesOptions["projectSchema"]>,
+	retainPartialSelectors = false,
+) {
+	return fetchAllPages(client, dataSourceId, titlePropertyName, {
+		exactProjectIdentity: true,
+		projectSchema,
+		retainPartialSelectors,
+	});
 }
 
 export async function fetchAllPages(
@@ -539,7 +555,7 @@ export async function fetchAllPages(
 				}
 			}
 		}
-		const inventory = new Set(pages);
+		const inventory = Object.freeze({ size: pages.length });
 		if (options.exactProjectIdentity)
 			for (const [index, page] of pages.entries()) {
 				pendingTitles.set(page, {

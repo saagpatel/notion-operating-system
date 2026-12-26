@@ -1,7 +1,7 @@
 import type { DataSourcePageRef } from "../notion/local-portfolio-control-tower-live.js";
 type Proof = {
 	kind: "inline" | "complete";
-	inventory: ReadonlySet<DataSourcePageRef>;
+	inventory: Readonly<{ size: number }>;
 };
 const verified = new WeakMap<object, Proof>();
 function freezeData(value: unknown, seen = new WeakSet<object>()) {
@@ -29,9 +29,6 @@ export function completeInventory(pages: DataSourcePageRef[]) {
 		inventory !== undefined &&
 		pages.length === inventory.size &&
 		new Set(pages).size === inventory.size &&
-		pages.every(
-			(page) =>
-				verified.get(page)?.inventory === inventory && inventory.has(page),
-		)
+		pages.every((page) => verified.get(page)?.inventory === inventory)
 	);
 }
