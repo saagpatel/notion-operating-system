@@ -11,7 +11,10 @@ import {
 import { isDeepStrictEqual } from "node:util";
 import type { Client } from "@notionhq/client";
 import { normalizeNotionId } from "../utils/notion-id.js";
-import { DirectNotionClient } from "./direct-notion-client.js";
+import {
+	DirectNotionClient,
+	PageIdentityReader,
+} from "./direct-notion-client.js";
 import type {
 	ControlTowerBuildSessionRecord,
 	ControlTowerProjectRecord,
@@ -116,6 +119,19 @@ export async function fetchAllPages(
 		throw new Error(
 			"Incomplete project inventory: filters and limits are not allowed",
 		);
+	const reader = () =>
+		client instanceof DirectNotionClient
+			? client
+			: new PageIdentityReader({
+					requestJson<T extends object>(route: string) {
+						const [path, params] = route.slice(1).split("?");
+						return client.request<T>({
+							method: "get",
+							path: path!,
+							query: Object.fromEntries(new URLSearchParams(params)),
+						});
+					},
+				});
 	const titles = new WeakMap<DataSourcePageRef, unknown>();
 	const first = await enumerate();
 	if (!options.exactProjectIdentity || !first.multiple) return first.pages;
@@ -140,6 +156,7 @@ export async function fetchAllPages(
 	async function enumerate() {
 		let hydrated = false;
 		const pages: DataSourcePageRef[] = [];
+		const columns = new Set<string>();
 		const seenPageIds = new Set<string>();
 		const seenCursors = new Set<string>();
 		let nextCursor: string | undefined;
@@ -211,9 +228,10 @@ export async function fetchAllPages(
 				if (options.exactProjectIdentity) {
 					if (typeof page.id !== "string" || !page.id.trim())
 						throw new Error("Missing project page id");
-					const id = normalizeNotionId(page.id)
-						.replaceAll("-", "")
-						.toLowerCase();
+					const id = normalizedReferenceId(page.id);
+					for (const name of ["Local Path", "Project Key"])
+						if (page.properties && Object.hasOwn(page.properties, name))
+							columns.add(name);
 					if (!id || seenPageIds.has(id))
 						throw new Error("Missing or repeated project page id");
 					seenPageIds.add(id);
@@ -253,16 +271,17 @@ export async function fetchAllPages(
 
 				if (
 					options.exactProjectIdentity &&
-					client instanceof DirectNotionClient &&
 					title?.type === "title" &&
 					title.id &&
 					Array.isArray(title.title) &&
 					(title.has_more || title.title.length >= 25)
 				) {
 					hydrated = true;
+					const client = reader();
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
 					if (
+						!normalizedReferenceId(refreshed.id) ||
 						!normalizedReferenceId(refreshed.parentDataSourceId) ||
 						normalizedReferenceId(refreshed.parentDataSourceId) !==
 							normalizedReferenceId(dataSourceId) ||
@@ -392,8 +411,7 @@ export async function fetchAllPages(
 
 		if (options.exactProjectIdentity) {
 			for (const name of ["Local Path", "Project Key"] as const) {
-				if (!pages.some((page) => Object.hasOwn(page.properties, name)))
-					continue;
+				if (!columns.has(name)) continue;
 				for (const page of pages) {
 					if (Object.hasOwn(page.properties, name)) continue;
 					if (!options.retainPartialSelectors)
