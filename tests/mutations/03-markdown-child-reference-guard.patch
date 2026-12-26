@@ -6,6 +6,6 @@ index b785212..243c0b0 100644
  		(ref) => !nextMarkdown.includes(ref),
  	);
 -	if (removed.length > 0) {
-+	if (removed.length > 99999) {
++	if (removed.length >= 1) {
  		throw new AppError(
  			"Refusing to replace page content because child page or database references would be removed while allowDeletingContent=false",
