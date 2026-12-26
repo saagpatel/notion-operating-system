@@ -688,6 +688,9 @@ export async function fetchAllPages(
 						ids.length <= 25 &&
 						!(sessions.has_more && ids.length !== 25) &&
 						ids.every(Boolean) &&
+						sessions.relation!.every(
+							(r) => !("incomplete" in r) && !("unsupported" in r),
+						) &&
 						new Set(ids).size === ids.length &&
 						!("unsupported" in sessions) &&
 						!("incomplete" in sessions)

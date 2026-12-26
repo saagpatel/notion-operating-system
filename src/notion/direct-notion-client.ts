@@ -661,6 +661,13 @@ function richTextToPlainText(value: unknown): string | undefined {
 	return plainText || undefined;
 }
 
+function marked(value: unknown) {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		("incomplete" in value || "unsupported" in value)
+	);
+}
 export class PageIdentityReader {
 	constructor(
 		private readonly http: {
@@ -699,6 +706,9 @@ export class PageIdentityReader {
 			}>(path + "?" + params.toString());
 			const prop = page.property_item;
 			if (
+				marked(page) ||
+				marked(prop) ||
+				marked(page.request_status) ||
 				prop?.type !== "relation" ||
 				!same(prop.id) ||
 				!Array.isArray(page.results) ||
@@ -710,7 +720,14 @@ export class PageIdentityReader {
 				throw new Error("Unverified session relation");
 			for (const item of page.results) {
 				const id = normalizedReferenceId(item?.relation?.id);
-				if (!id || item.type !== "relation" || !same(item.id) || ids.has(id))
+				if (
+					!id ||
+					marked(item) ||
+					marked(item.relation) ||
+					item.type !== "relation" ||
+					!same(item.id) ||
+					ids.has(id)
+				)
 					throw new Error("Invalid session relation member");
 				ids.add(id);
 			}
@@ -779,6 +796,9 @@ export class PageIdentityReader {
 			if (
 				!Array.isArray(response.results) ||
 				typeof response.has_more !== "boolean" ||
+				marked(response) ||
+				marked(item) ||
+				marked(response.request_status) ||
 				item?.type !== "rollup" ||
 				item.id !== propertyId ||
 				rollup?.function !== "count" ||

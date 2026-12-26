@@ -675,6 +675,35 @@ test("export preserves pages and withholds disputed attention even with incomple
 		getSessions.mockResolvedValueOnce(sessions(26).relation.map((r) => r.id));
 		await expect(run()).rejects.toThrow(/relation contradicts count/);
 		expect(await readFile(output)).toEqual(previousCount);
+		for (const marker of ["incomplete", "unsupported"]) {
+			for (const where of ["descriptor", "member", "relation", "page"]) {
+				const flag = { [marker]: {} };
+				const descriptor = { id: "sessions", type: "relation" };
+				const requestJson = vi.fn().mockResolvedValue({
+					...(where === "page" ? flag : {}),
+					has_more: false,
+					property_item: {
+						...descriptor,
+						...(where === "descriptor" ? flag : {}),
+					},
+					results: sessions(37).relation.map(({ id }, i) => ({
+						...descriptor,
+						...(where === "member" && !i ? flag : {}),
+						relation: { id, ...(where === "relation" && !i ? flag : {}) },
+					})),
+				});
+				query.mockResolvedValueOnce({ results: [many], has_more: false });
+				aggregate.mockResolvedValueOnce(37);
+				getSessions.mockImplementationOnce(() =>
+					new PageIdentityReader({ requestJson }).retrieveSessionIds(
+						many.id,
+						"sessions",
+					),
+				);
+				await expect(run()).rejects.toThrow(/session relation/);
+				expect(await readFile(output)).toEqual(previousCount);
+			}
+		}
 		const short = counted({ type: "number", number: 2, function: "count" });
 		short.properties["Build Sessions"] = sessions(1, true);
 		query.mockResolvedValueOnce({ results: [short], has_more: false });
