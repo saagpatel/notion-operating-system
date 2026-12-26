@@ -385,3 +385,35 @@ test("all ID-bearing title variants validate before normalization", async () => 
 		]);
 	}
 });
+test("open dates compare equally across omitted and null fields but preserve end changes", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const reply = (optional: object) => ({
+		property_item: { type: "title", id: "title" },
+		results: [
+			{
+				id: "title",
+				type: "title",
+				title: {
+					type: "mention",
+					plain_text: "today",
+					mention: { type: "date", date: { start: "2026-01-01", ...optional } },
+				},
+			},
+		],
+		has_more: false,
+	});
+	requestJson
+		.mockResolvedValueOnce(reply({}))
+		.mockResolvedValue(reply({ end: null, time_zone: null }));
+	expect(
+		(await client.retrieveFullTitle("page", "title"))[0]?.mention?.date?.start,
+	).toBe("2026-01-01");
+	requestJson.mockResolvedValueOnce(reply({ end: "2026-01-02" }));
+	await expect(client.retrieveFullTitle("page", "title")).rejects.toThrow(
+		/changed during/,
+	);
+});

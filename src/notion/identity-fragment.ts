@@ -283,3 +283,13 @@ export function normalizedReferenceId(id: unknown) {
 		return undefined;
 	return id.replaceAll("-", "").toLowerCase();
 }
+
+export function dateTarget(
+	date: NonNullable<IdentityFragment["mention"]>["date"],
+) {
+	return {
+		start: date?.start,
+		end: date?.end ?? undefined,
+		time_zone: date?.time_zone ?? undefined,
+	};
+}
