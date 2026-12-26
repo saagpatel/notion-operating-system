@@ -1,4 +1,4 @@
-import { pageProof } from "./project-page-proof.js";
+import { pageProof, completeInventory } from "./project-page-proof.js";
 import { validReference } from "../notion/identity-fragment.js";
 import { losAngelesToday } from "../utils/date.js";
 import { homedir } from "node:os";
@@ -239,6 +239,8 @@ export function joinProjectPages<T>(
 	pages: DataSourcePageRef[],
 	lookup: (identity: Identity) => Match<T>,
 ): Match<T>[] {
+	pages = Array.from(pages);
+	if (!completeInventory(pages)) return pages.map(() => ({ state: "unknown" }));
 	pages = pages.map(exactPage);
 	const keys = new Map<string, Set<DataSourcePageRef>>();
 	const paths = new Map<string, Set<DataSourcePageRef>>();

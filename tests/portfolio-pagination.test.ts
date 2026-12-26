@@ -256,10 +256,11 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		}),
 	).toBeUndefined();
 	Reflect.deleteProperty(page.properties, "Project Key");
-	hydrated.title = "Alpha";
-	expect(pageIdentity(hydrated)).toBeUndefined();
-	hydrated.properties.Name!.title!.pop();
-	expect(pageIdentity(hydrated)).toBeUndefined();
+	expect(() => {
+		hydrated.title = "Alpha";
+	}).toThrow();
+	expect(() => hydrated.properties.Name!.title!.pop()).toThrow();
+	expect(pageIdentity(hydrated)?.title).toBe("Alpha beta");
 	hydrate.mockResolvedValue([{ plain_text: "Alpha" }, { plain_text: " beta" }]);
 	revision.mockResolvedValueOnce({
 		id: page.id,

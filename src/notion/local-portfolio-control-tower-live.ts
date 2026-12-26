@@ -127,7 +127,10 @@ function projectParent(value: unknown, source: string) {
 	);
 }
 
-const pendingTitles = new WeakMap<DataSourcePageRef, "inline" | "complete">();
+const pendingTitles = new WeakMap<
+	DataSourcePageRef,
+	{ kind: "inline" | "complete"; inventory: ReadonlySet<DataSourcePageRef> }
+>();
 export function consumeProjectPage(page: DataSourcePageRef) {
 	const proof = pendingTitles.get(page);
 	pendingTitles.delete(page);
@@ -536,9 +539,13 @@ export async function fetchAllPages(
 				}
 			}
 		}
+		const inventory = new Set(pages);
 		if (options.exactProjectIdentity)
 			for (const [index, page] of pages.entries()) {
-				pendingTitles.set(page, completed.has(index) ? "complete" : "inline");
+				pendingTitles.set(page, {
+					inventory,
+					kind: completed.has(index) ? "complete" : "inline",
+				});
 				await registerProjectPage(page);
 			}
 		return { pages, multiple: hydrated || seenCursors.size > 0 };
