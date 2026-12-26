@@ -352,3 +352,51 @@ test("detached title and selector copies cannot establish identity", () => {
 			text: "",
 		});
 });
+
+test("mixed ownership cannot transplant either selector", () => {
+	const a = fixture(),
+		b = fixture();
+	b.page.id = "b".repeat(32);
+	for (const [key, { page, cell }] of [
+		["first", a],
+		["second", b],
+	] as const) {
+		for (const name of ["Project Key", "Local Path"])
+			Object.assign(page.properties, {
+				[name]: { type: "rich_text", rich_text: [{ plain_text: key }] },
+			});
+		recordHydratedTitle(page, cell);
+	}
+	const mixed = {
+		...b.page,
+		properties: { ...a.page.properties, Name: b.cell },
+	};
+	for (const name of ["Project Key", "Local Path"] as const) {
+		expect(selectorText(mixed, name).complete).toBe(false);
+		expect(selectorText(a.page, name).text).toBe("first");
+		expect(selectorText(b.page, name).text).toBe("second");
+	}
+});
+
+test("rejection leaves ordinary properties independent", () => {
+	const { page, cell } = fixture();
+	recordHydratedTitle(page, cell);
+	const ordinary = {
+		...fixture().page,
+		properties: {
+			Name: { type: "title", title: [{ plain_text: page.title }] },
+		},
+	};
+	expect(
+		pageIdentity({ ...page, properties: ordinary.properties }),
+	).toBeUndefined();
+	expect(pageIdentity(ordinary)?.title).toBe(page.title);
+});
+
+test("a frozen registration can retry with its original properties", () => {
+	const { page, cell } = fixture();
+	expect(() => recordHydratedTitle(Object.freeze(page), cell)).toThrow();
+	const retry = { ...page };
+	recordHydratedTitle(retry, cell);
+	expect(pageIdentity(retry)?.title).toBe(page.title);
+});
