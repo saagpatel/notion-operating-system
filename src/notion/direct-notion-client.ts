@@ -1,3 +1,4 @@
+import { exclusiveRollupPayload } from "./property-evidence.js";
 import { encodeNotionPathSegment, propertyKey } from "./property-evidence.js";
 import {
 	marked,
@@ -835,6 +836,7 @@ export class PageIdentityReader {
 					encodeNotionPathSegment(propertyId) ||
 				rollup?.function !== "count" ||
 				"unsupported" in rollup ||
+				!exclusiveRollupPayload(rollup) ||
 				incompleteStatus(rollup) ||
 				markedPayload(response.results) ||
 				(response.request_status !== undefined &&

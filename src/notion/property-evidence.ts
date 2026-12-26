@@ -67,3 +67,16 @@ export function encodeNotionPathSegment(value: string): string {
 export function propertyKey(value: unknown) {
 	return typeof value === "string" ? encodeNotionPathSegment(value) : undefined;
 }
+
+export function exclusiveRollupPayload(result: { type?: string }) {
+	return (
+		(result.type === "number" || result.type === "incomplete") &&
+		Object.keys(result).every(
+			(key) =>
+				key === result.type ||
+				key === "type" ||
+				key === "function" ||
+				key === "request_status",
+		)
+	);
+}
