@@ -236,6 +236,26 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 		await import("../src/notion/direct-notion-client.js");
 	const requestJson = vi.fn();
 	const reader = new PageIdentityReader({ requestJson });
+	for (const [object, formula, ok] of [
+		["property_item", { type: "number", number: 3 }, true],
+		["list", { type: "number", number: 3 }, false],
+		["property_item", { type: "number", number: 3, string: "three" }, false],
+		["property_item", { type: "number", number: "three" }, false],
+	] as const) {
+		requestJson.mockResolvedValueOnce({
+			results: [{ type: "formula", formula }],
+			has_more: false,
+			property_item: {
+				object,
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+			},
+		});
+		const result = reader.retrieveRollupCount("page", "count");
+		if (ok) await expect(result).resolves.toBe(26);
+		else await expect(result).rejects.toThrow(/rollup/);
+	}
 	for (const result of [
 		{
 			type: "title",
