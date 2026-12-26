@@ -144,7 +144,9 @@ export async function fetchAllPages(
 		options.exactProjectIdentity &&
 		(!schema ||
 			normalizeNotionId(schema.id) !== normalizeNotionId(dataSourceId) ||
-			schema.properties?.[titlePropertyName]?.type !== "title")
+			schema.properties?.[titlePropertyName]?.type !== "title" ||
+			typeof schema.properties[titlePropertyName]?.id !== "string" ||
+			!schema.properties[titlePropertyName]?.id?.trim())
 	)
 		throw new Error("Missing or mismatched project schema");
 	function matchesColumn(name: string, cell: NotionPageProperty | undefined) {
@@ -152,10 +154,9 @@ export async function fetchAllPages(
 		return (
 			!!expected &&
 			expected.type === cell?.type &&
-			(expected.id === undefined ||
-				(typeof expected.id === "string" &&
-					!!expected.id.trim() &&
-					expected.id === cell?.id))
+			typeof expected.id === "string" &&
+			!!expected.id.trim() &&
+			expected.id === cell?.id
 		);
 	}
 	const reader = () =>
@@ -457,7 +458,7 @@ export async function fetchAllPages(
 				for (const page of pages) {
 					if (Object.hasOwn(page.properties, name)) {
 						if (
-							!Object.hasOwn(schema!.properties, name) ||
+							Object.hasOwn(schema!.properties, name) &&
 							matchesColumn(name, page.properties[name])
 						)
 							continue;

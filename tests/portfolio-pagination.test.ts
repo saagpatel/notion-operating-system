@@ -3,8 +3,19 @@ import { expect, test, vi } from "vitest";
 import { fetchAllPages } from "../src/notion/local-portfolio-control-tower-live.js";
 const projectSchema = {
 	id: "5".repeat(32),
-	properties: { Name: { type: "title" } },
+	properties: { Name: { id: "title", type: "title" } },
 };
+function withColumns(...names: string[]) {
+	return {
+		...projectSchema,
+		properties: {
+			...projectSchema.properties,
+			...Object.fromEntries(
+				names.map((name) => [name, { type: "rich_text", id: name }]),
+			),
+		},
+	};
+}
 test("requires complete project enumeration and preserves exact names", async () => {
 	const request = vi.fn();
 	const read = () =>
@@ -39,7 +50,9 @@ test("requires complete project enumeration and preserves exact names", async ()
 		in_trash: false,
 		id: "0123456789ab4def8123456789abcdef",
 		url: "",
-		properties: { Name: { type: "title", title: [{ plain_text: "Alpha " }] } },
+		properties: {
+			Name: { id: "title", type: "title", title: [{ plain_text: "Alpha " }] },
+		},
 	};
 	request
 		.mockResolvedValueOnce(part)
@@ -83,13 +96,17 @@ test("requires complete project enumeration and preserves exact names", async ()
 			results: [{ ...page, properties }],
 			has_more: false,
 		});
-		await expect(read()).rejects.toThrow(/Unreadable project identity/);
+		await expect(read()).rejects.toThrow(
+			field === "Name" ? /title schema/ : /Unreadable project identity/,
+		);
 	}
 	const moved = {
 		...page,
 		in_trash: false,
 		id: "01234567-89AB-4DEF-8123-456789ABCDEF",
-		properties: { Name: { type: "title", title: [{ plain_text: "Beta" }] } },
+		properties: {
+			Name: { id: "title", type: "title", title: [{ plain_text: "Beta" }] },
+		},
 	};
 	request
 		.mockResolvedValueOnce({ ...part, results: [page] })
@@ -394,8 +411,13 @@ test("compares ordered selector references across paginated scans", async () => 
 					in_trash: false,
 					id: "3".repeat(32),
 					properties: {
-						Name: { type: "title", title: [{ plain_text: "Alpha" }] },
+						Name: {
+							id: "title",
+							type: "title",
+							title: [{ plain_text: "Alpha" }],
+						},
 						[name]: {
+							id: name,
 							type: "rich_text",
 							rich_text: [
 								{
@@ -420,7 +442,7 @@ test("compares ordered selector references across paginated scans", async () => 
 					{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 					"5".repeat(32),
 					"Name",
-					{ exactProjectIdentity: true, projectSchema },
+					{ exactProjectIdentity: true, projectSchema: withColumns(name) },
 				),
 			).rejects.toThrow(/inventory changed/);
 		}
@@ -436,6 +458,7 @@ test("compares link targets even when project labels match", async () => {
 			id: "3".repeat(32),
 			properties: {
 				Name: {
+					id: "title",
 					type: "title",
 					title: [
 						{
@@ -472,7 +495,11 @@ test("a filtered namesake cannot establish uniqueness", async () => {
 				in_trash: false,
 				id: "1".repeat(32),
 				properties: {
-					Name: { type: "title", title: [{ plain_text: "Alpha" }] },
+					Name: {
+						id: "title",
+						type: "title",
+						title: [{ plain_text: "Alpha" }],
+					},
 				},
 			},
 		],
@@ -495,13 +522,17 @@ test("a filtered namesake cannot establish uniqueness", async () => {
 test("keeps date selectors and withholds capped reference claims without dropping pages", async () => {
 	const { selectorText, pageIdentity } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
-	const rich = (rich_text: unknown[]) => ({ type: "rich_text", rich_text });
+	const rich = (id: string, rich_text: unknown[]) => ({
+		id,
+		type: "rich_text",
+		rich_text,
+	});
 	const page = {
 		in_trash: false,
 		id: "3".repeat(32),
 		properties: {
-			Name: { type: "title", title: [{ plain_text: "Alpha" }] },
-			"Local Path": rich([
+			Name: { id: "title", type: "title", title: [{ plain_text: "Alpha" }] },
+			"Local Path": rich("Local Path", [
 				{
 					type: "mention",
 					plain_text: "today",
@@ -509,6 +540,7 @@ test("keeps date selectors and withholds capped reference claims without droppin
 				},
 			]),
 			"Project Key": rich(
+				"Project Key",
 				Array.from({ length: 26 }, (_, i) => ({
 					type: "mention",
 					plain_text: i === 25 ? "Untitled" : "a",
@@ -527,7 +559,11 @@ test("keeps date selectors and withholds capped reference claims without droppin
 		{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 		"5".repeat(32),
 		"Name",
-		{ exactProjectIdentity: true, projectSchema, retainPartialSelectors: true },
+		{
+			exactProjectIdentity: true,
+			projectSchema: withColumns("Local Path", "Project Key"),
+			retainPartialSelectors: true,
+		},
 	);
 	expect(selectorText(row!, "Local Path")).toEqual({
 		complete: true,
@@ -592,12 +628,16 @@ test("preserves preview selectors and neighboring pages while checking target UR
 			"Name",
 			{
 				exactProjectIdentity: true,
-				projectSchema,
+				projectSchema: withColumns("Local Path"),
 				retainPartialSelectors: true,
 			},
 		);
 	for (const url of ["a", "a", "a", "b"]) {
-		const Name = { type: "title", title: [{ plain_text: "Alpha" }] };
+		const Name = {
+			id: "title",
+			type: "title",
+			title: [{ plain_text: "Alpha" }],
+		};
 		const preview = {
 			type: "mention",
 			mention: {
@@ -614,7 +654,11 @@ test("preserves preview selectors and neighboring pages while checking target UR
 						id: "1".repeat(32),
 						properties: {
 							Name,
-							"Local Path": { type: "rich_text", rich_text: [preview] },
+							"Local Path": {
+								id: "Local Path",
+								type: "rich_text",
+								rich_text: [preview],
+							},
 						},
 					},
 				],
@@ -627,7 +671,11 @@ test("preserves preview selectors and neighboring pages while checking target UR
 						in_trash: false,
 						id: "2".repeat(32),
 						properties: {
-							Name: { type: "title", title: [{ plain_text: "Beta" }] },
+							Name: {
+								id: "title",
+								type: "title",
+								title: [{ plain_text: "Beta" }],
+							},
 						},
 					},
 				],
@@ -751,6 +799,7 @@ test("contradictory link metadata cannot agree across scans", async () => {
 			id: "3".repeat(32),
 			properties: {
 				Name: {
+					id: "title",
 					type: "title",
 					title: [{ type: "text", plain_text: "same", href, text: { link } }],
 				},
@@ -784,7 +833,7 @@ test("only supported inline fragments can supply exact labels and selectors", as
 			"Name",
 			{
 				exactProjectIdentity: true,
-				projectSchema,
+				projectSchema: withColumns("Project Key"),
 				retainPartialSelectors: true,
 			},
 		);
@@ -797,8 +846,12 @@ test("only supported inline fragments can supply exact labels and selectors", as
 		in_trash: false,
 		id: "3".repeat(32),
 		properties: {
-			Name: { type: "title", title: [fragment] },
-			"Project Key": { type: "rich_text", rich_text: [fragment] },
+			Name: { id: "title", type: "title", title: [fragment] },
+			"Project Key": {
+				id: "Project Key",
+				type: "rich_text",
+				rich_text: [fragment],
+			},
 		},
 	});
 	for (const fragment of [
@@ -815,7 +868,7 @@ test("only supported inline fragments can supply exact labels and selectors", as
 				{
 					properties: {
 						...page(fragment).properties,
-						Name: { type: "title", title: [{ plain_text: "A" }] },
+						Name: { id: "title", type: "title", title: [{ plain_text: "A" }] },
 					},
 					in_trash: false,
 					id: "3".repeat(32),
@@ -1055,7 +1108,7 @@ test("conflicting mention destinations never supply a selector or title", async 
 				: { href: "https://example.invalid/a" }),
 		};
 		const properties = {
-			Name: { type: "title", title: [fragment] },
+			Name: { id: "title", type: "title", title: [fragment] },
 			"Project Key": { type: "rich_text", rich_text: [fragment] },
 		};
 		expect(selectorText({ properties }, "Project Key").complete).toBe(false);
@@ -1108,8 +1161,12 @@ test("equations and Notion destinations agree with the asserted identity", async
 		[ref("page", id, compact + "?p=" + other), false],
 	] as const) {
 		const properties = {
-			Name: { type: "title", title: [fragment] },
-			"Project Key": { type: "rich_text", rich_text: [fragment] },
+			Name: { id: "title", type: "title", title: [fragment] },
+			"Project Key": {
+				id: "Project Key",
+				type: "rich_text",
+				rich_text: [fragment],
+			},
 		};
 		expect(selectorText({ properties }, "Project Key").complete).toBe(valid);
 		request.mockResolvedValueOnce({
@@ -1120,7 +1177,7 @@ test("equations and Notion destinations agree with the asserted identity", async
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			"5".repeat(32),
 			"Name",
-			{ exactProjectIdentity: true, projectSchema },
+			{ exactProjectIdentity: true, projectSchema: withColumns("Project Key") },
 		);
 		if (valid) expect(await read).toHaveLength(1);
 		else await expect(read).rejects.toThrow(/Inconsistent/);
@@ -1191,9 +1248,13 @@ test("withholds missing cells in known columns and refuses contradictory lifecyc
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			source,
 			"Name",
-			{ exactProjectIdentity: true, projectSchema, retainPartialSelectors },
+			{
+				exactProjectIdentity: true,
+				projectSchema: withColumns("Project Key", "Local Path"),
+				retainPartialSelectors,
+			},
 		);
-	const Name = { type: "title", title: [{ plain_text: "Twin" }] };
+	const Name = { id: "title", type: "title", title: [{ plain_text: "Twin" }] };
 	const a = { in_trash: false, id: "1".repeat(32), properties: { Name } };
 	const b = { ...a, id: "2".repeat(32) };
 	request.mockResolvedValueOnce({
@@ -1209,13 +1270,21 @@ test("withholds missing cells in known columns and refuses contradictory lifecyc
 					...a,
 					properties: {
 						Name,
-						[name]: { type: "rich_text", rich_text: [{ plain_text: "a" }] },
+						[name]: {
+							id: name,
+							type: "rich_text",
+							rich_text: [{ plain_text: "a" }],
+						},
 					},
 				},
 				{
 					...b,
 					properties: {
-						Name: { type: "title", title: [{ plain_text: "Other" }] },
+						Name: {
+							id: "title",
+							type: "title",
+							title: [{ plain_text: "Other" }],
+						},
 					},
 				},
 			],
@@ -1342,7 +1411,7 @@ test("SDK and direct transports share pagination and page membership checks", as
 	}
 });
 test("trashed pages can establish a known selector column", async () => {
-	const Name = { type: "title", title: [{ plain_text: "Alpha" }] };
+	const Name = { id: "title", type: "title", title: [{ plain_text: "Alpha" }] };
 	const request = vi.fn().mockResolvedValue({
 		has_more: false,
 		results: [
@@ -1375,7 +1444,9 @@ test("trashed pages can establish a known selector column", async () => {
 test("schema distinguishes omitted selectors and rejects unknown lifecycle", async () => {
 	const page = {
 		id: "1".repeat(32),
-		properties: { Name: { type: "title", title: [{ plain_text: "Alpha" }] } },
+		properties: {
+			Name: { id: "title", type: "title", title: [{ plain_text: "Alpha" }] },
+		},
 	};
 	const client = Object.assign(Object.create(DirectNotionClient.prototype), {
 		queryDataSourcePages: vi.fn(),
@@ -1414,8 +1485,8 @@ test("exact reads snapshot their limits and reject contradictory parents and typ
 		in_trash: false,
 		id: "1".repeat(32),
 		properties: {
-			Name: { type: "title", title: [{ plain_text: "Twin" }] },
-			"Project Key": { type: "rich_text", rich_text: [] },
+			Name: { id: "title", type: "title", title: [{ plain_text: "Twin" }] },
+			"Project Key": { id: "Project Key", type: "rich_text", rich_text: [] },
 		},
 	};
 	const request = vi.fn().mockResolvedValue({
@@ -1424,7 +1495,7 @@ test("exact reads snapshot their limits and reject contradictory parents and typ
 	});
 	const options = {
 		exactProjectIdentity: true,
-		projectSchema,
+		projectSchema: withColumns("Project Key"),
 		maxResults: undefined as number | undefined,
 	};
 	const client = { request } as unknown as Parameters<typeof fetchAllPages>[0];
@@ -1479,7 +1550,7 @@ test("a replacement property cannot inherit authority by reusing a name", async 
 			id: "1".repeat(32),
 			in_trash: false,
 			properties: {
-				Name: { type: "title", title: [{ plain_text: "Demo" }] },
+				Name: { id: "title", type: "title", title: [{ plain_text: "Demo" }] },
 				"Project Key": {
 					id,
 					type: "rich_text",
@@ -1510,4 +1581,53 @@ test("a replacement property cannot inherit authority by reusing a name", async 
 		);
 		expect(request).toHaveBeenCalledTimes(4);
 	}
+});
+
+test("undeclared and unidentified properties never certify identity", async () => {
+	const page = {
+		id: "1".repeat(32),
+		archived: false,
+		properties: {
+			Name: { id: "title", type: "title", title: [] },
+			"Project Key": { id: "B", type: "rich_text", rich_text: [] },
+		},
+	};
+	const request = vi.fn(async ({ body }) =>
+		body.start_cursor
+			? { results: [], has_more: false }
+			: { results: [page], has_more: true, next_cursor: "two" },
+	);
+	const read = (
+		schema: Parameters<typeof fetchAllPages>[3],
+		retainPartialSelectors: boolean,
+	) =>
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			projectSchema.id,
+			"Name",
+			{ ...schema, exactProjectIdentity: true, retainPartialSelectors },
+		);
+	for (const properties of [
+		projectSchema.properties,
+		{ ...projectSchema.properties, "Project Key": { type: "rich_text" } },
+	]) {
+		const options = { projectSchema: { ...projectSchema, properties } };
+		await expect(read(options, false)).rejects.toThrow(/schema/);
+		request.mockClear();
+		expect(
+			(await read(options, true))[0]?.properties["Project Key"]?.type,
+		).toBe("missing");
+		expect(request).toHaveBeenCalledTimes(4);
+	}
+	await expect(
+		read(
+			{
+				projectSchema: {
+					...projectSchema,
+					properties: { Name: { type: "title" } },
+				},
+			},
+			true,
+		),
+	).rejects.toThrow(/schema/);
 });
