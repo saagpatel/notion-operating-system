@@ -15,6 +15,7 @@ import path from "node:path";
 
 import { describe, expect, test, vi } from "vitest";
 
+import { indexTruthProjects } from "../src/portfolio-audit/portfolio-truth.js";
 import { loadLocalPortfolioControlTowerConfig } from "../src/notion/local-portfolio-control-tower.js";
 import {
 	buildProjectSnapshot,
@@ -42,7 +43,11 @@ async function writePortfolioGenerationFixture(root: string): Promise<{
 		generated_at: "2026-08-27T09:00:00.000Z",
 		projects: [
 			{
-				identity: { display_name: "Generated Project" },
+				identity: {
+					project_key: "generated",
+					path: "lab/generated",
+					display_name: "Generated Project",
+				},
 				derived: { attention_state: "active-product" },
 			},
 		],
@@ -142,7 +147,10 @@ describe("project snapshot provenance", () => {
 
 			expect(authority.generatedAt).toBe("2026-08-27T09:00:00.000Z");
 			expect(authority.contentSha256).toBe(truthSha);
-			expect(authority.byTitle.get("Generated Project")).toBe("active-product");
+			expect(
+				authority.truth.lookup({ title: "Generated Project" }).row?.derived
+					.attention_state,
+			).toBe("active-product");
 		} finally {
 			await rm(root, { recursive: true, force: true });
 		}
@@ -341,7 +349,18 @@ describe("project snapshot provenance", () => {
 			attentionAuthority: {
 				generatedAt: "2026-07-12T09:00:00.000Z",
 				contentSha256: "abc123",
-				byTitle: new Map([["Example", "parked"]]),
+				truth: indexTruthProjects({
+					projects: [
+						{
+							identity: {
+								project_key: "ex",
+								path: "lab/ex",
+								display_name: "Example",
+							},
+							derived: { attention_state: "parked" },
+						},
+					],
+				}),
 			},
 		});
 

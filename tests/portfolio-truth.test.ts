@@ -1,0 +1,244 @@
+import { describe, expect, test } from "vitest";
+import {
+	indexTruthProjects,
+	parseRegistry,
+	registryLabel,
+	resolveTruthProject,
+	activityDate,
+} from "../src/portfolio-audit/portfolio-truth.js";
+import { loadLocalPortfolioControlTowerConfig } from "../src/notion/local-portfolio-control-tower.js";
+import { buildProjectSnapshot } from "../src/notion/export-project-snapshot.js";
+
+function project(
+	key: string,
+	path: string,
+	title: string,
+	attention = "parked",
+	date?: string | null,
+) {
+	return {
+		identity: { project_key: key, path, display_name: title },
+		declared: { purpose: "Purpose " + key },
+		derived: {
+			attention_state: attention,
+			last_meaningful_activity_at: date,
+			stack: ["Rust"],
+		},
+	};
+}
+
+function page(id: string, title: string, path = "", key = "") {
+	const rich = (plain_text: string) => ({
+		type: "rich_text",
+		rich_text: [{ plain_text }],
+	});
+	return {
+		id,
+		title,
+		url: "",
+		properties: { "Local Path": rich(path), "Project Key": rich(key) },
+	};
+}
+
+const first = project(
+	"key-a",
+	"A-B",
+	"Twin",
+	"active-infra",
+	"2024-02-29T23:30:00-07:00",
+);
+const second = project("key-b", "AB", "Twin", "evidence-history", null);
+const third = project("key-c", "Third", "Only", "future-status");
+
+describe("portfolio identity", () => {
+	test("keeps every row, including invalid identities and conflicting stable IDs, in either order", () => {
+		const rows = [
+			first,
+			second,
+			third,
+			project("k", "d", "D"),
+			project("k", "e", "E"),
+			project("f", "ff", "F"),
+			project("g", "./ff", "G"),
+			null,
+			{},
+		];
+		for (const projects of [rows, [...rows].reverse()]) {
+			const index = indexTruthProjects({ projects });
+			expect(index.coverage).toEqual({
+				rows: 9,
+				usable: 3,
+				ambiguous: 4,
+				unknown: 2,
+				unknownActivity: 8,
+			});
+			expect(index.lookup({ title: "Twin" }).state).toBe("ambiguous");
+			expect(index.lookup({ key: "key-b" }).row?.identity.path).toBe("AB");
+			expect(index.lookup({ path: "./A-B/" }).row?.identity.project_key).toBe(
+				"key-a",
+			);
+			for (const selector of [
+				{ path: "d" },
+				{ title: "F" },
+				{ key: "k" },
+				{ path: "ff" },
+				{ key: "key-b", path: "A-B" },
+				{ path: "typo", title: "Only" },
+				{ key: "typo", title: "Only" },
+				{ path: "../Third", title: "Only" },
+				{ path: "third", title: "Only" },
+			])
+				expect(resolveTruthProject(index, selector).row).toBeUndefined();
+		}
+		expect(() => indexTruthProjects({ projects: [] })).toThrow(
+			/no project rows/,
+		);
+	});
+	test("retains exact registry labels, refuses duplicates, and counts malformed rows", () => {
+		const truth = indexTruthProjects({ projects: [first, second] });
+		const registry = parseRegistry(
+			[
+				"| Project | Status | Tool | Context Quality | Notes |",
+				"|---|---|---|---|---|",
+				" | Twin [A-B] | active | CLI | full | A\\|B |",
+				"| Twin [AB] | parked | IDE | minimum | ok |",
+				"| Echo | active | CLI | full | |",
+				"| Echo | parked | CLI | full | |",
+				"| Broken | parked | CLI | full | |",
+				"| Broken |  | CLI | full | |",
+				"| Short | active |",
+				"| | | | | |",
+			].join("\n"),
+		);
+		expect(registry.coverage).toEqual({
+			rows: 8,
+			unique: 2,
+			ambiguous: 3,
+			malformed: 3,
+		});
+		expect(
+			truth.rows.map((row) => registry.get(registryLabel(truth, row))?.status),
+		).toEqual(["active", "parked"]);
+		expect(registry.get("Twin [A-B]")?.notes).toBe("A|B");
+		for (const label of ["Echo", "Broken", "Twin", "twinab"])
+			expect(registry.get(label)).toBeUndefined();
+	});
+	test("retains all snapshot pages and leaves ambiguous, inconsistent and unknown states unavailable", async () => {
+		const pages = [
+			page("a", "Twin", "A-B"),
+			page("b", "Twin", "", "key-b"),
+			page("c", "Twin"),
+			page("d", "Only"),
+			page("e", "Unknown"),
+			page("f", "Conflict", "A-B", "key-b"),
+		];
+		const config = await loadLocalPortfolioControlTowerConfig(
+			"./config/local-portfolio-control-tower.json",
+		);
+		const snapshot = buildProjectSnapshot({
+			pages,
+			config,
+			dataSourceId: "demo",
+			today: "2026-01-01",
+			attentionAuthority: {
+				generatedAt: "2026-01-01",
+				contentSha256: "demo",
+				truth: indexTruthProjects({ projects: [first, second, third] }),
+			},
+		});
+		expect(snapshot.project_count).toBe(pages.length);
+		expect(
+			snapshot.projects.map((row) => row.attention_authority.state),
+		).toEqual([null, null, null, null, null, null]);
+		expect(
+			snapshot.projects.every(
+				(row) => row.attention_authority.status === "authority_unavailable",
+			),
+		).toBe(true);
+	});
+});
+
+test("uses Pacific dates across UTC midnight and respects date-only fields", () => {
+	for (const input of [
+		"2026-12-25T23:59:59Z",
+		"2026-12-26T02:00:00Z",
+		"2026-12-26T07:59:59+00:00",
+		"2026-12-25",
+	])
+		expect(activityDate(input, "2026-12-25")).toBe("2026-12-25");
+	expect(activityDate("2026-12-26T08:00:00Z", "2026-12-25")).toBeNull();
+});
+
+test("retains competing titles, invalid keys, and stable registry column positions", () => {
+	const invalid = {
+		identity: { project_key: 42, path: "bad", display_name: "Bad" },
+	};
+	const truth = indexTruthProjects({
+		projects: [
+			invalid,
+			project("a", "new", "Alpha"),
+			project("b", "old", "Beta"),
+		],
+	});
+	expect(truth.lookup({ path: "bad" }).state).toBe("unknown");
+	expect(truth.lookup({ title: "Alpha", path: "old" }).state).toBe("unknown");
+	expect(
+		truth.lookup({ title: "Renamed", path: "old" }).row?.identity.project_key,
+	).toBe("b");
+	expect(
+		indexTruthProjects({
+			projects: [invalid, project("z", "bad", "Other")],
+		}).lookup({ key: "z" }).state,
+	).toBe("ambiguous");
+	const registry = parseRegistry(
+		"| Project | Status | Tool | Notes |\n|---|---|---|---|\n| A | active | Project | Status |\n| B | parked | C | ok |",
+	);
+	expect(registry.get("B")?.status).toBe("parked");
+	expect(registry.get("C")).toBeUndefined();
+	expect(
+		parseRegistry("| Project | Status |\n| A | active |\n| B | parked |").get(
+			"B",
+		),
+	).toBeUndefined();
+});
+
+test("reserves identity claims even when the claiming page is stale", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const moved = indexTruthProjects({
+		projects: [project("a", "new", "Alpha")],
+	});
+	const stale = page("a", "Alpha", "old", "a"),
+		newcomer = page("b", "Beta", "new");
+	for (const pages of [
+		[stale, newcomer],
+		[newcomer, stale],
+	])
+		expect(joinProjectPages(pages, moved.lookup).every((m) => !m.row)).toBe(
+			true,
+		);
+	const twins = [
+		project(" a ", "wrong", "Wrong"),
+		project("a", "new", "Alpha"),
+	];
+	for (const projects of [twins, [...twins].reverse()])
+		expect(indexTruthProjects({ projects }).coverage).toMatchObject({
+			ambiguous: 2,
+			usable: 0,
+		});
+});
+
+test("rejects duplicate targets before discarding the weaker claim", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const index = indexTruthProjects({
+		projects: [project("a", "new", "Alpha")],
+	});
+	const pages = [page("one", "Alpha"), page("two", "Renamed", "", "a")];
+	for (const order of [pages, [...pages].reverse()])
+		expect(joinProjectPages(order, index.lookup).map((m) => m.state)).toEqual([
+			"ambiguous",
+			"ambiguous",
+		]);
+	expect(joinProjectPages([pages[0]!], index.lookup)[0]?.state).toBe("matched");
+});
