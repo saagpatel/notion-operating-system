@@ -1,3 +1,5 @@
+import { loadLocalPortfolioControlTowerConfig } from "../src/notion/local-portfolio-control-tower.js";
+import { buildProjectSnapshot } from "../src/notion/export-project-snapshot.js";
 import { homedir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
@@ -46,6 +48,217 @@ const first = project(
 );
 const second = project("key-b", "AB", "Twin", "evidence-history", null);
 const third = project("key-c", "Third", "Only", "future-status");
+
+test("retains all snapshot pages and leaves ambiguous, inconsistent and unknown states unavailable", async () => {
+	const pages = [
+		page("a", "Twin", "A-B"),
+		page("b", "Twin", "", "key-b"),
+		page("c", "Twin"),
+		page("d", "Only"),
+		page("e", "Unknown"),
+		page("f", "Conflict", "A-B", "key-b"),
+	];
+	const config = await loadLocalPortfolioControlTowerConfig(
+		"./config/local-portfolio-control-tower.json",
+	);
+	const snapshot = buildProjectSnapshot({
+		pages,
+		config,
+		dataSourceId: "demo",
+		today: "2026-01-01",
+		attentionAuthority: {
+			generatedAt: "2026-01-01",
+			contentSha256: "demo",
+			truth: indexTruthProjects({ projects: [first, second, third] }),
+		},
+	});
+	expect(snapshot.project_count).toBe(pages.length);
+	expect(snapshot.projects.map((row) => row.attention_authority.state)).toEqual(
+		[null, null, null, null, null, null],
+	);
+	expect(
+		snapshot.projects.every(
+			(row) => row.attention_authority.status === "authority_unavailable",
+		),
+	).toBe(true);
+});
+test("disputed keys cannot gain authority by fallback", async () => {
+	const config = await loadLocalPortfolioControlTowerConfig(
+		"./config/local-portfolio-control-tower.json",
+	);
+	const truth = indexTruthProjects({
+		projects: [
+			project("a", "lab/alpha", "Alpha", "active-infra"),
+			project("b", "beta", "Beta", "parked"),
+			project("c", "gamma", "Gamma", "archived"),
+		],
+	});
+	for (const unreadable of [true, false]) {
+		const malformed = page("bad", "Beta");
+		if (unreadable) Object.assign(malformed.properties, { "Local Path": null });
+		else Reflect.deleteProperty(malformed.properties, "Local Path");
+		const snapshot = buildProjectSnapshot({
+			pages: [
+				page("conflict", "Beta", "", "a"),
+				malformed,
+				page("valid", "Gamma", "gamma", "c"),
+			],
+			config,
+			dataSourceId: "demo",
+			today: "2026-01-01",
+			attentionAuthority: {
+				generatedAt: "2026-01-01",
+				contentSha256: "demo",
+				truth,
+			},
+		});
+		expect(
+			snapshot.projects.map((row) => row.attention_authority.state),
+		).toEqual([null, null, unreadable ? null : "archived"]);
+	}
+	expect(truth.lookup({ key: "a", title: "Novel" }).state).toBe("matched");
+	expect(truth.lookup({ title: "Alpha", path: "./lab/alpha./" }).state).toBe(
+		"matched",
+	);
+});
+
+test("reserves formula and multi-value claims without treating them as authority", async () => {
+	const config = await loadLocalPortfolioControlTowerConfig(
+		"./config/local-portfolio-control-tower.json",
+	);
+	const truth = indexTruthProjects({
+		projects: [project("a", "alpha", " Alpha ", "active-infra")],
+	});
+	expect(truth.lookup({ title: "Alpha" }).state).toBe("unknown");
+	expect(truth.lookup({ title: " Alpha " }).state).toBe("matched");
+	const build = (pages: ReturnType<typeof page>[]) =>
+		buildProjectSnapshot({
+			pages,
+			config,
+			dataSourceId: "demo",
+			today: "2026-01-01",
+			attentionAuthority: {
+				generatedAt: "2026-01-01",
+				contentSha256: "fixture",
+				truth,
+			},
+		}).projects.map((row) => row.attention_authority.state);
+	expect(build([page("one", "Alpha")])).toEqual([null]);
+	expect(build([page("one", " Alpha ")])).toEqual(["active-infra"]);
+	for (const property of [
+		{ type: "formula", formula: { type: "string", string: "a" } },
+		{ type: "multi_select", multi_select: [{ name: "z" }, { name: "a" }] },
+	]) {
+		const stale = page("a", "Alpha");
+		Object.assign(stale.properties, { "Project Key": property });
+		const other = page("b", "Novel", "alpha");
+		for (const order of [
+			[stale, other],
+			[other, stale],
+		])
+			expect(build(order)).toEqual([null, null]);
+	}
+});
+
+test("reserves nested rollup options and incomplete rich-text prefixes in either order", async () => {
+	const config = await loadLocalPortfolioControlTowerConfig(
+		"./config/local-portfolio-control-tower.json",
+	);
+	const truth = indexTruthProjects({
+		projects: [
+			project("team-alpha", "lab/alpha", "Alpha", "active-infra"),
+			project("other", "other", "Other", "parked"),
+		],
+	});
+	for (const cell of [
+		{
+			type: "rollup",
+			rollup: {
+				type: "array",
+				array: [
+					{ type: "multi_select", multi_select: [{ name: "team-alpha" }] },
+				],
+			},
+		},
+		{ type: "rich_text", has_more: true, rich_text: [{ plain_text: "team-" }] },
+		{
+			type: "rich_text",
+			has_more: true,
+			rich_text: [{ plain_text: " team-" }],
+		},
+		{
+			type: "rich_text",
+			rich_text: Array.from({ length: 25 }, (_, i) => ({
+				plain_text: i === 0 ? "team-" : "",
+			})),
+		},
+		{
+			type: "rollup",
+			rollup: {
+				type: "array",
+				array: [
+					{
+						type: "rich_text",
+						rich_text: Array.from({ length: 25 }, (_, i) => ({
+							plain_text: i === 0 ? "team-" : "",
+						})),
+					},
+				],
+			},
+		},
+		{
+			type: "rollup",
+			rollup: {
+				type: "array",
+				array: [{ type: "files", files: [{ name: "team-alpha" }] }],
+			},
+		},
+		{ type: "rich_text", rich_text: [{ plain_text: "team-" }, {}] },
+		{ type: "path" },
+	]) {
+		const incomplete = page("1", "Unclear");
+		Object.assign(
+			incomplete.properties,
+			cell.type === "path"
+				? {
+						"Local Path": {
+							type: "rich_text",
+							has_more: true,
+							rich_text: [
+								{
+									plain_text:
+										path.resolve(
+											process.env.PROJECTS_ROOT ??
+												path.join(homedir(), "Projects"),
+										) + "/./lab/al",
+								},
+							],
+						},
+					}
+				: { "Project Key": cell },
+		);
+		const candidate = page("2", "Alpha", "lab/alpha");
+		for (const pair of [
+			[candidate, incomplete],
+			[incomplete, candidate],
+		]) {
+			const snapshot = buildProjectSnapshot({
+				pages: [...pair, page("3", "Other", "other", "other")],
+				config,
+				dataSourceId: "demo",
+				today: "2026-01-01",
+				attentionAuthority: {
+					generatedAt: "2026-01-01",
+					contentSha256: "demo",
+					truth,
+				},
+			});
+			expect(
+				snapshot.projects.map((row) => row.attention_authority.state),
+			).toEqual([null, null, "parked"]);
+		}
+	}
+});
 
 describe("portfolio identity", () => {
 	test("keeps every row, including invalid identities and conflicting stable IDs, in either order", () => {

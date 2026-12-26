@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Client } from "@notionhq/client";
 import { normalizeNotionId } from "../utils/notion-id.js";
 import { DirectNotionClient } from "./direct-notion-client.js";
@@ -47,6 +48,8 @@ interface RelationPropertyItemClient {
 }
 
 export interface FetchAllPagesOptions {
+	exactProjectIdentity?: boolean;
+	retainPartialSelectors?: boolean;
 	filter?: Record<string, unknown>;
 	sorts?: Array<Record<string, unknown>>;
 	pageSize?: number;
@@ -97,6 +100,8 @@ export async function fetchAllPages(
 	options: FetchAllPagesOptions = {},
 ): Promise<DataSourcePageRef[]> {
 	const pages: DataSourcePageRef[] = [];
+	const seenPageIds = new Set<string>();
+	const seenCursors = new Set<string>();
 	let nextCursor: string | undefined;
 	const pageSize = Math.max(
 		1,
@@ -132,24 +137,118 @@ export async function fetchAllPages(
 							archived?: boolean;
 							properties?: Record<string, NotionPageProperty>;
 						}>;
+						request_status?: {
+							type?: string;
+							incomplete_reason?: string | null;
+						};
 						has_more?: boolean;
 						next_cursor?: string | null;
 					});
 
+		if (options.exactProjectIdentity) {
+			if (
+				(response.request_status !== undefined &&
+					(response.request_status?.type !== "complete" ||
+						response.request_status?.incomplete_reason != null)) ||
+				!Array.isArray(response.results) ||
+				typeof response.has_more !== "boolean" ||
+				options.maxResults !== undefined
+			)
+				throw new Error("Incomplete project inventory");
+			const cursor = response.next_cursor;
+			if (response.has_more) {
+				if (
+					typeof cursor !== "string" ||
+					!cursor.trim() ||
+					seenCursors.has(cursor)
+				)
+					throw new Error("Incomplete project pagination");
+				seenCursors.add(cursor);
+			} else if (cursor != null)
+				throw new Error("Inconsistent project pagination");
+		}
 		for (const page of response.results ?? []) {
+			if (options.exactProjectIdentity) {
+				if (typeof page.id !== "string" || !page.id.trim())
+					throw new Error("Missing project page id");
+				const id = normalizeNotionId(page.id).replaceAll("-", "").toLowerCase();
+				if (!id || seenPageIds.has(id))
+					throw new Error("Missing or repeated project page id");
+				seenPageIds.add(id);
+			}
 			if (page.in_trash || page.archived) {
 				continue;
 			}
+			let title = (
+				page.properties as Record<string, NotionPageProperty> | undefined
+			)?.[titlePropertyName];
+			if (
+				options.exactProjectIdentity &&
+				options.retainPartialSelectors &&
+				client instanceof DirectNotionClient &&
+				title?.type === "title" &&
+				title.id &&
+				Array.isArray(title.title) &&
+				(title.has_more || title.title.length >= 25)
+			) {
+				const complete = await client.retrieveFullTitle(page.id, title.id);
+				const refreshed = await client.retrievePageState(page.id);
+				if (
+					!page.last_edited_time ||
+					refreshed.lastEditedTime !== page.last_edited_time ||
+					normalizeNotionId(refreshed.id) !== normalizeNotionId(page.id) ||
+					[titlePropertyName, "Project Key", "Local Path"].some(
+						(name) =>
+							!isDeepStrictEqual(
+								refreshed.properties[name],
+								(page.properties as Record<string, unknown>)[name],
+							),
+					)
+				)
+					throw new Error("Project changed during title hydration");
+				if (
+					!title.title.every((item) => typeof item?.plain_text === "string") ||
+					!complete.startsWith(
+						title.title.map((item) => item.plain_text).join(""),
+					)
+				)
+					throw new Error("Inconsistent project title");
+				title = {
+					...title,
+					has_more: false,
+					title: [{ plain_text: complete }],
+				};
+				page.properties = { ...page.properties, [titlePropertyName]: title };
+			}
+			if (
+				options.exactProjectIdentity &&
+				(!page.id?.trim() ||
+					title?.type !== "title" ||
+					title.has_more ||
+					!Array.isArray(title.title) ||
+					title.title.length >= 25 ||
+					(!options.retainPartialSelectors &&
+						["Local Path", "Project Key"].some((name) => {
+							const field = (
+								page.properties as
+									Record<string, NotionPageProperty> | undefined
+							)?.[name];
+							return (
+								field &&
+								(field.has_more || (field.rich_text?.length ?? 0) >= 25)
+							);
+						})) ||
+					title.title.some((item) => typeof item?.plain_text !== "string"))
+			)
+				throw new Error("Unreadable project identity");
 			pages.push({
 				id: normalizeNotionId(page.id),
 				url: page.url,
 				createdTime: page.created_time,
 				lastEditedTime: page.last_edited_time,
-				title: titleFromProperty(
-					(page.properties as Record<string, NotionPageProperty> | undefined)?.[
-						titlePropertyName
-					],
-				),
+				title: options.exactProjectIdentity
+					? (title?.title?.map((item) => item.plain_text).join("") ?? "")
+					: titleFromProperty(title),
 				properties: (page.properties ?? {}) as Record<
 					string,
 					NotionPageProperty

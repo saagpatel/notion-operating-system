@@ -4,6 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+	indexTruthProjects,
+	resolveTruthProject,
+	joinProjectPages,
+	type TruthIndex,
+} from "../portfolio-audit/portfolio-truth.js";
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
 import { isDirectExecution, runLegacyCliPath } from "../cli/legacy.js";
 import { loadRuntimeConfig } from "../config/runtime-config.js";
@@ -108,7 +114,7 @@ export interface ProjectSnapshotEntry {
 export interface PortfolioAttentionAuthority {
 	generatedAt: string;
 	contentSha256: string;
-	byTitle: Map<string, string>;
+	truth: TruthIndex;
 }
 
 function toSnapshotEntry(
@@ -183,13 +189,19 @@ export function buildProjectSnapshot(input: {
 			input.today,
 		),
 	);
+	const authority = input.attentionAuthority;
+	const matches =
+		authority &&
+		joinProjectPages(input.pages, (selector) =>
+			resolveTruthProject(authority.truth, selector),
+		);
 	const entries = projects.map((project, index) =>
 		toSnapshotEntry(
 			project,
 			input.today,
 			input.pages[index]?.id ?? null,
 			input.pages[index]?.lastEditedTime ?? null,
-			input.attentionAuthority?.byTitle.get(project.title) ?? null,
+			matches?.[index]?.row?.derived.attention_state || null,
 		),
 	);
 	const watermark = input.pages.reduce<string | null>((latest, page) => {
@@ -254,23 +266,11 @@ export async function loadPortfolioAttentionAuthority(
 	if (typeof root.generated_at !== "string" || !Array.isArray(root.projects)) {
 		throw new Error("GithubRepoAuditor truth lacks generated_at or projects");
 	}
-	const byTitle = new Map<string, string>();
-	for (const item of root.projects) {
-		if (typeof item !== "object" || item === null) continue;
-		const project = item as {
-			identity?: { display_name?: unknown };
-			derived?: { attention_state?: unknown };
-		};
-		const title = project.identity?.display_name;
-		const state = project.derived?.attention_state;
-		if (typeof title === "string" && typeof state === "string") {
-			byTitle.set(title, state);
-		}
-	}
+	const truth = indexTruthProjects(root, undefined, { allowEmpty: true });
 	return {
 		generatedAt: root.generated_at,
 		contentSha256: readback.artifactSha256,
-		byTitle,
+		truth,
 	};
 }
 
@@ -311,6 +311,7 @@ export async function runExportProjectSnapshotCommand(options: {
 		api,
 		config.database.dataSourceId,
 		schema.titlePropertyName,
+		{ exactProjectIdentity: true, retainPartialSelectors: true },
 	);
 	const attentionAuthority = await loadPortfolioAttentionAuthority();
 
