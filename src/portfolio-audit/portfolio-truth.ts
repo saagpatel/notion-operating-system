@@ -86,7 +86,8 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 			prefix += fragment.plain_text;
 			if (cappedReference(fragment) && ++mentions === 25) return prefix;
 		}
-		if (cell.has_more || cell.title.length >= 25) return prefix;
+		if (page.titlePartial || cell.has_more || cell.title.length >= 25)
+			return prefix;
 		if (prefix !== page.title) return "";
 	}
 	return undefined;
@@ -140,7 +141,7 @@ export function inlineSelector(
 }
 export function pageIdentity(page: DataSourcePageRef): Identity | undefined {
 	page = exactPage(page);
-	if (partialTitle(page) !== undefined) return undefined;
+	if (page.titlePartial || partialTitle(page) !== undefined) return undefined;
 	const key = selectorText(page, "Project Key"),
 		local = selectorText(page, "Local Path");
 	if (!key.complete || !local.complete || key.text !== key.text.trim())

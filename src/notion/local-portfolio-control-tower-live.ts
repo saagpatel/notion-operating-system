@@ -369,24 +369,26 @@ export async function fetchAllPages(
 					throw new Error("Inconsistent project pagination");
 			}
 			for (const raw of response.results ?? []) {
+				if (
+					options.exactProjectIdentity &&
+					raw.id != null &&
+					typeof raw.id !== "string"
+				)
+					throw new Error("Invalid project page id");
+				const anonymousRow = options.exactProjectIdentity && !raw.id?.trim();
 				const original =
-					options.snapshotOnly && !raw.id?.trim()
+					options.snapshotOnly && anonymousRow
 						? structuredClone(raw)
 						: undefined;
 				const page = options.exactProjectIdentity
 					? structuredClone(raw)
 					: { ...raw };
 				if (options.exactProjectIdentity) {
-					if (
-						page.id == null ||
-						(typeof page.id === "string" && !page.id.trim())
-					) {
+					if (anonymousRow) {
 						if (!options.snapshotOnly)
 							throw new Error("Missing project page id");
 						page.id = "";
 					} else {
-						if (typeof page.id !== "string")
-							throw new Error("Invalid project page id");
 						const id = normalizedReferenceId(page.id);
 						if (!id || seenPageIds.has(id))
 							throw new Error("Missing or repeated project page id");
