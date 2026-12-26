@@ -119,12 +119,7 @@ export function validReference(
 				fragment.plain_text === (m.type === "user" ? "Anonymous" : "Untitled")
 			)
 				return true;
-			return (
-				typeof id === "string" &&
-				/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(
-					id,
-				)
-			);
+			return normalizedReferenceId(id) !== undefined;
 		}
 		case "link_mention":
 			return (
@@ -276,4 +271,15 @@ function validDate(date: NonNullable<IdentityFragment["mention"]>["date"]) {
 				(date.end.length === 10) === (date.start?.length === 10) &&
 				instant(date.end) >= start))
 	);
+}
+
+export function normalizedReferenceId(id: unknown) {
+	if (!(
+		typeof id === "string" &&
+		/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(
+			id,
+		)
+	))
+		return undefined;
+	return id.replaceAll("-", "").toLowerCase();
 }

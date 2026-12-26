@@ -1,5 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
-import { type IdentityFragment, validReference } from "./identity-fragment.js";
+import {
+	type IdentityFragment,
+	validReference,
+	normalizedReferenceId,
+} from "./identity-fragment.js";
 type TitleItem = IdentityFragment & { plain_text: string; href?: string };
 import type {
 	ContentUpdate,
@@ -318,7 +322,7 @@ export class DirectNotionClient implements NotionApi {
 					m.type !== "custom_emoji"
 				)
 					throw new Error("Unsupported project title fragment");
-				const id = m[m.type]?.id;
+				const id = normalizedReferenceId(m[m.type]?.id);
 				if (!id) throw new Error("Missing project title reference target");
 				title.push({
 					type: "mention",
@@ -326,7 +330,7 @@ export class DirectNotionClient implements NotionApi {
 					plain_text: item.title.plain_text,
 					mention: {
 						type: m.type,
-						[m.type]: { id: id.replaceAll("-", "").toLowerCase() },
+						[m.type]: { id },
 					},
 				});
 			}
