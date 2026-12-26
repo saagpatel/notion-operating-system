@@ -673,6 +673,41 @@ function richTextToPlainText(value: unknown): string | undefined {
 	return plainText || undefined;
 }
 
+function continuationMatches(
+	value: unknown,
+	pageId: string,
+	propertyId: string,
+	cursor: string,
+) {
+	if (typeof value !== "string" || !URL.canParse(value)) return false;
+	const url = new URL(value);
+	const match = /^\/(?:v1\/)?pages\/([^/]+)\/properties\/([^/]+)$/.exec(
+		url.pathname,
+	);
+	const tokens = url.searchParams.getAll("start_cursor");
+	if (
+		!match ||
+		tokens.length !== 1 ||
+		tokens[0] !== cursor ||
+		url.protocol !== "https:" ||
+		url.username ||
+		url.password ||
+		url.hash
+	)
+		return false;
+	try {
+		const page = decodeURIComponent(match[1]!);
+		return (
+			(page === pageId ||
+				(!!normalizedReferenceId(pageId) &&
+					normalizedReferenceId(pageId) === normalizedReferenceId(page))) &&
+			decodeURIComponent(match[2]!) ===
+				decodeURIComponent(encodeNotionPathSegment(propertyId))
+		);
+	} catch {
+		return false;
+	}
+}
 export class PageIdentityReader {
 	constructor(
 		private readonly http: {
@@ -744,15 +779,11 @@ export class PageIdentityReader {
 			}
 			if (typeof next !== "string" || !next.trim() || seen.has(next))
 				throw new Error("Invalid session cursor");
-			if (prop.next_url !== undefined) {
-				if (typeof prop.next_url !== "string" || !URL.canParse(prop.next_url))
-					throw new Error("Invalid session continuation");
-				const tokens = new URL(prop.next_url).searchParams.getAll(
-					"start_cursor",
-				);
-				if (tokens.length !== 1 || tokens[0] !== next)
-					throw new Error("Inconsistent session continuation");
-			}
+			if (
+				prop.next_url !== undefined &&
+				!continuationMatches(prop.next_url, pageId, propertyId, next)
+			)
+				throw new Error("Inconsistent session continuation");
 			seen.add(next);
 			cursor = next;
 		}
@@ -842,15 +873,11 @@ export class PageIdentityReader {
 				seen.has(next)
 			)
 				throw new Error("Invalid count pagination");
-			if (item.next_url !== undefined) {
-				if (typeof item.next_url !== "string" || !URL.canParse(item.next_url))
-					throw new Error("Invalid count continuation");
-				const cursors = new URL(item.next_url).searchParams.getAll(
-					"start_cursor",
-				);
-				if (cursors.length !== 1 || cursors[0] !== next)
-					throw new Error("Inconsistent count continuation");
-			}
+			if (
+				item.next_url !== undefined &&
+				!continuationMatches(item.next_url, pageId, propertyId, next)
+			)
+				throw new Error("Inconsistent count continuation");
 			seen.add(next);
 			cursor = next;
 		}
@@ -1065,13 +1092,11 @@ export class PageIdentityReader {
 			if (typeof cursor !== "string" || !cursor.trim() || seen.has(cursor))
 				throw new Error("Incomplete project title pagination");
 			const next = response.property_item.next_url;
-			if (next !== undefined) {
-				if (typeof next !== "string" || !URL.canParse(next))
-					throw new Error("Invalid project title pagination");
-				const cursors = new URL(next).searchParams.getAll("start_cursor");
-				if (cursors.length !== 1 || cursors[0] !== cursor)
-					throw new Error("Inconsistent project title pagination");
-			}
+			if (
+				next !== undefined &&
+				!continuationMatches(next, pageId, propertyId, cursor)
+			)
+				throw new Error("Inconsistent project title pagination");
 			seen.add(cursor);
 		} while (cursor);
 		throw new Error("Incomplete project title");
