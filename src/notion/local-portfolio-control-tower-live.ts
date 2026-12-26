@@ -1,4 +1,5 @@
 import {
+	incompleteStatus,
 	incompleteEnvelope,
 	marked,
 	markedPayload,
@@ -327,12 +328,14 @@ export async function fetchAllPages(
 			const result = cell?.rollup;
 			if (
 				!cell ||
+				incompleteEnvelope(cell) ||
 				cell.type !== "rollup" ||
 				!matchesColumn(bag, name, cell) ||
 				(cell.has_more !== undefined && cell.has_more !== false) ||
 				"incomplete" in cell ||
 				"unsupported" in cell ||
 				result?.function !== "count" ||
+				incompleteStatus(result) ||
 				"unsupported" in result ||
 				(!(result.type === "incomplete" && !("number" in result)) &&
 					(result.type !== "number" ||
@@ -673,6 +676,7 @@ export async function fetchAllPages(
 					rollup &&
 					!(
 						sessions?.type === "relation" &&
+						!markedPayload(sessions) &&
 						matchesColumn(fields, "Build Sessions", sessions) &&
 						typeof sessions.has_more === "boolean" &&
 						Array.isArray(ids) &&
@@ -767,6 +771,8 @@ export async function fetchAllPages(
 							throw new Error("Unverified snapshot blocker preview");
 					}
 					const refreshed = await client.retrievePageState(page.id);
+					if (options.snapshotOnly && incompleteEnvelope(refreshed))
+						throw new Error("Incomplete project refresh");
 					verifySnapshotFields(refreshed.properties);
 					if (
 						options.snapshotOnly &&
