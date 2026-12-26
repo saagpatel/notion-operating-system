@@ -2,7 +2,7 @@
 
 import { realpathSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
-import { startSelection } from "./affected-selection.mjs";
+import { discover, startSelection } from "./affected-selection.mjs";
 
 const sourceFile = /^src\/(?:[\w-]+\/)*[\w.-]+\.ts$/;
 const testFile = /^tests\/[\w.-]+\.test\.ts$/;
@@ -47,36 +47,27 @@ const runner = await createVitest({
 	allowOnly: false,
 });
 try {
-	const selected = new Set();
-	for (const path of paths) {
-		// Resolve each input separately so another match cannot hide a miss.
-		runner.config.related = [resolve(path)];
-		const specs = await runner.getRelevantTestSpecifications();
-		if (!specs.length)
-			throw new Error("No related tests for " + path + ". Run make check.");
-		for (const { moduleId } of specs) selected.add(resolve(moduleId));
-		// The write gate reads source files that Vitest cannot see as imports.
-		if (sourceFile.test(path))
-			selected.add(resolve("tests/write-gate.test.ts"));
+	// The write gate reads source files that Vitest cannot see as imports.
+	if ([...paths].some((path) => sourceFile.test(path)))
+		paths.add("tests/write-gate.test.ts");
+	await runner.standalone();
+	const selected = await discover(runner, paths);
+	for (const file of selected.keys()) {
+		if (!regularFile(file))
+			throw new Error("Missing or linked test: " + relative(".", file));
 	}
-
-	for (const file of selected) {
-		const name = relative(".", file);
-		if (!regularFile(file)) throw new Error("Missing or linked test: " + name);
-	}
-
-	runner.config.related = undefined;
 	const { testModules, unhandledErrors } = await startSelection(
 		runner,
-		selected,
+		selected.values(),
 	);
 	if (unhandledErrors.length || testModules.length !== selected.size)
 		throw new Error("Vitest did not complete the selected files cleanly.");
 	for (const file of testModules) {
-		if (!selected.has(resolve(file.moduleId)) || file.state() !== "passed")
+		if (!selected.delete(resolve(file.moduleId)) || file.state() !== "passed")
 			process.exitCode = 1;
-		if ([...file.children.allTests("skipped")].length)
-			throw new Error("Skipped tests in " + relative(".", file.moduleId));
+		const cases = [...file.children.allTests()];
+		if (!cases.length || cases.some((test) => test.result().state !== "passed"))
+			throw new Error("Incomplete tests in " + relative(".", file.moduleId));
 	}
 } catch (error) {
 	console.error(error.message);
