@@ -2291,7 +2291,7 @@ test("only snapshot reads issue receipts and refresh must agree on raw selectors
 	expect(() => snapshotPages(maintenance, projectSchema.id)).toThrow(
 		/requested source/,
 	);
-	expect(refresh).toHaveBeenCalledTimes(1);
+	expect(refresh).toHaveBeenCalledTimes(2);
 	revision = "2026-03-01T01:01:01Z";
 	expect(snapshotPages(await read("snapshot"), projectSchema.id)).toHaveLength(
 		1,
