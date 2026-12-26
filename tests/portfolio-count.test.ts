@@ -273,7 +273,7 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 		requestJson
 			.mockReset()
 			.mockResolvedValueOnce({
-				results: [result],
+				results: [{ id: "title", ...result }],
 				has_more: true,
 				next_cursor: "more",
 				property_item: {
@@ -329,7 +329,7 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 		["property_item", { type: "number", number: "three" }, false],
 	] as const) {
 		requestJson.mockResolvedValueOnce({
-			results: [{ type: "formula", formula }],
+			results: [{ id: "amount", type: "formula", formula }],
 			has_more: false,
 			property_item: {
 				object,
@@ -344,7 +344,7 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 	}
 	for (const number of [3, null]) {
 		requestJson.mockResolvedValueOnce({
-			results: [{ type: "number", number }],
+			results: [{ id: "amount", type: "number", number }],
 			has_more: false,
 			property_item: {
 				id: "count",
@@ -433,6 +433,7 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 			results: [
 				{
 					object: "property_item",
+					id: "title",
 					type: "title",
 					title: {
 						type: "text",
@@ -648,8 +649,21 @@ test("count results retain one source property across pages", async () => {
 			},
 		},
 	});
+	for (const first of [true, false]) {
+		requestJson.mockReset();
+		if (!first)
+			requestJson.mockResolvedValueOnce(response([number("hours")], "next"));
+		requestJson.mockResolvedValueOnce(
+			response([{ type: "number", number: 5 }], first ? "next" : null),
+		);
+		await expect(
+			client.retrieveRollupCount("page", "count", "hours"),
+		).rejects.toThrow(/rollup source/);
+		expect(requestJson).toHaveBeenCalledTimes(first ? 1 : 2);
+	}
 	for (const row of [
 		number("cost"),
+		number("title"),
 		{ type: "title", title: { plain_text: "entry" } },
 		{
 			id: "title",

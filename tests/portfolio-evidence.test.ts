@@ -148,3 +148,31 @@ test("selectors with conflicting payloads or incomplete status are opaque", asyn
 		}
 	}
 });
+
+import { RollupSource } from "../src/notion/rollup-source.js";
+test("bind every session result to a stable property and representation", () => {
+	for (const expected of [undefined, "hours:worked"]) {
+		const source = new RollupSource(expected);
+		for (const id of [undefined, null, "", " ", 5])
+			expect(() => source.check({ id, type: "number" })).toThrow();
+		if (expected)
+			expect(() => source.check({ id: "cost", type: "number" })).toThrow();
+		source.check({ id: "hours%3Aworked", type: "number" });
+		source.check({ id: "hours:worked", type: "number" });
+		expect(() => source.check({ type: "number" })).toThrow();
+		expect(() =>
+			source.check({ id: "hours:worked", type: "formula" }),
+		).toThrow();
+		expect(() => source.check({ id: "cost", type: "number" })).toThrow();
+	}
+	const title = new RollupSource("title");
+	for (const type of ["number", "formula", "relation", "unknown", undefined])
+		expect(() => title.check({ id: "title", type })).toThrow();
+	title.check({ id: "title", type: "title" });
+	expect(() => new RollupSource(" ")).toThrow();
+	expect(() =>
+		new RollupSource().check({ id: "cost", type: "title" }),
+	).toThrow();
+	for (const type of ["formula", "relation"])
+		new RollupSource("item").check({ id: "item", type });
+});
