@@ -270,6 +270,7 @@ export class DirectNotionClient implements NotionApi {
 					id?: string;
 					name?: string;
 					type: string;
+					relation?: PropertySchema["relation"];
 					rollup?: PropertySchema["rollup"];
 				}
 			>;
@@ -586,11 +587,15 @@ function mapPropertySchema(
 		id?: string;
 		name?: string;
 		type: string;
+		relation?: PropertySchema["relation"];
 		rollup?: PropertySchema["rollup"];
 	},
 ): PropertySchema {
 	return {
 		...markers(property),
+		...(property.type === "relation" && property.relation
+			? { relation: { data_source_id: property.relation.data_source_id } }
+			: {}),
 		...(markedPayload(property) ? { unsupported: true } : {}),
 		id: property.id,
 		name: property.name ?? name,

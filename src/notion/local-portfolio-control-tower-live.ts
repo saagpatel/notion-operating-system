@@ -107,12 +107,14 @@ export interface FetchAllPagesOptions {
 			{
 				type: string;
 				id?: string;
+				relation?: { data_source_id?: string };
 				rollup?: { relation_property_id?: string; function?: string };
 			}
 		>;
 	};
 	retainPartialSelectors?: boolean;
 	snapshotOnly?: boolean;
+	buildLogId?: string;
 	filter?: Record<string, unknown>;
 	sorts?: Array<Record<string, unknown>>;
 	pageSize?: number;
@@ -185,13 +187,23 @@ export function consumeProjectPage(page: DataSourcePageRef) {
 // private so replacing or removing a row cannot mint a live-read receipt.
 const issuedInventories = new WeakMap<
 	DataSourcePageRef[],
-	{ observedAt: string; source: string; members: DataSourcePageRef[] }
+	{
+		observedAt: string;
+		source: string;
+		buildLogId: string;
+		members: DataSourcePageRef[];
+	}
 >();
-export function snapshotPages(pages: DataSourcePageRef[], source: string) {
+export function snapshotPages(
+	pages: DataSourcePageRef[],
+	source: string,
+	buildLogId: string,
+) {
 	const issued = issuedInventories.get(pages);
 	if (
 		!issued ||
 		issued.source !== normalizeNotionId(source) ||
+		issued.buildLogId !== normalizedReferenceId(buildLogId) ||
 		issued.members.length !== pages.length ||
 		issued.members.some((page, i) => page !== pages[i])
 	)
@@ -209,15 +221,18 @@ export async function fetchProjectInventory(
 	projectSchema: NonNullable<FetchAllPagesOptions["projectSchema"]>,
 	retainPartialSelectors = false,
 	mode?: "snapshot",
+	buildLogId?: string,
 ) {
 	const pages = await fetchAllPages(client, dataSourceId, titlePropertyName, {
 		exactProjectIdentity: true,
 		projectSchema,
 		retainPartialSelectors,
 		snapshotOnly: mode === "snapshot",
+		buildLogId,
 	});
 	if (mode === "snapshot")
 		issuedInventories.set(pages, {
+			buildLogId: normalizedReferenceId(buildLogId)!,
 			source: normalizeNotionId(dataSourceId),
 			members: pages.slice(),
 			observedAt: new Date().toISOString(),
@@ -307,6 +322,15 @@ export async function fetchAllPages(
 			)
 				throw new Error("Missing snapshot column: " + name);
 		}
+		const target = normalizedReferenceId(
+			schema?.properties["Build Sessions"]?.relation?.data_source_id,
+		);
+		if (
+			!target ||
+			target !== normalizedReferenceId(options.buildLogId) ||
+			target === normalizedReferenceId(dataSourceId)
+		)
+			throw new Error("Unverified snapshot build log target");
 		const config = schema?.properties["Build Session Count"]?.rollup;
 		if (
 			marked(config) ||

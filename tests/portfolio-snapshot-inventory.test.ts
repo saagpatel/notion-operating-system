@@ -23,10 +23,16 @@ const baseFields = {
 	"Last Build Session Date": { type: "date", id: "field-9", date: null },
 	"Biggest Blocker": { type: "rich_text", id: "field-10", rich_text: [] },
 };
+const buildLogId = "6".repeat(32);
 const projectSchema = {
 	id: "5".repeat(32),
 	properties: {
 		...baseFields,
+		"Build Sessions": {
+			type: "relation",
+			id: "sessions",
+			relation: { data_source_id: buildLogId },
+		},
 		"Build Session Count": {
 			id: "field-0",
 			type: "rollup",
@@ -64,6 +70,7 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 			},
 			true,
 			mode,
+			buildLogId,
 		);
 	const make = (name: string) => ({
 		parent: { data_source_id: projectSchema.id },
@@ -81,11 +88,13 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 	await expect(read()).rejects.toThrow(/Missing project page id/);
 	request.mockResolvedValueOnce({ results: [], has_more: false });
 	const empty = await read("snapshot");
-	expect(snapshotPages(empty, projectSchema.id).pages).toEqual([]);
-	expect(() => snapshotPages(empty, "1".repeat(32))).toThrow(
+	expect(snapshotPages(empty, projectSchema.id, buildLogId).pages).toEqual([]);
+	expect(() => snapshotPages(empty, "1".repeat(32), buildLogId)).toThrow(
 		/requested source/,
 	);
-	expect(() => snapshotPages([], projectSchema.id)).toThrow(/requested source/);
+	expect(() => snapshotPages([], projectSchema.id, buildLogId)).toThrow(
+		/requested source/,
+	);
 	for (const id of [123, false]) {
 		request.mockResolvedValueOnce({ results: [{ ...a, id }], has_more: false });
 		await expect(read("snapshot")).rejects.toThrow(/Invalid project page id/);
@@ -121,8 +130,10 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 			continue;
 		}
 		const issued = await read("snapshot");
-		expect(snapshotPages(issued, projectSchema.id).pages).toHaveLength(2);
-		expect(() => snapshotPages(issued, "1".repeat(32))).toThrow(
+		expect(
+			snapshotPages(issued, projectSchema.id, buildLogId).pages,
+		).toHaveLength(2);
+		expect(() => snapshotPages(issued, "1".repeat(32), buildLogId)).toThrow(
 			/requested source/,
 		);
 		const original = issued[0]!;
@@ -133,16 +144,20 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 		expect(Object.isFrozen(state.select)).toBe(true);
 		expect(Reflect.set(state.select, "name", "Changed")).toBe(false);
 		expect(
-			snapshotPages(issued, projectSchema.id).pages[0]?.properties[
+			snapshotPages(issued, projectSchema.id, buildLogId).pages[0]?.properties[
 				"Current State"
 			],
 		).toMatchObject({ select: { name: "Active" } });
 
 		issued[0] = structuredClone(original);
-		expect(() => snapshotPages(issued, projectSchema.id)).toThrow(/unchanged/);
+		expect(() => snapshotPages(issued, projectSchema.id, buildLogId)).toThrow(
+			/unchanged/,
+		);
 		issued[0] = original;
 		issued.pop();
-		expect(() => snapshotPages(issued, projectSchema.id)).toThrow(/unchanged/);
+		expect(() => snapshotPages(issued, projectSchema.id, buildLogId)).toThrow(
+			/unchanged/,
+		);
 	}
 });
 
@@ -195,6 +210,7 @@ test("snapshot pagination compares original selector cells even when both cells 
 				withColumns("Project Key"),
 				true,
 				"snapshot",
+				buildLogId,
 			),
 		).rejects.toThrow(/changed during pagination/);
 	}
@@ -248,6 +264,7 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 				projectSchema,
 				true,
 				mode,
+				buildLogId,
 			);
 		const pages = await read("snapshot");
 		const [preview] = pages;
@@ -388,15 +405,16 @@ test("only snapshot reads issue receipts and refresh must agree on raw selectors
 			withColumns("Project Key"),
 			true,
 			mode,
+			buildLogId,
 		);
 	const maintenance = await read();
-	expect(() => snapshotPages(maintenance, projectSchema.id)).toThrow(
-		/requested source/,
-	);
+	expect(() =>
+		snapshotPages(maintenance, projectSchema.id, buildLogId),
+	).toThrow(/requested source/);
 	expect(refresh).toHaveBeenCalledTimes(2);
 	revision = "2026-03-01T01:01:01Z";
 	expect(
-		snapshotPages(await read("snapshot"), projectSchema.id).pages,
+		snapshotPages(await read("snapshot"), projectSchema.id, buildLogId).pages,
 	).toHaveLength(1);
 	value = "beta";
 	await expect(read("snapshot")).rejects.toThrow(
@@ -479,6 +497,7 @@ test("snapshot ignores artwork but compares even unsupported database cells exac
 				withColumns("Project Key"),
 				true,
 				"snapshot",
+				buildLogId,
 			);
 		};
 		if (!id)
@@ -561,6 +580,7 @@ test("unread selector status cannot authorize a match or hide a changed payload"
 			schema,
 			true,
 			"snapshot",
+			buildLogId,
 		);
 	const row = (reason: string) => ({
 		id: "a".repeat(32),
@@ -646,7 +666,102 @@ test("matching session totals cannot override incomplete property status", async
 				projectSchema,
 				true,
 				"snapshot",
+				buildLogId,
 			),
 		).rejects.toThrow(/snapshot count/);
 	}
+});
+
+test("receipt binds the build log and verifies the full session set and blocker", async () => {
+	const { fetchProjectInventory, snapshotPages, snapshotRecord } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const id = "a".repeat(32),
+		revision = "2026-01-01T00:00:00Z";
+	const members = Array.from({ length: 26 }, (_, i) =>
+		(i + 1).toString(16).padStart(32, "0"),
+	);
+	const text = (plain_text: string) => ({
+		plain_text,
+		type: "text",
+		text: { content: plain_text },
+	});
+	const properties = {
+		...baseFields,
+		Name: { type: "title", id: "title", title: [text("Project")] },
+		"Build Sessions": {
+			id: "sessions",
+			type: "relation",
+			has_more: true,
+			relation: members.slice(0, 25).map((id) => ({ id })),
+		},
+		"Build Session Count": {
+			...baseFields["Build Session Count"],
+			rollup: { type: "number", function: "count", number: 25 },
+		},
+		"Biggest Blocker": {
+			...baseFields["Biggest Blocker"],
+			has_more: true,
+			rich_text: [text("before")],
+		},
+	};
+	const queryDataSourcePages = vi
+		.fn()
+		.mockResolvedValue({ results: [], has_more: false });
+	const retrieveSessionIds = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, {
+		queryDataSourcePages,
+		retrieveSessionIds,
+		retrieveRollupCount: async () => 26,
+		retrieveRichTextIdentity: async () => [text("before"), text("after")],
+		retrievePageState: async () => ({
+			id,
+			inTrash: false,
+			parentDataSourceId: projectSchema.id,
+			lastEditedTime: revision,
+			properties,
+		}),
+	});
+	const read = (expected = buildLogId) =>
+		fetchProjectInventory(
+			client,
+			projectSchema.id,
+			"Name",
+			projectSchema,
+			true,
+			"snapshot",
+			expected,
+		);
+	const wrong = "7".repeat(32);
+	await expect(read(wrong)).rejects.toThrow(/build log target/);
+	expect(queryDataSourcePages).not.toHaveBeenCalled();
+	const empty = await read();
+	expect(() => snapshotPages(empty, projectSchema.id, wrong)).toThrow(
+		/requested source/,
+	);
+	queryDataSourcePages.mockResolvedValue({
+		results: [
+			{
+				id,
+				in_trash: false,
+				last_edited_time: revision,
+				parent: { data_source_id: projectSchema.id },
+				properties,
+			},
+		],
+		has_more: false,
+	});
+	retrieveSessionIds.mockResolvedValue(members);
+	const row = snapshotPages(await read(), projectSchema.id, buildLogId)
+		.pages[0]!;
+	expect(snapshotRecord(row)).toMatchObject({
+		buildSessionCount: 26,
+		biggestBlocker: "beforeafter",
+	});
+	retrieveSessionIds
+		.mockResolvedValueOnce(members)
+		.mockResolvedValueOnce([...members.slice(0, 25), "b".repeat(32)]);
+	await expect(read()).rejects.toThrow(/changed during pagination/);
 });
