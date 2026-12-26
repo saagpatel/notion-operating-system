@@ -18,6 +18,8 @@ export interface NotionPageProperty {
 	has_more?: boolean;
 	title?: Array<{
 		plain_text?: string;
+		href?: string | null;
+		text?: { link?: { url?: string } | null };
 		type?: string;
 		mention?: {
 			type?: string;
@@ -28,6 +30,8 @@ export interface NotionPageProperty {
 	}>;
 	rich_text?: Array<{
 		plain_text?: string;
+		href?: string | null;
+		text?: { link?: { url?: string } | null };
 		type?: string;
 		mention?: {
 			type?: string;
@@ -296,6 +300,7 @@ export async function fetchAllPages(
 						if (
 							!resolved ||
 							resolved.type !== item.type ||
+							(item.href != null && item.href !== resolved.href) ||
 							resolved.mention?.type !== item.mention?.type ||
 							(mentionTarget(item) !== undefined &&
 								mentionTarget(resolved) !== mentionTarget(item))
@@ -309,6 +314,7 @@ export async function fetchAllPages(
 						if (
 							!placeholder &&
 							(resolved.plain_text !== item.plain_text ||
+								(item.href ?? null) !== (resolved.href ?? null) ||
 								mentionTarget(resolved) !== mentionTarget(item))
 						)
 							throw new Error("Inconsistent project title");
@@ -687,6 +693,13 @@ function colorize(
 	return entries.map(([name, color]) => ({ name, color }));
 }
 
+function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
+	const link = item.text?.link;
+	if (link != null && (!link.url || link.url !== item.href))
+		throw new Error("Inconsistent project link");
+	return item.href ?? null;
+}
+
 function selectorEvidence(
 	page: Pick<DataSourcePageRef, "properties">,
 	name: "Project Key" | "Local Path",
@@ -708,6 +721,7 @@ function selectorEvidence(
 						item && [
 							item.type,
 							item.mention?.type,
+							linkTarget(item),
 							mentionTarget(item),
 							item.plain_text,
 						],
@@ -734,6 +748,7 @@ function titleEvidence(input: unknown) {
 		cell.title.map((item) => [
 			item.type,
 			item.mention?.type,
+			linkTarget(item),
 			mentionTarget(item),
 			item.plain_text,
 		]),
@@ -765,6 +780,12 @@ function verifiedTitle(fragments: NonNullable<NotionPageProperty["title"]>) {
 		const target = mentionTarget(item);
 		if ((cappedReference(item) || item.mention?.type === "database") && !target)
 			throw new Error("Missing project title reference target");
-		return [item.type, item.mention?.type, target, item.plain_text];
+		return [
+			item.type,
+			item.mention?.type,
+			target,
+			linkTarget(item),
+			item.plain_text,
+		];
 	});
 }

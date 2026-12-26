@@ -378,3 +378,42 @@ test("compares ordered selector references across paginated scans", async () => 
 			).rejects.toThrow(/inventory changed/);
 		}
 });
+test("compares link targets even when project labels match", async () => {
+	const request = vi.fn();
+	for (const href of [
+		"https://example.invalid/a",
+		"https://example.invalid/b",
+	]) {
+		const page = {
+			id: "3".repeat(32),
+			properties: {
+				Name: {
+					type: "title",
+					title: [
+						{
+							type: "text",
+							plain_text: "Alpha",
+							href,
+							text: { link: { url: href } },
+						},
+					],
+				},
+			},
+		};
+		request
+			.mockResolvedValueOnce({
+				results: [],
+				has_more: true,
+				next_cursor: "next",
+			})
+			.mockResolvedValueOnce({ results: [page], has_more: false });
+	}
+	await expect(
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"source",
+			"Name",
+			{ exactProjectIdentity: true },
+		),
+	).rejects.toThrow(/inventory changed/);
+});
