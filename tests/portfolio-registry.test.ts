@@ -529,6 +529,28 @@ test("dataset publishes separate registry values for namesakes in both input ord
 		)!;
 		expect(reportOnly.canonicalNotes).not.toContain("formatted evidence");
 		await writeFile(join(root, "PORTFOLIO-AUDIT-REPORT.md"), "");
+		await mkdir(join(root, " A+B "));
+		await writeFile(
+			file,
+			JSON.stringify({
+				projects: [
+					row("A+B", "A+B", "active"),
+					row(" A+B ", " A+B ", "active"),
+				],
+			}),
+		);
+		await writeFile(
+			join(root, "PORTFOLIO-AUDIT-REPORT.md"),
+			"### Twin\n**Path:** A+B\n**Summary:** foreign claim",
+		);
+		const reverse = await buildProjectIntelligenceDataset();
+		const padded = reverse.projects.find((x) => x.relativePath === " A+B ")!;
+		expect(padded.projectName).toBe(" A+B ");
+		expect(padded.canonicalNotes).not.toContain("formatted evidence");
+		expect(
+			reverse.projects.find((x) => x.relativePath === "A+B")?.canonicalSummary,
+		).not.toContain("foreign claim");
+		await writeFile(join(root, "PORTFOLIO-AUDIT-REPORT.md"), "");
 		const mixed = [
 			["A+B", "Foreign", "duplicate evidence"],
 			[

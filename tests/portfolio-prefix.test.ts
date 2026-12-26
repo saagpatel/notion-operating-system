@@ -65,3 +65,38 @@ test("literals after the reference cap cannot exclude an omitted competitor", ()
 			).toBe("ambiguous");
 	}
 });
+
+test("a partial title reserves a possible repair unless a literal path owns the dot", () => {
+	const item = (path: string) => ({
+		identity: { path, project_key: path, display_name: "Twin" },
+	});
+	const page = (id: string, title: string, path: string, partial = false) => ({
+		id,
+		title,
+		url: "",
+		properties: {
+			Name: {
+				type: "title",
+				title: [{ plain_text: title }],
+				has_more: partial,
+			},
+			"Local Path": { type: "rich_text", rich_text: [{ plain_text: path }] },
+		},
+	});
+	const exact = page("a", "Twin", "dir/Twin"),
+		partial = page("b", "Twi", "dir/Twin.", true);
+	for (const literal of [false, true]) {
+		const truth = indexTruthProjects({
+			projects: literal
+				? [item("dir/Twin"), item("dir/Twin.")]
+				: [item("dir/Twin")],
+		});
+		for (const pages of [
+			[exact, partial],
+			[partial, exact],
+		])
+			expect(
+				joinProjectPages(pages, truth.lookup)[pages.indexOf(exact)]?.state,
+			).toBe(literal ? "matched" : "ambiguous");
+	}
+});

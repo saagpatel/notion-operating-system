@@ -251,6 +251,7 @@ export function joinProjectPages<T>(
 		owners.add(page);
 		index.set(key, owners);
 	}
+	const partialDotted = new Map<string, string[]>();
 	const partialKeys: string[] = [],
 		partialPaths: { prefix: string; title: string }[] = [];
 	const partialTitles: string[] = [],
@@ -282,6 +283,11 @@ export function joinProjectPages<T>(
 		const path = projectPath(local.text);
 		reserve(paths, path, page);
 		if (path.endsWith(".")) {
+			if (truncated !== undefined)
+				partialDotted.set(path, [
+					...(partialDotted.get(path) ?? []),
+					truncated,
+				]);
 			const candidate = lookup({ title, path });
 			if (
 				candidate.state === "matched" &&
@@ -330,6 +336,18 @@ export function joinProjectPages<T>(
 			return { state: "ambiguous" };
 		const { key } = match.identity;
 		const path = projectPath(match.identity.path ?? "");
+		const dottedPath = path + ".";
+		for (const prefix of partialDotted.get(dottedPath) ?? []) {
+			for (const title of [match.identity.title, match.localTitle]) {
+				if (!title?.startsWith(prefix)) continue;
+				const repaired = lookup({ title, path: dottedPath });
+				if (
+					repaired.state === "matched" &&
+					projectPath(repaired.identity.path ?? "") === path
+				)
+					return { state: "ambiguous" };
+			}
+		}
 		if (
 			partialTitles.some(
 				(prefix) =>

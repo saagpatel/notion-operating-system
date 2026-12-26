@@ -278,9 +278,21 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 				!sources.truth.byTitle.get(label)?.some((owner) => owner !== match.row);
 			const workbookRow = unique ? sources.workbookRows.get(label) : undefined;
 			const named = unique ? sources.detailEntries.get(label) : undefined;
-			const detail =
+			const candidate =
 				detailByPath.get(normalizePathKey(project.relativePath)) ??
 				(!named?.relativePath ? named : undefined);
+			const heading = candidate?.headingName;
+			const locals = discoveredAll.filter((p) => p.projectName === heading);
+			const published = heading
+				? sources.truth.byTitle.get(heading)
+				: undefined;
+			const detail =
+				(locals.length &&
+					!locals.some((p) => p.relativePath === project.relativePath)) ||
+				(published?.length &&
+					!published.some((p) => p.identity.path === project.relativePath))
+					? undefined
+					: candidate;
 			const registry = match.row?.registry;
 			const projectPath = path.join(PROJECTS_ROOT, project.relativePath);
 			const signals = await inspectProjectSignals(projectPath, detail);
@@ -982,8 +994,7 @@ async function discoverAllProjectDirectories(): Promise<InventoryProject[]> {
 				}
 				const relativePath = path.posix.join(entry.name, child.name);
 				discovered.push({
-					projectName:
-						PATH_NAME_OVERRIDES.get(relativePath) ?? child.name.trim(),
+					projectName: PATH_NAME_OVERRIDES.get(relativePath) ?? child.name,
 					relativePath,
 					sourceGroup: entry.name,
 					sourceBucket: entry.name,
@@ -993,7 +1004,7 @@ async function discoverAllProjectDirectories(): Promise<InventoryProject[]> {
 		}
 
 		discovered.push({
-			projectName: PATH_NAME_OVERRIDES.get(entry.name) ?? entry.name.trim(),
+			projectName: PATH_NAME_OVERRIDES.get(entry.name) ?? entry.name,
 			relativePath: entry.name,
 			sourceGroup: "Standalone Projects",
 			sourceBucket: "root",
