@@ -239,7 +239,11 @@ export class DirectNotionClient implements NotionApi {
 			const params = new URLSearchParams({ page_size: "100" });
 			if (cursor) params.set("start_cursor", cursor);
 			const response = await this.http.requestJson<{
-				property_item?: { type?: string; id?: string };
+				property_item?: {
+					type?: string;
+					id?: string;
+					next_url?: string | null;
+				};
 				results?: Array<{
 					type?: string;
 					title?: {
@@ -291,7 +295,7 @@ export class DirectNotionClient implements NotionApi {
 				const id = m[m.type]?.id;
 				if (
 					typeof id !== "string" ||
-					!/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/i.test(
+					!/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(
 						id,
 					)
 				)
@@ -299,17 +303,31 @@ export class DirectNotionClient implements NotionApi {
 				title.push({
 					type: "mention",
 					plain_text: item.title.plain_text,
-					mention: { type: m.type, [m.type]: { id } },
+					mention: {
+						type: m.type,
+						[m.type]: { id: id.replaceAll("-", "").toLowerCase() },
+					},
 				});
 			}
 			if (!response.has_more) {
-				if (response.next_cursor != null)
+				if (
+					response.next_cursor != null ||
+					response.property_item.next_url != null
+				)
 					throw new Error("Inconsistent project title pagination");
 				return title;
 			}
 			cursor = response.next_cursor ?? undefined;
 			if (typeof cursor !== "string" || !cursor.trim() || seen.has(cursor))
 				throw new Error("Incomplete project title pagination");
+			const next = response.property_item.next_url;
+			if (next !== undefined) {
+				if (typeof next !== "string" || !URL.canParse(next))
+					throw new Error("Invalid project title pagination");
+				const cursors = new URL(next).searchParams.getAll("start_cursor");
+				if (cursors.length !== 1 || cursors[0] !== cursor)
+					throw new Error("Inconsistent project title pagination");
+			}
 			seen.add(cursor);
 		} while (cursor);
 		throw new Error("Incomplete project title");
