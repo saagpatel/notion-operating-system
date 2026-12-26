@@ -362,7 +362,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 		for (const key of [
 			{ ...rich(" team-"), has_more: true },
 			{
-				id: "count",
+				id: "key",
 				type: "rollup",
 				rollup: { type: "incomplete", incomplete: {} },
 			},
