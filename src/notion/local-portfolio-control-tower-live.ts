@@ -42,6 +42,7 @@ export interface NotionPageProperty {
 }
 
 export interface DataSourcePageRef {
+	titlePartial?: boolean;
 	id: string;
 	url: string;
 	title: string;
@@ -69,6 +70,7 @@ export interface FetchAllPagesOptions {
 		properties: Record<string, { type: string; id?: string }>;
 	};
 	retainPartialSelectors?: boolean;
+	snapshotOnly?: boolean;
 	filter?: Record<string, unknown>;
 	sorts?: Array<Record<string, unknown>>;
 	pageSize?: number;
@@ -137,20 +139,47 @@ export function consumeProjectPage(page: DataSourcePageRef) {
 	return proof;
 }
 
+// Bind even an empty enumeration to its source. Keep the original members
+// private so replacing or removing a row cannot mint a live-read receipt.
+const issuedInventories = new WeakMap<
+	DataSourcePageRef[],
+	{ source: string; members: DataSourcePageRef[] }
+>();
+export function snapshotPages(pages: DataSourcePageRef[], source: string) {
+	const issued = issuedInventories.get(pages);
+	if (
+		!issued ||
+		issued.source !== normalizeNotionId(source) ||
+		issued.members.length !== pages.length ||
+		issued.members.some((page, i) => page !== pages[i])
+	)
+		throw new Error(
+			"Snapshot requires an unchanged inventory from the requested source",
+		);
+	return issued.members.slice();
+}
 // Entry point for exact portfolio joins. General-purpose fetchAllPages
 // calls can project or filter data and cannot establish uniqueness.
-export function fetchProjectInventory(
+export async function fetchProjectInventory(
 	client: Client | DirectNotionClient,
 	dataSourceId: string,
 	titlePropertyName: string,
 	projectSchema: NonNullable<FetchAllPagesOptions["projectSchema"]>,
 	retainPartialSelectors = false,
+	mode?: "snapshot",
 ) {
-	return fetchAllPages(client, dataSourceId, titlePropertyName, {
+	const pages = await fetchAllPages(client, dataSourceId, titlePropertyName, {
 		exactProjectIdentity: true,
 		projectSchema,
 		retainPartialSelectors,
+		snapshotOnly: mode === "snapshot",
 	});
+	if (mode === "snapshot")
+		issuedInventories.set(pages, {
+			source: normalizeNotionId(dataSourceId),
+			members: pages.slice(),
+		});
+	return pages;
 }
 
 export async function fetchAllPages(
@@ -234,21 +263,37 @@ export async function fetchAllPages(
 	const first = await enumerate();
 	if (!options.exactProjectIdentity || !first.multiple) return first.pages;
 	const second = await enumerate();
-	function evidence(pages: DataSourcePageRef[]) {
-		return new Map(
-			pages.map((page) => [
-				page.id,
-				{
-					title: page.title,
-					fragments: titles.get(page),
-					key: selectorEvidence(page, "Project Key"),
-					path: selectorEvidence(page, "Local Path"),
-					edited: page.lastEditedTime,
-				},
-			]),
-		);
+	function evidence(page: DataSourcePageRef) {
+		return {
+			title: page.title,
+			fragments: titles.get(page),
+			key: selectorEvidence(page, "Project Key"),
+			path: selectorEvidence(page, "Local Path"),
+			edited: page.lastEditedTime,
+		};
 	}
-	if (!isDeepStrictEqual(evidence(first.pages), evidence(second.pages)))
+	function consistent() {
+		if (first.pages.length !== second.pages.length) return false;
+		const identified = new Map(
+			first.pages.filter((p) => p.id).map((p) => [p.id, evidence(p)]),
+		);
+		const anonymous = first.pages.filter((p) => !p.id);
+		for (const page of second.pages) {
+			const current = evidence(page);
+			if (page.id) {
+				if (!isDeepStrictEqual(identified.get(page.id), current)) return false;
+				identified.delete(page.id);
+			} else {
+				const i = anonymous.findIndex((row) =>
+					isDeepStrictEqual(evidence(row), current),
+				);
+				if (i < 0) return false;
+				anonymous.splice(i, 1);
+			}
+		}
+		return identified.size === 0 && anonymous.length === 0;
+	}
+	if (!consistent())
 		throw new Error("Project inventory changed during pagination");
 	return second.pages;
 	async function enumerate() {
@@ -323,19 +368,55 @@ export async function fetchAllPages(
 					throw new Error("Inconsistent project pagination");
 			}
 			for (const raw of response.results ?? []) {
+				if (
+					options.exactProjectIdentity &&
+					raw.id != null &&
+					typeof raw.id !== "string"
+				)
+					throw new Error("Invalid project page id");
+				const anonymousRow = options.exactProjectIdentity && !raw.id?.trim();
+				// Artwork is not exported. Compare all anonymous database properties
+				// and retain unsupported selectors verbatim, even if only a link changes.
+				const rawCells = (bag: unknown) =>
+					["Project Key", "Local Path"].map((name) =>
+						snapshotCell((bag as Record<string, unknown> | undefined)?.[name]),
+					);
+				const originalSelectors = options.snapshotOnly
+					? structuredClone(rawCells(raw.properties))
+					: undefined;
+				const original =
+					options.snapshotOnly && anonymousRow
+						? structuredClone({
+								...Object.fromEntries(
+									Object.entries(raw).filter(
+										([key]) => key !== "cover" && key !== "icon",
+									),
+								),
+								properties: Object.fromEntries(
+									Object.entries(raw.properties ?? {}).map(([name, cell]) => [
+										name,
+										snapshotCell(cell),
+									]),
+								),
+							})
+						: undefined;
 				const page = options.exactProjectIdentity
 					? structuredClone(raw)
 					: { ...raw };
 				if (options.exactProjectIdentity) {
-					if (typeof page.id !== "string" || !page.id.trim())
-						throw new Error("Missing project page id");
-					const id = normalizedReferenceId(page.id);
+					if (anonymousRow) {
+						if (!options.snapshotOnly)
+							throw new Error("Missing project page id");
+						page.id = "";
+					} else {
+						const id = normalizedReferenceId(page.id);
+						if (!id || seenPageIds.has(id))
+							throw new Error("Missing or repeated project page id");
+						seenPageIds.add(id);
+					}
 					for (const name of ["Local Path", "Project Key"])
 						if (page.properties && Object.hasOwn(page.properties, name))
 							columns.add(name);
-					if (!id || seenPageIds.has(id))
-						throw new Error("Missing or repeated project page id");
-					seenPageIds.add(id);
 				}
 				if (options.exactProjectIdentity) {
 					if (
@@ -376,9 +457,16 @@ export async function fetchAllPages(
 					: undefined;
 				let verified: unknown;
 				let hydratedCell = false;
+				// A missing ID or revision cannot bind hydrated fragments to this read.
+				// Retain the validated inline claim for conflict detection only.
+				const previewOnly =
+					options.snapshotOnly &&
+					(!page.id || !snapshotRevision(page.last_edited_time)) &&
+					(title?.has_more || (title?.title?.length ?? 0) >= 25);
 
 				if (
 					options.exactProjectIdentity &&
+					!previewOnly &&
 					title?.type === "title" &&
 					title.id &&
 					Array.isArray(title.title) &&
@@ -390,6 +478,11 @@ export async function fetchAllPages(
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
 					if (
+						(options.snapshotOnly &&
+							!isDeepStrictEqual(
+								originalSelectors,
+								rawCells(refreshed.properties),
+							)) ||
 						!singleTitle(refreshed.properties, titlePropertyName) ||
 						!uniqueCellId(refreshed.properties, title.id) ||
 						(["Local Path", "Project Key"] as const).some((name) => {
@@ -462,11 +555,11 @@ export async function fetchAllPages(
 				}
 				if (
 					options.exactProjectIdentity &&
-					(!page.id?.trim() ||
+					((!options.snapshotOnly && !page.id?.trim()) ||
 						title?.type !== "title" ||
-						title.has_more ||
+						(!previewOnly && title.has_more) ||
 						!Array.isArray(title.title) ||
-						(!verified && title.title.length >= 25) ||
+						(!previewOnly && !verified && title.title.length >= 25) ||
 						(!options.retainPartialSelectors &&
 							(["Local Path", "Project Key"] as const).some(
 								(name) =>
@@ -494,10 +587,12 @@ export async function fetchAllPages(
 							},
 							name,
 						);
-				if (options.exactProjectIdentity && !verified)
+				if (options.exactProjectIdentity && !verified && !previewOnly)
 					verified = verifiedTitle(title!.title!);
 				pages.push({
-					id: normalizeNotionId(page.id),
+					...(previewOnly ? { titlePartial: true } : {}),
+					id:
+						options.snapshotOnly && !page.id ? "" : normalizeNotionId(page.id),
 					url: page.url,
 					createdTime: page.created_time,
 					lastEditedTime: page.last_edited_time,
@@ -513,6 +608,8 @@ export async function fetchAllPages(
 					completed.set(pages.length - 1, title);
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [
+						original,
+						originalSelectors,
 						preview,
 						verified,
 						...(["Project Key", "Local Path"] as const).map((name) => [
@@ -862,6 +959,43 @@ function colorize(
 
 function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
 	return item.href ?? null;
+}
+
+function snapshotCell(cell: unknown): unknown {
+	if (!cell || typeof cell !== "object" || !("type" in cell)) return cell;
+	if (cell.type === "rich_text" || cell.type === "title") {
+		const field = cell.type;
+		const input = (cell as Record<string, unknown>)[field];
+		if (!Array.isArray(input)) return cell;
+		return {
+			...cell,
+			[field]: input.map((item: IdentityFragment) => {
+				if (
+					!validReference(item) ||
+					item.mention?.type !== "custom_emoji" ||
+					!normalizedReferenceId(item.mention.custom_emoji?.id)
+				)
+					return item;
+				const icon: Record<string, unknown> = { ...item.mention.custom_emoji };
+				if (typeof icon.url === "string" && icon.url.trim()) delete icon.url;
+				return { ...item, mention: { ...item.mention, custom_emoji: icon } };
+			}),
+		};
+	}
+	return cell;
+}
+
+function snapshotRevision(value: unknown): boolean {
+	if (
+		typeof value !== "string" ||
+		!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(
+			value,
+		) ||
+		!Number.isFinite(Date.parse(value))
+	)
+		return false;
+	const date = value.slice(0, 10);
+	return new Date(date).toISOString().slice(0, 10) === date;
 }
 
 function selectorEvidence(
