@@ -440,14 +440,28 @@ export async function fetchAllPages(
 					},
 				});
 	const titles = new WeakMap<DataSourcePageRef, unknown>();
+	async function checkSchema() {
+		if (!options.snapshotOnly) return;
+		if (!(client instanceof DirectNotionClient))
+			throw new Error("Snapshot needs a direct schema reader");
+		const current = await client.retrieveDataSource(dataSourceId);
+		if (!isDeepStrictEqual(schema, current))
+			throw new Error("Project schema changed during snapshot");
+	}
+	await checkSchema();
 	const first = await enumerate();
-	if (!options.exactProjectIdentity || !first.multiple) return first.pages;
+	if (!options.exactProjectIdentity || !first.multiple) {
+		await checkSchema();
+		return first.pages;
+	}
 	const second = await enumerate();
+	await checkSchema();
 	function evidence(page: DataSourcePageRef) {
 		return {
 			title: page.title,
 			fragments: titles.get(page),
 			exported: options.snapshotOnly ? snapshotRecord(page) : undefined,
+			dates: options.snapshotOnly ? snapshotDates(page.properties) : undefined,
 			key: selectorEvidence(page, "Project Key"),
 			path: selectorEvidence(page, "Local Path"),
 			edited: page.lastEditedTime,
@@ -821,10 +835,15 @@ export async function fetchAllPages(
 						});
 					if (
 						options.snapshotOnly &&
-						(!isDeepStrictEqual(
-							rollup,
-							refreshed.properties["Build Session Count"],
-						) ||
+						((page.url ?? "") !== (refreshed.url ?? "") ||
+							!isDeepStrictEqual(
+								snapshotDates(page.properties),
+								snapshotDates(refreshed.properties),
+							) ||
+							!isDeepStrictEqual(
+								rollup,
+								refreshed.properties["Build Session Count"],
+							) ||
 							!isDeepStrictEqual(
 								projected(page.properties),
 								projected(refreshed.properties),
@@ -1108,6 +1127,10 @@ export async function hydrateCompleteRelationProperties(
 	);
 }
 
+function snapshotDates(properties: unknown) {
+	const fields = properties as Record<string, NotionPageProperty>;
+	return [fields["Last Active"]?.date, fields["Last Build Session Date"]?.date];
+}
 const snapshotColumns = {
 	"Build Session Count": "rollup",
 	"Build Sessions": "relation",

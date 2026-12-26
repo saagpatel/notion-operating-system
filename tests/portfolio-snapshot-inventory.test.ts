@@ -41,6 +41,12 @@ const projectSchema = {
 		Name: { id: "title", type: "title" },
 	},
 };
+function direct(queryDataSourcePages: unknown, schema: unknown) {
+	return Object.assign(Object.create(DirectNotionClient.prototype), {
+		queryDataSourcePages,
+		retrieveDataSource: async () => schema,
+	}) as DirectNotionClient;
+}
 function withColumns(...names: string[]) {
 	return {
 		...projectSchema,
@@ -58,7 +64,7 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 	const request = vi.fn();
 	const read = (mode?: "snapshot") =>
 		fetchProjectInventory(
-			{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+			direct(request, projectSchema),
 			projectSchema.id,
 			"Name",
 			{
@@ -204,7 +210,7 @@ test("snapshot pagination compares original selector cells even when both cells 
 			.mockResolvedValueOnce({ results: [second], has_more: false });
 		await expect(
 			fetchProjectInventory(
-				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+				direct(request, withColumns("Project Key")),
 				projectSchema.id,
 				"Name",
 				withColumns("Project Key"),
@@ -258,7 +264,7 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 		});
 		const read = (mode?: "snapshot") =>
 			fetchProjectInventory(
-				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+				direct(request, projectSchema),
 				projectSchema.id,
 				"Name",
 				projectSchema,
@@ -395,6 +401,7 @@ test("only snapshot reads issue receipts and refresh must agree on raw selectors
 			has_more: false,
 		}),
 		retrieveFullTitle: async () => properties("alpha").Name.title,
+		retrieveDataSource: async () => withColumns("Project Key"),
 		retrievePageState: refresh,
 	});
 	const read = (mode?: "snapshot") =>
@@ -491,7 +498,7 @@ test("snapshot ignores artwork but compares even unsupported database cells exac
 				.mockResolvedValueOnce({ results: [], has_more: false })
 				.mockResolvedValueOnce({ results: [wrap(b)], has_more: false });
 			return fetchProjectInventory(
-				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+				direct(request, withColumns("Project Key")),
 				projectSchema.id,
 				"Name",
 				withColumns("Project Key"),
@@ -574,7 +581,7 @@ test("unread selector status cannot authorize a match or hide a changed payload"
 	const schema = withColumns("Project Key");
 	const read = () =>
 		fetchProjectInventory(
-			{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+			direct(request, schema),
 			schema.id,
 			"Name",
 			schema,
@@ -597,6 +604,28 @@ test("unread selector status cannot authorize a match or hide a changed payload"
 			},
 		},
 	});
+	const dated = (end: string) => {
+		const page = row("same");
+		return {
+			...page,
+			properties: {
+				...page.properties,
+				"Last Active": {
+					...baseFields["Last Active"],
+					date: { start: "2026-02-03", end },
+				},
+			},
+		};
+	};
+	request
+		.mockResolvedValueOnce({
+			results: [dated("2026-02-04")],
+			has_more: true,
+			next_cursor: "more",
+		})
+		.mockResolvedValueOnce({ results: [], has_more: false })
+		.mockResolvedValueOnce({ results: [dated("2026-02-05")], has_more: false });
+	await expect(read()).rejects.toThrow(/changed during pagination/);
 	for (const next of ["same", "different"]) {
 		request
 			.mockResolvedValueOnce({
@@ -660,7 +689,7 @@ test("matching session totals cannot override incomplete property status", async
 		});
 		await expect(
 			fetchProjectInventory(
-				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+				direct(request, projectSchema),
 				projectSchema.id,
 				"Name",
 				projectSchema,
@@ -707,16 +736,20 @@ test("receipt binds the build log and verifies the full session set and blocker"
 	const queryDataSourcePages = vi
 		.fn()
 		.mockResolvedValue({ results: [], has_more: false });
+	const retrieveDataSource = vi.fn().mockResolvedValue(projectSchema);
+	let url = "";
 	const retrieveSessionIds = vi.fn();
 	const client = Object.create(
 		DirectNotionClient.prototype,
 	) as DirectNotionClient;
 	Object.assign(client, {
+		retrieveDataSource,
 		queryDataSourcePages,
 		retrieveSessionIds,
 		retrieveRollupCount: async () => 26,
 		retrieveRichTextIdentity: async () => [text("before"), text("after")],
 		retrievePageState: async () => ({
+			url,
 			id,
 			inTrash: false,
 			parentDataSourceId: projectSchema.id,
@@ -737,6 +770,15 @@ test("receipt binds the build log and verifies the full session set and blocker"
 	const wrong = "7".repeat(32);
 	await expect(read(wrong)).rejects.toThrow(/build log target/);
 	expect(queryDataSourcePages).not.toHaveBeenCalled();
+	const redirected = structuredClone(projectSchema);
+	redirected.properties["Build Sessions"].relation.data_source_id = wrong;
+	retrieveDataSource.mockResolvedValueOnce(redirected);
+	await expect(read()).rejects.toThrow(/schema changed/);
+	expect(queryDataSourcePages).not.toHaveBeenCalled();
+	retrieveDataSource
+		.mockResolvedValueOnce(projectSchema)
+		.mockResolvedValueOnce(redirected);
+	await expect(read()).rejects.toThrow(/schema changed/);
 	const empty = await read();
 	expect(() => snapshotPages(empty, projectSchema.id, wrong)).toThrow(
 		/requested source/,
@@ -754,6 +796,9 @@ test("receipt binds the build log and verifies the full session set and blocker"
 		has_more: false,
 	});
 	retrieveSessionIds.mockResolvedValue(members);
+	url = "https://example.invalid/other";
+	await expect(read()).rejects.toThrow(/changed during title hydration/);
+	url = "";
 	const row = snapshotPages(await read(), projectSchema.id, buildLogId)
 		.pages[0]!;
 	expect(snapshotRecord(row)).toMatchObject({
