@@ -1,0 +1,165 @@
+import { DirectNotionClient } from "../src/notion/direct-notion-client.js";
+import { expect, test, vi } from "vitest";
+import { fetchAllPages } from "../src/notion/local-portfolio-control-tower-live.js";
+test("requires complete project enumeration and preserves exact names", async () => {
+	const request = vi.fn();
+	const read = () =>
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"source",
+			"Name",
+			{ exactProjectIdentity: true },
+		);
+	for (const response of [
+		{ results: [], has_more: true },
+		{
+			results: [],
+			has_more: false,
+			next_cursor: null,
+			request_status: {
+				type: "incomplete",
+				incomplete_reason: "query_result_limit_reached",
+			},
+		},
+		{ results: [] },
+		{ has_more: false },
+		{ has_more: false, results: [], next_cursor: "bad" },
+	]) {
+		request.mockResolvedValueOnce(response);
+		await expect(read()).rejects.toThrow();
+	}
+	const part = { results: [], has_more: true, next_cursor: "first" };
+	request.mockResolvedValueOnce(part).mockResolvedValueOnce(part);
+	await expect(read()).rejects.toThrow(/pagination/);
+	const page = {
+		id: "0123456789ab4def8123456789abcdef",
+		url: "",
+		properties: { Name: { type: "title", title: [{ plain_text: "Alpha " }] } },
+	};
+	request
+		.mockResolvedValueOnce(part)
+		.mockResolvedValueOnce({ results: [page], has_more: false });
+	request.mockResolvedValueOnce({ results: [page], has_more: false });
+	expect((await read())[0]?.title).toBe("Alpha ");
+	const capped = Array.from({ length: 25 }, (_, i) => ({
+		plain_text: i === 0 ? "Alpha" : "",
+	}));
+	for (const field of ["Name", "Local Path", "Project Key"]) {
+		const properties = {
+			...page.properties,
+			[field]:
+				field === "Name"
+					? { type: "title", title: capped }
+					: { type: "rich_text", rich_text: capped },
+		};
+		request.mockResolvedValueOnce({
+			results: [{ ...page, properties }],
+			has_more: false,
+		});
+		await expect(read()).rejects.toThrow(/Unreadable project identity/);
+	}
+	const moved = {
+		...page,
+		id: "01234567-89AB-4DEF-8123-456789ABCDEF",
+		properties: { Name: { type: "title", title: [{ plain_text: "Beta" }] } },
+	};
+	request
+		.mockResolvedValueOnce({ ...part, results: [page] })
+		.mockResolvedValueOnce({
+			results: [moved],
+			has_more: true,
+			next_cursor: "second",
+		})
+		.mockResolvedValueOnce({ results: [], has_more: false });
+	await expect(read()).rejects.toThrow(/repeated project page/);
+});
+
+test("reads every title fragment and rejects stalled property pagination", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const part = (plain_text: string) => ({
+		type: "title",
+		title: { plain_text },
+	});
+	const first = {
+		results: [part("team-")],
+		has_more: true,
+		next_cursor: "cursor",
+	};
+	for (let i = 0; i < 2; i++)
+		requestJson.mockResolvedValueOnce(first).mockResolvedValueOnce({
+			results: [part("alpha")],
+			has_more: false,
+			next_cursor: null,
+		});
+	expect(await client.retrieveFullTitle("page", "title")).toEqual([
+		{ plain_text: "team-" },
+		{ plain_text: "alpha" },
+	]);
+	expect(requestJson.mock.calls[1]![0]).toContain("start_cursor=cursor");
+	for (const suffix of ["alpha", "beta"])
+		requestJson
+			.mockResolvedValueOnce(first)
+			.mockResolvedValueOnce({ results: [part(suffix)], has_more: false });
+	await expect(client.retrieveFullTitle("page", "title")).rejects.toThrow(
+		/changed during/,
+	);
+	requestJson.mockResolvedValueOnce({
+		results: [part("alpha")],
+		has_more: false,
+		request_status: { type: "complete", incomplete_reason: "limit" },
+	});
+	await expect(client.retrieveFullTitle("page", "title")).rejects.toThrow(
+		/Incomplete/,
+	);
+	requestJson.mockResolvedValue(first);
+	await expect(client.retrieveFullTitle("page", "title")).rejects.toThrow(
+		/pagination/,
+	);
+});
+test("an explicit continuation requires additional fragments and stable sibling identities", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const page = {
+		id: "1".repeat(32),
+		last_edited_time: "2026-01-01",
+		properties: {
+			Name: {
+				id: "title",
+				type: "title",
+				has_more: true,
+				title: [{ plain_text: "Alpha" }],
+			},
+		},
+	};
+	const query = vi.fn().mockResolvedValue({ results: [page], has_more: false });
+	const hydrate = vi.fn().mockResolvedValue([{ plain_text: "Alpha" }]);
+	const revision = vi
+		.fn()
+		.mockResolvedValue({
+			id: page.id,
+			lastEditedTime: page.last_edited_time,
+			properties: page.properties,
+		});
+	Object.assign(client, {
+		queryDataSourcePages: query,
+		retrieveFullTitle: hydrate,
+		retrievePageState: revision,
+	});
+	const read = () =>
+		fetchAllPages(client, "source", "Name", {
+			exactProjectIdentity: true,
+			retainPartialSelectors: true,
+		});
+	await expect(read()).rejects.toThrow(/Incomplete project title/);
+	hydrate.mockResolvedValue([{ plain_text: "Alpha" }, { plain_text: " beta" }]);
+	expect((await read())[0]?.title).toBe("Alpha beta");
+	query
+		.mockResolvedValueOnce({ results: [page], has_more: false })
+		.mockResolvedValueOnce({ results: [], has_more: false });
+	await expect(read()).rejects.toThrow(/inventory changed/);
+});

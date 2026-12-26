@@ -199,6 +199,70 @@ export class DirectNotionClient implements NotionApi {
 		};
 	}
 
+	public async retrieveFullTitle(
+		pageId: string,
+		propertyId: string,
+	): Promise<Array<{ plain_text: string; type?: string }>> {
+		const first = await this.readTitleItems(pageId, propertyId);
+		if (
+			JSON.stringify(first) !==
+			JSON.stringify(await this.readTitleItems(pageId, propertyId))
+		)
+			throw new Error("Project changed during title hydration");
+		return first;
+	}
+	private async readTitleItems(pageId: string, propertyId: string) {
+		const seen = new Set<string>();
+		let cursor: string | undefined;
+		const title: Array<{ plain_text: string; type?: string }> = [];
+		do {
+			const params = new URLSearchParams({ page_size: "100" });
+			if (cursor) params.set("start_cursor", cursor);
+			const response = await this.http.requestJson<{
+				results?: Array<{
+					type?: string;
+					title?: { plain_text?: string; type?: string };
+				}>;
+				has_more?: boolean;
+				next_cursor?: string | null;
+				request_status?: { type?: string; incomplete_reason?: unknown };
+			}>(
+				"/pages/" +
+					encodeNotionPathSegment(pageId) +
+					"/properties/" +
+					encodeNotionPathSegment(propertyId) +
+					"?" +
+					params.toString(),
+			);
+			if (
+				!Array.isArray(response.results) ||
+				typeof response.has_more !== "boolean" ||
+				(response.request_status !== undefined &&
+					(response.request_status?.type !== "complete" ||
+						response.request_status.incomplete_reason != null))
+			)
+				throw new Error("Incomplete project title response");
+			for (const item of response.results) {
+				if (item.type !== "title" || typeof item.title?.plain_text !== "string")
+					throw new Error("Invalid project title fragment");
+				title.push({
+					plain_text: item.title.plain_text,
+					...(item.title.type ? { type: item.title.type } : {}),
+				});
+			}
+			if (!response.has_more) {
+				if (response.next_cursor != null)
+					throw new Error("Inconsistent project title pagination");
+				return title;
+			}
+			cursor = response.next_cursor ?? undefined;
+			if (typeof cursor !== "string" || !cursor.trim() || seen.has(cursor))
+				throw new Error("Incomplete project title pagination");
+			seen.add(cursor);
+		} while (cursor);
+		throw new Error("Incomplete project title");
+	}
+
 	public async retrievePagePropertyItems(input: {
 		pageId: string;
 		propertyId: string;
@@ -414,6 +478,7 @@ export class DirectNotionClient implements NotionApi {
 			archived?: boolean;
 			properties?: Record<string, unknown>;
 		}>;
+		request_status?: { type?: string; incomplete_reason?: string | null };
 		has_more?: boolean;
 		next_cursor?: string | null;
 	}> {
