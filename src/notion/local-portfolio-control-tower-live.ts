@@ -340,6 +340,30 @@ export async function fetchAllPages(
 		)
 			throw new Error("Unverified snapshot count relation");
 	}
+	function sessionIds(fields: Record<string, NotionPageProperty>) {
+		const sessions = fields["Build Sessions"];
+		if (!Array.isArray(sessions?.relation))
+			throw new Error("Unverified snapshot count relation");
+		const ids = sessions?.relation?.map((r) => normalizedReferenceId(r?.id));
+		if (!(
+			sessions?.type === "relation" &&
+			!markedPayload(sessions) &&
+			matchesColumn(fields, "Build Sessions", sessions) &&
+			typeof sessions.has_more === "boolean" &&
+			Array.isArray(ids) &&
+			ids.length <= 25 &&
+			!(sessions.has_more && ids.length !== 25) &&
+			ids.every(Boolean) &&
+			sessions.relation!.every(
+				(r) => !("incomplete" in r) && !("unsupported" in r),
+			) &&
+			new Set(ids).size === ids.length &&
+			!("unsupported" in sessions) &&
+			!("incomplete" in sessions)
+		))
+			throw new Error("Unverified snapshot count relation");
+		return (ids as string[]).sort();
+	}
 	function verifySnapshotFields(input: unknown) {
 		if (!options.snapshotOnly) return;
 		const bag = input as Record<string, NotionPageProperty> | undefined;
@@ -735,29 +759,13 @@ export async function fetchAllPages(
 				const sessions = options.snapshotOnly
 					? fields["Build Sessions"]
 					: undefined;
-				const ids = sessions?.relation?.map?.((r) =>
-					normalizedReferenceId(r?.id),
-				);
+				const ids = options.snapshotOnly ? sessionIds(fields) : undefined;
 				if (
-					rollup &&
-					!(
-						sessions?.type === "relation" &&
-						!markedPayload(sessions) &&
-						matchesColumn(fields, "Build Sessions", sessions) &&
-						typeof sessions.has_more === "boolean" &&
-						Array.isArray(ids) &&
-						ids.length <= 25 &&
-						!(sessions.has_more && ids.length !== 25) &&
-						ids.every(Boolean) &&
-						sessions.relation!.every(
-							(r) => !("incomplete" in r) && !("unsupported" in r),
-						) &&
-						new Set(ids).size === ids.length &&
-						!("unsupported" in sessions) &&
-						!("incomplete" in sessions)
-					)
+					options.snapshotOnly &&
+					page.url !== undefined &&
+					typeof page.url !== "string"
 				)
-					throw new Error("Unverified snapshot count relation");
+					throw new Error("Invalid snapshot page URL");
 				if (
 					rollup &&
 					!sessions?.has_more &&
@@ -847,18 +855,33 @@ export async function fetchAllPages(
 					if (options.snapshotOnly && incompleteEnvelope(refreshed))
 						throw new Error("Incomplete project refresh");
 					verifySnapshotFields(refreshed.properties);
+					if (options.snapshotOnly) {
+						if (
+							refreshed.url !== undefined &&
+							typeof refreshed.url !== "string"
+						)
+							throw new Error("Invalid refreshed page URL");
+						const current = refreshed.properties as Record<
+							string,
+							NotionPageProperty
+						>;
+						const currentIds = sessionIds(current);
+						const members = new Set(fullSessions ?? ids);
+						if (
+							sessions?.has_more !== current["Build Sessions"]?.has_more ||
+							!currentIds.every((id) => members.has(id)) ||
+							(!sessions?.has_more && currentIds.length !== members.size)
+						)
+							throw new Error("Project changed during session hydration");
+					}
 					if (
 						options.snapshotOnly &&
-						(!isDeepStrictEqual(
+						!isDeepStrictEqual(
 							blockerEvidence(blocker),
 							blockerEvidence(
 								refreshed.properties["Biggest Blocker"] as NotionPageProperty,
 							),
-						) ||
-							!isDeepStrictEqual(
-								sessions,
-								refreshed.properties["Build Sessions"],
-							))
+						)
 					)
 						throw new Error("Project changed during blocker hydration");
 					const projected = (properties: unknown) =>
@@ -1027,7 +1050,7 @@ export async function fetchAllPages(
 					...(previewOnly ? { titlePartial: true } : {}),
 					id:
 						options.snapshotOnly && !page.id ? "" : normalizeNotionId(page.id),
-					url: page.url,
+					url: options.snapshotOnly ? (page.url ?? "") : page.url,
 					createdTime: page.created_time,
 					lastEditedTime:
 						options.snapshotOnly && !snapshotRevision(page.last_edited_time)
@@ -1047,8 +1070,7 @@ export async function fetchAllPages(
 					titles.set(pages[pages.length - 1]!, [
 						original,
 						originalSelectors,
-						fullSessions,
-						sessions,
+						fullSessions?.slice().sort() ?? ids,
 						rollup,
 						blockerEvidence(blocker),
 						fullBlocker && verifiedTitle(fullBlocker),

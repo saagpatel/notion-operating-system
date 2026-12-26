@@ -873,6 +873,30 @@ test("receipt binds the build log and verifies the full session set and blocker"
 	url = "https://example.invalid/other";
 	await expect(read()).rejects.toThrow(/changed during title hydration/);
 	url = "";
+	const withPreview = (preview: string[], url?: unknown) => ({
+		results: [
+			{
+				id,
+				url,
+				in_trash: false,
+				last_edited_time: revision,
+				parent: { data_source_id: projectSchema.id },
+				properties: {
+					...properties,
+					"Build Sessions": {
+						...properties["Build Sessions"],
+						relation: preview.map((id) => ({ id })),
+					},
+				},
+			},
+		],
+		has_more: false,
+	});
+	queryDataSourcePages.mockResolvedValueOnce(withPreview(members.slice(1), {}));
+	await expect(read()).rejects.toThrow(/page URL/);
+	queryDataSourcePages.mockResolvedValueOnce(
+		withPreview(members.slice(1).reverse()),
+	);
 	const row = snapshotPages(await read(), projectSchema.id, buildLogId)
 		.pages[0]!;
 	expect(
@@ -887,6 +911,7 @@ test("receipt binds the build log and verifies the full session set and blocker"
 			},
 		}),
 	).not.toHaveProperty("relatedResearchCount");
+	expect(JSON.parse(JSON.stringify(snapshotRecord(row))).url).toBe("");
 	expect(snapshotRecord(row)).toMatchObject({
 		buildSessionCount: 26,
 		biggestBlocker: "beforeafter",
