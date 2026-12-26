@@ -81,7 +81,8 @@ test("a competing title disputes the keyed match in both property orders", () =>
 		title: [{ plain_text: "Other" }],
 	};
 	const keyed = {
-		...page,
+		url: "",
+		title: page.title,
 		id: "b".repeat(32),
 		properties: {
 			"Project Key": { type: "rich_text", rich_text: [{ plain_text: "key" }] },
@@ -130,7 +131,8 @@ test("an unrelated registered cell cannot supply a key in either order", () => {
 			(x) => x,
 		);
 		const keyed = {
-			...page,
+			url: "",
+			title: page.title,
 			id: "c".repeat(32),
 			properties: {
 				"Project Key": {
@@ -164,7 +166,8 @@ test("a title ID under either selector cannot disambiguate a namesake", () => {
 		(x) => x,
 	);
 	const keyed = {
-		...page,
+		url: "",
+		title: page.title,
 		id: "c".repeat(32),
 		properties: {
 			"Project Key": {
@@ -189,5 +192,32 @@ test("a title ID under either selector cannot disambiguate a namesake", () => {
 		expect(joinProjectPages([disputed, keyed], lookup)[1]?.state).toBe(
 			"ambiguous",
 		);
+	}
+});
+
+test("the first lookup of a detached spread copy cannot use stale text", () => {
+	const { page, cell } = fixture();
+	recordHydratedTitle(page, cell);
+	const copy = { ...page, properties: {} };
+	const { lookup } = indexIdentities(
+		[{ key: "real", title: page.title, path: "demo" }],
+		(x) => x,
+	);
+	expect(pageIdentity(copy)).toBeUndefined();
+	expect(joinProjectPages([copy], lookup)[0]?.state).not.toBe("matched");
+	for (const name of ["Project Key", "Local Path"] as const) {
+		const properties = {
+			[name]: {
+				id: cell.id,
+				type: "rich_text",
+				rich_text: [{ plain_text: "foreign" }],
+			},
+		};
+		Object.assign(page, { properties });
+		expect(selectorText(page, name)).toEqual({ complete: false, text: "" });
+		expect(selectorText({ ...page, properties }, name)).toEqual({
+			complete: false,
+			text: "",
+		});
 	}
 });

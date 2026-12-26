@@ -42,12 +42,7 @@ export function projectPath(value: string): string {
 // The ordinary reader trims the flattened title. Recover its exact
 // spelling from a complete property without aliasing padded names.
 function exactPage(page: DataSourcePageRef): DataSourcePageRef {
-	if (
-		hydratedPages.has(page) ||
-		hydratedProperties.has(page.properties) ||
-		Object.values(page.properties).some((cell) => hydratedTitles.has(cell))
-	)
-		return page;
+	if (hasHydration(page)) return page;
 	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title" || !Array.isArray(cell.title)) continue;
 		if (cell.title.some((item) => typeof item?.plain_text !== "string"))
@@ -76,8 +71,48 @@ const hydratedTitles = new WeakMap<
 	{ owner: string; name: string; snapshot: TitleCell }
 >();
 const hydratedProperties = new WeakMap<object, TitleCell>();
-const hydratedPages = new WeakMap<DataSourcePageRef, TitleCell>();
-function uniqueTitle(page: DataSourcePageRef, cell: TitleCell, name: string) {
+// The marker travels with object spread. A provider JSON field cannot set it.
+// Keep the snapshot private, scoped to these objects, never a global page ID.
+const requiredTitle = Symbol("verified title required");
+const hydratedPages = new WeakMap<object, TitleCell>();
+type PageView = Pick<DataSourcePageRef, "properties"> &
+	Partial<DataSourcePageRef>;
+function marker(page: PageView) {
+	return (page as PageView & { [requiredTitle]?: TitleCell })[requiredTitle];
+}
+function hasHydration(page: PageView) {
+	return (
+		requiredTitle in page ||
+		hydratedPages.has(page) ||
+		hydratedProperties.has(page.properties) ||
+		Object.values(page.properties).some((value) => hydratedTitles.has(value))
+	);
+}
+function intact(page: PageView) {
+	const cells = Object.values(page.properties).filter((value) =>
+		hydratedTitles.has(value),
+	);
+	const cell = cells[0];
+	if (cells.length !== 1 || !cell) return false;
+	const record = hydratedTitles.get(cell);
+	if (
+		!record ||
+		(requiredTitle in page && marker(page) !== cell) ||
+		(hydratedPages.has(page) && hydratedPages.get(page) !== cell) ||
+		(hydratedProperties.has(page.properties) &&
+			hydratedProperties.get(page.properties) !== cell) ||
+		("id" in page && record.owner !== normalizedReferenceId(page.id)) ||
+		!uniqueTitle(page, cell, record.name) ||
+		!isDeepStrictEqual(record.snapshot, cell) ||
+		("title" in page &&
+			cell.title?.map((item) => item.plain_text).join("") !== page.title)
+	)
+		return false;
+	hydratedPages.set(page, cell);
+	hydratedProperties.set(page.properties, cell);
+	return true;
+}
+function uniqueTitle(page: PageView, cell: TitleCell, name: string) {
 	return (
 		Object.hasOwn(page.properties, name) &&
 		page.properties[name] === cell &&
@@ -95,9 +130,9 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 	if (
 		!owner ||
 		!name ||
-		hydratedPages.has(page) ||
-		hydratedProperties.has(page.properties) ||
-		Object.values(page.properties).some((value) => hydratedTitles.has(value)) ||
+		hasHydration(page) ||
+		name === "Project Key" ||
+		name === "Local Path" ||
 		cell.type !== "title" ||
 		!cell.id?.trim() ||
 		cell.has_more !== false ||
@@ -117,37 +152,14 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 	const snapshot = structuredClone(cell);
 	if (!isDeepStrictEqual(snapshot, cell))
 		throw new Error("Invalid hydrated snapshot");
+	Object.defineProperty(page, requiredTitle, { value: cell, enumerable: true });
 	hydratedTitles.set(cell, { owner, name, snapshot });
 	hydratedProperties.set(page.properties, cell);
 	hydratedPages.set(page, cell);
 }
 function partialTitle(page: DataSourcePageRef): string | undefined {
-	const original = hydratedPages.get(page);
-	const attached = hydratedProperties.get(page.properties);
-	const registered = Object.values(page.properties).filter((cell) =>
-		hydratedTitles.has(cell),
-	);
-	if (
-		registered.length > 1 ||
-		(original && original !== registered[0]) ||
-		(attached && attached !== registered[0])
-	)
-		return "";
-	for (const cell of registered) {
-		const record = hydratedTitles.get(cell);
-		if (record) {
-			if (
-				record.owner !== normalizedReferenceId(page.id) ||
-				!uniqueTitle(page, cell, record.name) ||
-				!isDeepStrictEqual(record.snapshot, cell) ||
-				cell.title?.map((item) => item.plain_text).join("") !== page.title
-			)
-				return "";
-			hydratedPages.set(page, cell);
-			hydratedProperties.set(page.properties, cell);
-			return undefined;
-		}
-	}
+	if (hasHydration(page))
+		return "id" in page && "title" in page && intact(page) ? undefined : "";
 	if (
 		Object.values(page.properties).filter((cell) => cell?.type === "title")
 			.length > 1
@@ -181,20 +193,12 @@ export function selectorText(
 	page: Pick<DataSourcePageRef, "properties">,
 	name: "Local Path" | "Project Key",
 ) {
+	if (hasHydration(page) && !intact(page)) return { complete: false, text: "" };
 	const candidate = page.properties[name];
-	const linked = hydratedProperties.get(page.properties);
 	if (
-		candidate &&
-		(hydratedTitles.has(candidate) ||
-			(candidate.id !== undefined &&
-				(Object.values(page.properties).some(
-					(other) =>
-						other !== candidate &&
-						(other?.id === candidate.id ||
-							hydratedTitles.get(other)?.snapshot.id === candidate.id),
-				) ||
-					(linked &&
-						hydratedTitles.get(linked)?.snapshot.id === candidate.id))))
+		candidate?.id !== undefined &&
+		Object.values(page.properties).filter((other) => other?.id === candidate.id)
+			.length !== 1
 	)
 		return { complete: false, text: "" };
 	if (!Object.hasOwn(page.properties, name))
@@ -343,14 +347,7 @@ export function joinProjectPages<T>(
 			local = selectorText(page, "Local Path");
 		const truncated = partialTitle(page);
 		// Disputed hydration invalidates the row as a source of exclusion evidence.
-		if (
-			truncated !== undefined &&
-			(hydratedPages.has(page) ||
-				hydratedProperties.has(page.properties) ||
-				Object.values(page.properties).some((value) =>
-					hydratedTitles.has(value),
-				))
-		) {
+		if (truncated !== undefined && hasHydration(page)) {
 			partialTitles.push("");
 			partialKeys.push("");
 			partialPaths.push({ prefix: "", title: "" });
