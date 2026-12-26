@@ -104,7 +104,7 @@ test("a partial title reserves a possible repair unless a literal path owns the 
 	}
 });
 
-test("the resolver decides whether blank-title dotted prefixes can claim a path", () => {
+test("the resolver decides whether shared or blank-title dotted prefixes can claim a path", () => {
 	const page = (
 		id: string,
 		title: string,
@@ -123,6 +123,32 @@ test("the resolver decides whether blank-title dotted prefixes can claim a path"
 			},
 		},
 	});
+	const twins = indexTruthProjects({
+		projects: ["repo", "other", "third"].map((path) => ({
+			identity: {
+				path,
+				project_key: path,
+				display_name: path === "third" ? "Conflict" : "Twin",
+			},
+		})),
+	});
+	const exact = page("first", "Twin", "repo", false);
+	for (const title of ["Twin", "Conflict"]) {
+		const other = page("second", title, "repo.", true);
+		for (const pages of [
+			[exact, other],
+			[other, exact],
+		]) {
+			expect(
+				joinProjectPages(pages, (selector) => twins.lookup(selector, "repo"))[
+					pages.indexOf(exact)
+				]?.state,
+			).toBe(title === "Twin" ? "ambiguous" : "matched");
+			expect(
+				joinProjectPages(pages, twins.lookup)[pages.indexOf(exact)]?.state,
+			).toBe("matched");
+		}
+	}
 	const a = page("a", "Alpha", "repo", false);
 	const b = page("b", "", "repo.", true);
 	const truth = indexTruthProjects({
