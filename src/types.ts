@@ -1,3 +1,4 @@
+import { markedPayload } from "./notion/property-evidence.js";
 import { z } from "zod";
 
 import type { WriteVerification } from "./publishing/write-verification.js";
@@ -50,11 +51,44 @@ export const SafeDefaultsSchema = z
 		templatePollTimeoutMs: 30000,
 	});
 
-export const SchemaSnapshotPropertySchema = z.object({
-	name: z.string(),
-	type: z.string(),
-	writable: z.boolean(),
+const propertyMetadata = z.object({
+	id: z.string().optional(),
+	relation: z.object({ data_source_id: z.string().optional() }).optional(),
+	rollup: z
+		.object({
+			relation_property_id: z.string().optional(),
+			rollup_property_id: z.string().optional(),
+			function: z.string().optional(),
+		})
+		.optional(),
 });
+export const SchemaSnapshotPropertySchema = z.preprocess(
+	(value) => {
+		if (!value || typeof value !== "object" || Array.isArray(value))
+			return value;
+		// Old snapshots validated only these three fields. Invalid optional metadata
+		// must not make the rest of a registry unreadable or become trusted evidence.
+		const { name, type, writable } = value as Record<string, unknown>;
+		const metadata = propertyMetadata.safeParse(value);
+		return {
+			name,
+			type,
+			writable,
+			...(metadata.success ? metadata.data : {}),
+			...("incomplete" in value ? { incomplete: true } : {}),
+			...(!metadata.success || markedPayload(value)
+				? { unsupported: true }
+				: {}),
+		};
+	},
+	propertyMetadata.extend({
+		unsupported: z.boolean().optional(),
+		incomplete: z.boolean().optional(),
+		name: z.string(),
+		type: z.string(),
+		writable: z.boolean(),
+	}),
+);
 
 export const SchemaSnapshotSchema = z.object({
 	id: z.string().optional(),
@@ -180,7 +214,12 @@ export type WritablePropertyType =
 	| "files";
 
 export interface PropertySchema {
-	rollup?: { relation_property_id?: string; function?: string };
+	relation?: { data_source_id?: string };
+	rollup?: {
+		relation_property_id?: string;
+		rollup_property_id?: string;
+		function?: string;
+	};
 	id?: string;
 	name: string;
 	type: string;

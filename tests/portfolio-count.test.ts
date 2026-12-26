@@ -230,3 +230,146 @@ test("schema projection preserves nested warnings on required descriptors", asyn
 		).toMatchObject({ unsupported: true });
 	}
 });
+
+test("canonical paths and target properties survive destination parsing", async () => {
+	const requestJson = vi.fn().mockResolvedValueOnce({
+		results: [],
+		has_more: false,
+		property_item: {
+			id: "A%3AB",
+			type: "rollup",
+			rollup: { type: "number", function: "count", number: 26 },
+		},
+	});
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	expect(await client.retrieveRollupCount("page", "A:B")).toBe(26);
+	requestJson.mockResolvedValueOnce({
+		results: [],
+		has_more: false,
+		property_item: {
+			id: "A:B",
+			type: "rollup",
+			rollup: { type: "number", function: "count", number: 26 },
+		},
+	});
+	expect(await client.retrieveRollupCount("page", "A%3AB")).toBe(26);
+	for (const [path] of requestJson.mock.calls)
+		expect(path).toBe("/pages/page/properties/A%3AB?page_size=100");
+	for (const type of ["title", "rich_text"]) {
+		const read = () =>
+			type === "title"
+				? client.retrieveFullTitle("page", "A%3AB")
+				: client.retrieveRichTextIdentity("page", "A%3AB");
+		for (const id of ["A%3AB", "A:B", "other"]) {
+			requestJson.mockReset().mockResolvedValue({
+				property_item: { id: "A:B", type },
+				results: [
+					{
+						id,
+						type,
+						[type]: {
+							type: "text",
+							text: { content: "value" },
+							plain_text: "value",
+						},
+					},
+				],
+				has_more: false,
+			});
+			if (id === "other") await expect(read()).rejects.toThrow(/fragment/);
+			else await expect(read()).resolves.toHaveLength(1);
+			expect(requestJson.mock.calls[0]![0]).toBe(
+				"/pages/page/properties/A%3AB?page_size=100",
+			);
+		}
+	}
+	requestJson.mockReset();
+	const id = "1".repeat(32);
+	requestJson.mockResolvedValueOnce({
+		id,
+		properties: {
+			Name: { id: "title", type: "title" },
+			Sessions: { id: "a", type: "relation", relation: { data_source_id: id } },
+			Count: {
+				id: "b",
+				type: "rollup",
+				rollup: {
+					relation_property_id: "a",
+					rollup_property_id: "title",
+					function: "count",
+				},
+			},
+		},
+	});
+	const schemaSnapshot = await client.retrieveDataSource(id);
+	const { DestinationSchema } = await import("../src/types.js");
+	const destination = {
+		alias: "fixture",
+		sourceUrl: "https://example.invalid/",
+		destinationType: "data_source",
+		mode: "create_new_page",
+	};
+	const { properties } = DestinationSchema.parse({
+		...destination,
+		schemaSnapshot: JSON.parse(JSON.stringify(schemaSnapshot)),
+	}).schemaSnapshot!;
+	expect(properties["Count"]?.rollup?.relation_property_id).toBe("a");
+	expect(properties["Sessions"]?.id).toBe("a");
+	const { markedPayload } = await import("../src/notion/property-evidence.js");
+	for (const warning of [
+		{ incomplete: true },
+		{ unsupported: {} },
+		{ request_status: { type: "incomplete" } },
+	]) {
+		const count = schemaSnapshot.properties["Count"]!;
+		const parsed = DestinationSchema.parse({
+			...destination,
+			schemaSnapshot: {
+				...schemaSnapshot,
+				properties: {
+					Count: { ...count, rollup: { ...count.rollup, ...warning } },
+				},
+			},
+		});
+		expect(markedPayload(parsed.schemaSnapshot?.properties["Count"])).toBe(
+			true,
+		);
+	}
+	const old = { name: "Name", type: "title", writable: true };
+	const { DestinationRegistrySchema } = await import("../src/types.js");
+	for (const metadata of [
+		{ incomplete: {} },
+		{ unsupported: {} },
+		{ id: null },
+		{ relation: null },
+		{ rollup: { rollup_property_id: 3 } },
+	]) {
+		const parsed = DestinationRegistrySchema.parse({
+			version: 1,
+			destinations: [
+				{
+					...destination,
+					schemaSnapshot: {
+						...schemaSnapshot,
+						properties: { Name: { ...old, ...metadata } },
+					},
+				},
+			],
+		});
+		const property =
+			parsed.destinations[0]!.schemaSnapshot!.properties["Name"]!;
+		expect(markedPayload(property)).toBe(true);
+		if ("incomplete" in metadata) expect(property.incomplete).toBe(true);
+	}
+	expect(
+		DestinationSchema.parse({
+			...destination,
+			schemaSnapshot: { ...schemaSnapshot, properties: { Name: old } },
+		}).schemaSnapshot?.properties["Name"],
+	).toEqual(old);
+	expect(properties["Sessions"]?.relation?.data_source_id).toBe(id);
+	expect(properties["Count"]?.rollup?.rollup_property_id).toBe("title");
+});
