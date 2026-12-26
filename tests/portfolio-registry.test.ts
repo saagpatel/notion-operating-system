@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -248,6 +249,32 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			]);
 			await writeFile(file, JSON.stringify({ projects }));
 			await rm(join(root, "Beta"), { recursive: true });
+			const group = join(root, "GrokPRJs");
+			await mkdir(join(group, "Beta"), { recursive: true });
+			const excludedOnly = await buildProjectIntelligenceDataset();
+			expect(planRegistryBackfill(await read([foreign]), excludedOnly)).toEqual(
+				[undefined],
+			);
+			const readdir = fs.readdir;
+			const spy = vi.spyOn(fs, "readdir").mockImplementation((async (
+				dir: string,
+				options: { withFileTypes: true },
+			) => {
+				if (dir === group)
+					throw Object.assign(new Error("unreadable group"), {
+						code: "EACCES",
+					});
+				return readdir(dir, options);
+			}) as unknown as typeof fs.readdir);
+			try {
+				await expect(buildProjectIntelligenceDataset()).rejects.toMatchObject({
+					code: "EACCES",
+				});
+			} finally {
+				spy.mockRestore();
+			}
+			await rm(group, { recursive: true });
+
 			const renamed = page("a", left);
 			renamed.title = "Twin Service";
 			renamed.properties.Name.title = [{ plain_text: "Twin Service" }];
@@ -411,6 +438,16 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			expect(result.canonicalStatus === "Foreign").toBe(exact);
 			expect(result.canonicalNotes.includes("sample evidence")).toBe(exact);
 		}
+		const formula = createWorkbook();
+		formula.addWorksheet("Projects").addRows([
+			[{ formula: '"Project Name"', result: "Project Name" }, "Notes"],
+			["A+B", "cached identity"],
+		]);
+		await writeWorkbookFile(formula, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
+		const unsafe = (await buildProjectIntelligenceDataset()).projects.find(
+			(x) => x.relativePath === "A+B",
+		)!;
+		expect(unsafe.canonicalNotes).not.toContain("cached identity");
 		const columns = [
 			["Project Name", "A+B"],
 			[

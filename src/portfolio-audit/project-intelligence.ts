@@ -223,11 +223,22 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 	lookupTruth: TruthIndex["lookup"];
 	scope: ScopeReconciliation;
 }> {
-	const [inventory, discoveredAll, sources] = await Promise.all([
-		discoverInventoryProjects(),
+	const [discoveredAll, sources] = await Promise.all([
 		discoverAllProjectDirectories(),
 		loadParsedSources(),
 	]);
+	const inventory = discoveredAll
+		.filter((p) => p.sourceBucket !== "GrokPRJs")
+		.map((p) => ({
+			...p,
+			sourceGroup:
+				p.sourceBucket === "FunGamePrjs"
+					? "FunGamePrjs - Build-Ready Staging"
+					: p.sourceBucket === "claude-code"
+						? "Production / Foundation"
+						: p.sourceGroup,
+		}))
+		.sort((a, b) => a.projectName.localeCompare(b.projectName));
 
 	const inventoryByKey = new Map(
 		inventory.map((item) => [normalizeKey(item.projectName), item] as const),
@@ -291,7 +302,26 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 	});
 
 	return {
-		lookupTruth: sources.truth.lookup,
+		lookupTruth(selector) {
+			const names = discoveredAll.filter(
+				(p) => p.projectName === selector.title,
+			);
+			const match = sources.truth.lookup(
+				selector,
+				names.length === 1 ? names[0]!.relativePath : undefined,
+			);
+			if (match.state !== "matched") return match;
+			const path = match.row.identity.path;
+			const supplied = normalizePathKey(selector.path ?? "");
+			if (
+				(names.length && !names.some((p) => p.relativePath === path)) ||
+				(supplied &&
+					supplied !== path &&
+					discoveredAll.some((p) => p.relativePath === supplied))
+			)
+				return { state: "unknown" };
+			return match;
+		},
 		projects: projects.sort((left, right) =>
 			left.projectName.localeCompare(right.projectName),
 		),
@@ -853,6 +883,14 @@ async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
 	let duplicate = false;
 	worksheet.getRow(1).eachCell((cell: ExcelJS.Cell, index: number) => {
 		const header = cell.text;
+		const value = cell.value;
+		if (
+			typeof value !== "string" &&
+			!(value && typeof value === "object" && "richText" in value)
+		) {
+			duplicate = true;
+			return;
+		}
 		if (!header.trim()) return;
 		if (headerIndex.has(header)) duplicate = true;
 		headerIndex.set(header, index);
@@ -896,71 +934,6 @@ async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
 	return rows;
 }
 
-async function discoverInventoryProjects(): Promise<InventoryProject[]> {
-	const entries = await fs.readdir(PROJECTS_ROOT, { withFileTypes: true });
-	const discovered: InventoryProject[] = [];
-
-	for (const entry of entries) {
-		if (!entry.isDirectory()) {
-			continue;
-		}
-		if (
-			entry.name.startsWith(".") ||
-			EXCLUDED_ROOT_NAMES.has(entry.name) ||
-			ROOT_GROUPS.has(entry.name)
-		) {
-			continue;
-		}
-		discovered.push({
-			projectName: PATH_NAME_OVERRIDES.get(entry.name) ?? entry.name.trim(),
-			relativePath: entry.name,
-			sourceGroup: "Standalone Projects",
-			sourceBucket: "root",
-		});
-	}
-
-	for (const groupName of GROUP_DIRECTORIES.filter(
-		(group) => group !== "GrokPRJs",
-	)) {
-		const groupPath = path.join(PROJECTS_ROOT, groupName);
-		const groupEntries = await safeReadDir(groupPath);
-		for (const entry of groupEntries) {
-			if (!entry.isDirectory() || entry.name.startsWith(".")) {
-				continue;
-			}
-			const relativePath = path.posix.join(groupName, entry.name);
-			discovered.push({
-				projectName: PATH_NAME_OVERRIDES.get(relativePath) ?? entry.name.trim(),
-				relativePath,
-				sourceGroup:
-					groupName === "FunGamePrjs"
-						? "FunGamePrjs - Build-Ready Staging"
-						: groupName,
-				sourceBucket: groupName,
-			});
-		}
-	}
-
-	const ragKbPath = path.posix.join(
-		"claude-code",
-		"production",
-		"rag-knowledge-base",
-	);
-	const ragKbStat = await safeStat(path.join(PROJECTS_ROOT, ragKbPath));
-	if (ragKbStat?.isDirectory()) {
-		discovered.push({
-			projectName: PATH_NAME_OVERRIDES.get(ragKbPath) ?? "RAG Knowledge Base",
-			relativePath: ragKbPath,
-			sourceGroup: "Production / Foundation",
-			sourceBucket: "claude-code",
-		});
-	}
-
-	return discovered.sort((left, right) =>
-		left.projectName.localeCompare(right.projectName),
-	);
-}
-
 async function discoverAllProjectDirectories(): Promise<InventoryProject[]> {
 	const entries = await fs.readdir(PROJECTS_ROOT, { withFileTypes: true });
 	const discovered: InventoryProject[] = [];
@@ -980,7 +953,12 @@ async function discoverAllProjectDirectories(): Promise<InventoryProject[]> {
 				"production",
 				"rag-knowledge-base",
 			);
-			const ragKbStat = await safeStat(path.join(PROJECTS_ROOT, ragKbPath));
+			const ragKbStat = await fs
+				.stat(path.join(PROJECTS_ROOT, ragKbPath))
+				.catch((error: NodeJS.ErrnoException) => {
+					if (error.code === "ENOENT") return null;
+					throw error;
+				});
 			if (ragKbStat?.isDirectory()) {
 				discovered.push({
 					projectName:
@@ -994,8 +972,9 @@ async function discoverAllProjectDirectories(): Promise<InventoryProject[]> {
 		}
 
 		if (ROOT_GROUPS.has(entry.name)) {
-			const groupEntries = await safeReadDir(
+			const groupEntries = await fs.readdir(
 				path.join(PROJECTS_ROOT, entry.name),
+				{ withFileTypes: true },
 			);
 			for (const child of groupEntries) {
 				if (!child.isDirectory() || child.name.startsWith(".")) {
