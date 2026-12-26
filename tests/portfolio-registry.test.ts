@@ -551,6 +551,16 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			reverse.projects.find((x) => x.relativePath === "A+B")?.canonicalSummary,
 		).not.toContain("foreign claim");
 		await writeFile(join(root, "PORTFOLIO-AUDIT-REPORT.md"), "");
+		await mkdir(join(root, "A+B "));
+		await writeFile(
+			join(root, "PORTFOLIO-AUDIT-REPORT.md"),
+			"### A+B \n**Summary:** padded sibling\n**Path:** A+B ",
+		);
+		const siblings = (await buildProjectIntelligenceDataset()).projects;
+		expect(
+			siblings.find((x) => x.relativePath === "A+B")?.canonicalSummary,
+		).not.toContain("padded sibling");
+		await writeFile(join(root, "PORTFOLIO-AUDIT-REPORT.md"), "");
 		const mixed = [
 			["A+B", "Foreign", "duplicate evidence"],
 			[

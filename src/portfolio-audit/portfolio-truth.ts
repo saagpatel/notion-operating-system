@@ -253,7 +253,11 @@ export function joinProjectPages<T>(
 	}
 	const partialDotted = new Map<string, string[]>();
 	const partialKeys: string[] = [],
-		partialPaths: { prefix: string; title: string }[] = [];
+		partialPaths: {
+			prefix: string;
+			title: string;
+			truncated: string | undefined;
+		}[] = [];
 	const partialTitles: string[] = [],
 		allTitlePrefixes: string[] = [];
 	const titleOnly = new Set<DataSourcePageRef>();
@@ -265,7 +269,7 @@ export function joinProjectPages<T>(
 		if (!pageProof(page)) {
 			partialTitles.push("");
 			partialKeys.push("");
-			partialPaths.push({ prefix: "", title: "" });
+			partialPaths.push({ prefix: "", title: "", truncated: "" });
 			continue;
 		}
 		if (truncated !== undefined) allTitlePrefixes.push(truncated);
@@ -277,7 +281,7 @@ export function joinProjectPages<T>(
 		if (key.complete) reserve(keys, key.text.trim(), page);
 		else partialKeys.push(key.text.trimStart());
 		if (!local.complete) {
-			partialPaths.push({ prefix: local.text, title });
+			partialPaths.push({ prefix: local.text, title, truncated });
 			continue;
 		}
 		const path = projectPath(local.text);
@@ -366,7 +370,7 @@ export function joinProjectPages<T>(
 			return { state: "ambiguous" };
 		if (
 			path &&
-			partialPaths.some(({ prefix, title }) => {
+			partialPaths.some(({ prefix, title, truncated }) => {
 				const root = pathRoot();
 				const variantsOf = (s: string) => [
 					s,
@@ -389,11 +393,20 @@ export function joinProjectPages<T>(
 					return true;
 				if (!variants.some((v) => (v + "./").startsWith(prefix))) return false;
 				// A literal dotted project takes precedence over legacy punctuation.
-				const dotted = lookup({ title, path: path + "." });
-				return (
-					dotted.state === "matched" &&
-					projectPath(dotted.identity.path ?? "") === path
-				);
+				const candidates =
+					truncated === undefined
+						? [title]
+						: [match.identity.title, match.localTitle].filter((name) =>
+								name?.startsWith(truncated),
+							);
+				return candidates.some((name) => {
+					if (!name) return false;
+					const dotted = lookup({ title: name, path: path + "." });
+					return (
+						dotted.state === "matched" &&
+						projectPath(dotted.identity.path ?? "") === path
+					);
+				});
 			})
 		)
 			return { state: "ambiguous" };

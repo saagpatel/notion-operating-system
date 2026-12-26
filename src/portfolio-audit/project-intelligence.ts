@@ -1075,7 +1075,7 @@ function parseDetailSections(reportText: string): {
 	byPath: Map<string, DetailEntry>;
 	seenNames: Set<string>;
 } {
-	const lines = reportText.split("\n");
+	const lines = reportText.split(/\r?\n/);
 	const seenNames = new Set<string>(),
 		seenPaths = new Set<string>();
 	const byName = new Map<string, DetailEntry>();
@@ -1091,7 +1091,7 @@ function parseDetailSections(reportText: string): {
 		const detail = parseDetailBlock(
 			currentSection,
 			currentHeading,
-			buffer.join("\n").trim(),
+			buffer.join("\n"),
 		);
 		const key = detail.headingName;
 		if (seenNames.has(key)) byName.delete(key);
@@ -1119,7 +1119,7 @@ function parseDetailSections(reportText: string): {
 		}
 		if (line.startsWith("### ")) {
 			flush();
-			currentHeading = line.replace(/^###\s+/, "").trim();
+			currentHeading = line.slice(4);
 			continue;
 		}
 		if (currentHeading) {
@@ -1131,12 +1131,23 @@ function parseDetailSections(reportText: string): {
 	return { byName, byPath, seenNames };
 }
 
+// Only a single standalone field supplies identity. Preserve every path
+// character after the delimiter and never retry malformed claims by name.
+function reportPath(text: string): string | undefined {
+	const claims = text.split("\n").filter((line) => line.includes("**Path:**"));
+	if (!claims.length) return undefined;
+	const marker = "**Path:** ";
+	const line = claims[0]!;
+	if (claims.length !== 1 || !line.startsWith(marker) || line.includes(" | **"))
+		return "\0";
+	return line.slice(marker.length) || "\0";
+}
 function parseDetailBlock(
 	sectionName: string,
 	heading: string,
 	text: string,
 ): DetailEntry {
-	const headingName = heading.replace(/^\d+\.?\s+/, "").trim();
+	const headingName = heading.replace(/^\d+\.? /, "");
 	const purposeBlock = extractSectionBlock(text, "Purpose");
 	const technicalBlock = extractSectionBlock(text, "Technical Profile");
 	const strategicBlock = extractSectionBlock(text, "Strategic Assessment");
@@ -1144,7 +1155,7 @@ function parseDetailBlock(
 	return {
 		headingName,
 		sectionName,
-		relativePath: extractInlineField(text, "Path"),
+		relativePath: reportPath(text),
 		category: extractInlineField(text, "Category"),
 		summary: extractInlineField(text, "Summary"),
 		problemSolved: firstNonEmpty(

@@ -85,18 +85,21 @@ test("a partial title reserves a possible repair unless a literal path owns the 
 	});
 	const exact = page("a", "Twin", "dir/Twin"),
 		partial = page("b", "Twi", "dir/Twin.", true);
-	for (const literal of [false, true]) {
-		const truth = indexTruthProjects({
-			projects: literal
-				? [item("dir/Twin"), item("dir/Twin.")]
-				: [item("dir/Twin")],
-		});
-		for (const pages of [
-			[exact, partial],
-			[partial, exact],
-		])
-			expect(
-				joinProjectPages(pages, truth.lookup)[pages.indexOf(exact)]?.state,
-			).toBe(literal ? "matched" : "ambiguous");
+	for (const incomplete of [true, false]) {
+		Object.assign(partial.properties["Local Path"], { has_more: incomplete });
+		for (const literal of [false, true]) {
+			const truth = indexTruthProjects({
+				projects: literal
+					? [item("dir/Twin"), item("dir/Twin.")]
+					: [item("dir/Twin")],
+			});
+			for (const pages of [
+				[exact, partial],
+				[partial, exact],
+			])
+				expect(
+					joinProjectPages(pages, truth.lookup)[pages.indexOf(exact)]?.state,
+				).toBe(literal ? "matched" : "ambiguous");
+		}
 	}
 });
