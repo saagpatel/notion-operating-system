@@ -61,7 +61,8 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 	});
 	const byPath = groupBy(rows, (row) => projectPath(identify(row).path ?? ""));
 	function lookup(selector: Identity): Match<T> {
-		let { key, path, title, invalidKey } = selector;
+		const { key, title, invalidKey } = selector;
+		let { path } = selector;
 		if (invalidKey) return { state: "unknown" };
 		if (Object.hasOwn(selector, "key") && !validKey(key))
 			return { state: "unknown" };
