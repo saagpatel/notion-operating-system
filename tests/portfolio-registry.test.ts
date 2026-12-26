@@ -48,3 +48,30 @@ test("requires a header separator and does not mistake data for headers", () => 
 		),
 	).toBeUndefined();
 });
+
+test("reserves duplicates from a second table with a missing separator", () => {
+	const parsed = parseRegistry(
+		[
+			"| Project | Status |",
+			"|---|---|",
+			"| A | active |",
+			"",
+			"| Project | Status |",
+			"| A | parked |",
+			"| B | active |",
+			"",
+			"| Project | Status |",
+			"|---|---|",
+			"| C | active |",
+		].join("\n"),
+	);
+	expect(parsed.get("A")).toBeUndefined();
+	expect(parsed.get("B")).toBeUndefined();
+	expect(parsed.get("C")?.status).toBe("active");
+	expect(parsed.coverage).toMatchObject({
+		rows: 4,
+		malformed: 2,
+		ambiguous: 1,
+		unique: 1,
+	});
+});

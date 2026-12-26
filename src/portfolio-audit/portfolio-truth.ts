@@ -62,11 +62,13 @@ export function parseRegistry(registryText: string) {
 	let malformed = 0;
 	const blocked = new Set<string>();
 	let boundary = true;
+	let damaged = false;
 	let pending: string[] | undefined;
 	for (const raw of registryText.split("\n")) {
 		const line = raw.trim();
 		if (!line.startsWith("|")) {
 			header = undefined;
+			damaged = false;
 			pending = undefined;
 			boundary = true;
 			continue;
@@ -83,19 +85,23 @@ export function parseRegistry(registryText: string) {
 			continue;
 		}
 		if (pending) {
+			header = pending;
+			pending = undefined;
 			if (
-				cells.length === pending.length &&
+				cells.length === header.length &&
 				cells.every((cell) => /^:?-+:?$/.test(cell))
 			)
-				header = pending;
-			pending = undefined;
-			continue;
+				continue;
+			// A damaged table is not a source of values. Its labels can still
+			// conflict with rows in other sections.
+			damaged = true;
 		}
 		if (!header) continue;
 		const row = Object.fromEntries(
 			header.map((column, i) => [column, cells[i]]),
 		);
 		if (
+			damaged ||
 			!line.trim().endsWith("|") ||
 			!row.Project ||
 			!row.Status ||
