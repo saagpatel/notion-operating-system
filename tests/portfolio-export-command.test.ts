@@ -596,6 +596,35 @@ test("export preserves pages and withholds disputed attention even with incomple
 		});
 		await expect(run()).rejects.toThrow(/changed during/);
 		expect(await readFile(output)).toEqual(stableBlocker);
+		const redacted = [
+			...mentions,
+			{ type: "mention", plain_text: "Untitled", mention: { type: "page" } },
+		];
+		const previewBlock = page(1, "team-alpha", {
+			"Biggest Blocker": {
+				type: "rich_text",
+				id: "block",
+				rich_text: redacted,
+			},
+		});
+		query.mockResolvedValueOnce({ results: [previewBlock], has_more: false });
+		hydrateBlocker.mockResolvedValueOnce(redacted);
+		await expect(run()).rejects.toThrow(
+			/Unverified snapshot blocker reference/,
+		);
+		expect(await readFile(output)).toEqual(stableBlocker);
+		for (let i = 0; i < 2; i++) {
+			query.mockResolvedValueOnce({ results: [previewBlock], has_more: false });
+			hydrateBlocker.mockResolvedValueOnce([...mentions, mentions[0]]);
+			revision.mockResolvedValueOnce({
+				...refreshedBlock,
+				properties: previewBlock.properties,
+			});
+		}
+		await run();
+		expect(
+			JSON.parse(await readFile(output, "utf8")).projects[0].biggest_blocker,
+		).toBe("A".repeat(26));
 		const undated = { ...a, last_edited_time: undefined };
 		for (const results of [[undated], [undated, other]]) {
 			query.mockResolvedValueOnce({ results, has_more: false });

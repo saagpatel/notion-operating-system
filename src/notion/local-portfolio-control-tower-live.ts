@@ -331,10 +331,14 @@ export async function fetchAllPages(
 			)
 				throw fail();
 			if (name === "Biggest Blocker") {
+				let refs = 0;
 				if (
 					cell.type !== "rich_text" ||
 					!Array.isArray(cell.rich_text) ||
-					cell.rich_text.some((item) => !validReference(item))
+					cell.rich_text.some(
+						(item) =>
+							!validReference(item, cappedReference(item) && ++refs > 25),
+					)
 				)
 					throw fail();
 			} else if (name === "Needs Review") {
@@ -656,6 +660,8 @@ export async function fetchAllPages(
 							page.id,
 							blocker.id!,
 						);
+						if (!fullBlocker.every((item) => validReference(item)))
+							throw new Error("Unverified snapshot blocker reference");
 						if (
 							alignPreview(blocker.rich_text!, fullBlocker, blocker.has_more)
 								.length !== blocker.rich_text!.length
