@@ -25,7 +25,15 @@ const baseFields = {
 };
 const projectSchema = {
 	id: "5".repeat(32),
-	properties: { ...baseFields, Name: { id: "title", type: "title" } },
+	properties: {
+		...baseFields,
+		"Build Session Count": {
+			id: "field-0",
+			type: "rollup",
+			rollup: { relation_property_id: "sessions", function: "count" },
+		},
+		Name: { id: "title", type: "title" },
+	},
 };
 function withColumns(...names: string[]) {
 	return {

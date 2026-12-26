@@ -6,7 +6,7 @@ import {
 	buildProjectSnapshot,
 	runExportProjectSnapshotCommand,
 } from "../src/notion/export-project-snapshot.js";
-const schemaDrift = vi.hoisted(() => ({ omit: false }));
+const schemaDrift = vi.hoisted(() => ({ omit: false, relation: "sessions" }));
 const revision = vi.hoisted(() => vi.fn());
 const aggregate = vi.hoisted(() => vi.fn());
 const hydrateBlocker = vi.hoisted(() =>
@@ -36,7 +36,16 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					"Current State": { id: "state", type: "select" },
 					...(schemaDrift.omit
 						? {}
-						: { "Build Session Count": { id: "count", type: "rollup" } }),
+						: {
+								"Build Session Count": {
+									id: "count",
+									type: "rollup",
+									rollup: {
+										relation_property_id: schemaDrift.relation,
+										function: "count",
+									},
+								},
+							}),
 					...{
 						"Needs Review": { type: "checkbox", id: "field-0" },
 						"Portfolio Call": { type: "select", id: "field-1" },
@@ -598,6 +607,29 @@ test("export preserves pages and withholds disputed attention even with incomple
 		).toBe(37);
 		expect(aggregate).toHaveBeenCalledWith(many.id, "count");
 		const previousCount = await readFile(output);
+		schemaDrift.relation = "other";
+		try {
+			await expect(run()).rejects.toThrow(/count relation/);
+		} finally {
+			schemaDrift.relation = "sessions";
+		}
+		expect(await readFile(output)).toEqual(previousCount);
+		for (const [relation, total] of [
+			[sessions(2), 7],
+			[sessions(25, true), 25],
+			[sessions(25, true), 3],
+		] as const) {
+			const wrong = counted({
+				type: "number",
+				number: total,
+				function: "count",
+			});
+			wrong.properties["Build Sessions"] = relation;
+			query.mockResolvedValueOnce({ results: [wrong], has_more: false });
+			aggregate.mockResolvedValueOnce(total);
+			await expect(run()).rejects.toThrow(/Contradictory snapshot count/);
+			expect(await readFile(output)).toEqual(previousCount);
+		}
 		const empty = page(1, "team-alpha", {
 			"Biggest Blocker": {
 				type: "rich_text",

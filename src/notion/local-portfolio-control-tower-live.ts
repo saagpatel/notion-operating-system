@@ -68,7 +68,14 @@ export interface FetchAllPagesOptions {
 	exactProjectIdentity?: boolean;
 	projectSchema?: {
 		id: string;
-		properties: Record<string, { type: string; id?: string }>;
+		properties: Record<
+			string,
+			{
+				type: string;
+				id?: string;
+				rollup?: { relation_property_id?: string; function?: string };
+			}
+		>;
 	};
 	retainPartialSelectors?: boolean;
 	snapshotOnly?: boolean;
@@ -253,6 +260,7 @@ export async function fetchAllPages(
 	if (options.snapshotOnly) {
 		for (const [name, type] of Object.entries({
 			"Build Session Count": "rollup",
+			"Build Sessions": "relation",
 			"Needs Review": "checkbox",
 			"Current State": "select",
 			"Portfolio Call": "select",
@@ -272,6 +280,13 @@ export async function fetchAllPages(
 			)
 				throw new Error("Missing snapshot column: " + name);
 		}
+		const config = schema?.properties["Build Session Count"]?.rollup;
+		if (
+			config?.function !== "count" ||
+			!config.relation_property_id ||
+			config.relation_property_id !== schema?.properties["Build Sessions"]?.id
+		)
+			throw new Error("Unverified snapshot count relation");
 	}
 	function verifySnapshotFields(input: unknown) {
 		if (!options.snapshotOnly) return;
@@ -640,20 +655,24 @@ export async function fetchAllPages(
 				const ids = sessions?.relation?.map?.((r) =>
 					normalizedReferenceId(r?.id),
 				);
-				const needsCount =
+				if (
 					rollup &&
 					!(
 						sessions?.type === "relation" &&
 						matchesColumn(fields, "Build Sessions", sessions) &&
-						sessions.has_more === false &&
+						typeof sessions.has_more === "boolean" &&
 						Array.isArray(ids) &&
 						ids.length <= 25 &&
 						ids.every(Boolean) &&
 						new Set(ids).size === ids.length &&
-						ids.length === rollup.rollup?.number &&
 						!("unsupported" in sessions) &&
 						!("incomplete" in sessions)
-					);
+					)
+				)
+					throw new Error("Unverified snapshot count relation");
+				const needsCount =
+					rollup &&
+					(sessions?.has_more || ids?.length !== rollup.rollup?.number);
 				if (
 					needsCount &&
 					(!page.id || !snapshotRevision(page.last_edited_time))
@@ -684,6 +703,15 @@ export async function fetchAllPages(
 					const aggregate = needsCount
 						? await client.retrieveRollupCount(page.id, rollup.id!)
 						: undefined;
+					if (
+						needsCount &&
+						(aggregate === undefined ||
+							!ids ||
+							(sessions?.has_more
+								? aggregate <= ids.length
+								: aggregate !== ids.length))
+					)
+						throw new Error("Contradictory snapshot count");
 					const complete = needsTitle
 						? await client.retrieveFullTitle(page.id, title.id)
 						: undefined;
