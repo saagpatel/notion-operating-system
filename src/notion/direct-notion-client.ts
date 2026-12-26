@@ -709,6 +709,25 @@ function continuationMatches(
 		return false;
 	}
 }
+function propertyList(response: object) {
+	const list = response as { type?: unknown; object?: unknown };
+	return (
+		(list.type === undefined || list.type === "property_item") &&
+		(list.object === undefined || list.object === "list") &&
+		Object.keys(response).every((key) =>
+			[
+				"type",
+				"object",
+				"property_item",
+				"results",
+				"has_more",
+				"next_cursor",
+				"request_id",
+				"request_status",
+			].includes(key),
+		)
+	);
+}
 function exclusiveItem(item: object, type: string) {
 	return Object.keys(item).every((key) =>
 		["object", "id", "type", "request_status", "next_url", type].includes(key),
@@ -752,6 +771,7 @@ export class PageIdentityReader {
 			}>(path + "?" + params.toString());
 			const prop = page.property_item;
 			if (
+				!propertyList(page) ||
 				marked(page) ||
 				markedPayload(prop) ||
 				marked(page.request_status) ||
@@ -835,6 +855,7 @@ export class PageIdentityReader {
 			if (
 				!Array.isArray(response.results) ||
 				typeof response.has_more !== "boolean" ||
+				!propertyList(response) ||
 				marked(response) ||
 				incompleteEnvelope(item) ||
 				marked(response.request_status) ||
@@ -987,6 +1008,7 @@ export class PageIdentityReader {
 			);
 			if (
 				!Array.isArray(response.results) ||
+				!propertyList(response) ||
 				incompleteEnvelope(response) ||
 				markedPayload(response.property_item) ||
 				response.property_item?.type !== field ||

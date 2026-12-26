@@ -51,6 +51,17 @@ export const SafeDefaultsSchema = z
 	});
 
 export const SchemaSnapshotPropertySchema = z.object({
+	id: z.string().optional(),
+	relation: z.object({ data_source_id: z.string().optional() }).optional(),
+	rollup: z
+		.object({
+			relation_property_id: z.string().optional(),
+			rollup_property_id: z.string().optional(),
+			function: z.string().optional(),
+		})
+		.optional(),
+	unsupported: z.boolean().optional(),
+	incomplete: z.boolean().optional(),
 	name: z.string(),
 	type: z.string(),
 	writable: z.boolean(),
