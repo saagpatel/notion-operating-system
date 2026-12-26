@@ -48,6 +48,15 @@ function exactPage(page: DataSourcePageRef): DataSourcePageRef {
 	return page;
 }
 // A partial title may veto possible namesakes, never authorize a match.
+export function cappedReference(item?: {
+	type?: string;
+	mention?: { type?: string };
+}) {
+	return (
+		item?.type === "mention" &&
+		(item.mention?.type === "user" || item.mention?.type === "page")
+	);
+}
 function partialTitle(page: DataSourcePageRef): string | undefined {
 	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title") continue;
@@ -61,7 +70,7 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 		let prefix = "";
 		let mentions = 0;
 		for (const fragment of cell.title) {
-			if (fragment?.type === "mention" && ++mentions > 25) return prefix;
+			if (cappedReference(fragment) && ++mentions > 25) return prefix;
 			if (typeof fragment?.plain_text !== "string") return prefix;
 			prefix += fragment.plain_text;
 		}
@@ -91,7 +100,7 @@ export function selectorText(
 	let text = "";
 	let mentions = 0;
 	for (const fragment of cell.rich_text) {
-		if (fragment?.type === "mention" && ++mentions > 25)
+		if (cappedReference(fragment) && ++mentions > 25)
 			return { complete: false, text };
 		if (typeof fragment?.plain_text !== "string")
 			return { complete: false, text };

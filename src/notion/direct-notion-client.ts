@@ -202,7 +202,9 @@ export class DirectNotionClient implements NotionApi {
 	public async retrieveFullTitle(
 		pageId: string,
 		propertyId: string,
-	): Promise<Array<{ plain_text: string; type?: string }>> {
+	): Promise<
+		Array<{ plain_text: string; type?: string; mention?: { type?: string } }>
+	> {
 		const first = await this.readTitleItems(pageId, propertyId);
 		if (
 			JSON.stringify(first) !==
@@ -214,14 +216,22 @@ export class DirectNotionClient implements NotionApi {
 	private async readTitleItems(pageId: string, propertyId: string) {
 		const seen = new Set<string>();
 		let cursor: string | undefined;
-		const title: Array<{ plain_text: string; type?: string }> = [];
+		const title: Array<{
+			plain_text: string;
+			type?: string;
+			mention?: { type?: string };
+		}> = [];
 		do {
 			const params = new URLSearchParams({ page_size: "100" });
 			if (cursor) params.set("start_cursor", cursor);
 			const response = await this.http.requestJson<{
 				results?: Array<{
 					type?: string;
-					title?: { plain_text?: string; type?: string };
+					title?: {
+						plain_text?: string;
+						type?: string;
+						mention?: { type?: string };
+					};
 				}>;
 				has_more?: boolean;
 				next_cursor?: string | null;
@@ -247,6 +257,9 @@ export class DirectNotionClient implements NotionApi {
 					throw new Error("Invalid project title fragment");
 				title.push({
 					plain_text: item.title.plain_text,
+					...(item.title.mention?.type
+						? { mention: { type: item.title.mention.type } }
+						: {}),
 					...(item.title.type ? { type: item.title.type } : {}),
 				});
 			}

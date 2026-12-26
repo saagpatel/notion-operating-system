@@ -1,4 +1,7 @@
-import { selectorText } from "../portfolio-audit/portfolio-truth.js";
+import {
+	cappedReference,
+	selectorText,
+} from "../portfolio-audit/portfolio-truth.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Client } from "@notionhq/client";
 import { normalizeNotionId } from "../utils/notion-id.js";
@@ -13,8 +16,16 @@ export interface NotionPageProperty {
 	id?: string;
 	type: string;
 	has_more?: boolean;
-	title?: Array<{ plain_text?: string; type?: string }>;
-	rich_text?: Array<{ plain_text?: string; type?: string }>;
+	title?: Array<{
+		plain_text?: string;
+		type?: string;
+		mention?: { type?: string };
+	}>;
+	rich_text?: Array<{
+		plain_text?: string;
+		type?: string;
+		mention?: { type?: string };
+	}>;
 	select?: { name?: string | null } | null;
 	status?: { name?: string | null } | null;
 	multi_select?: Array<{ name?: string }>;
@@ -258,12 +269,17 @@ export async function fetchAllPages(
 					let mentions = 0;
 					for (const [i, item] of title.title.entries()) {
 						const resolved = complete[i];
-						if (!resolved || resolved.type !== item.type)
+						if (
+							!resolved ||
+							resolved.type !== item.type ||
+							resolved.mention?.type !== item.mention?.type
+						)
 							throw new Error("Inconsistent project title");
 						const placeholder =
-							item.type === "mention" &&
+							cappedReference(item) &&
 							++mentions > 25 &&
-							["Anonymous", "Untitled"].includes(item.plain_text ?? "");
+							item.plain_text ===
+								(item.mention?.type === "user" ? "Anonymous" : "Untitled");
 						if (!placeholder && resolved.plain_text !== item.plain_text)
 							throw new Error("Inconsistent project title");
 					}
@@ -288,16 +304,18 @@ export async function fetchAllPages(
 						!Array.isArray(title.title) ||
 						title.title.length >= 25 ||
 						(!options.retainPartialSelectors &&
-							["Local Path", "Project Key"].some((name) => {
-								const field = (
-									page.properties as
-										Record<string, NotionPageProperty> | undefined
-								)?.[name];
-								return (
-									field &&
-									(field.has_more || (field.rich_text?.length ?? 0) >= 25)
-								);
-							})) ||
+							(["Local Path", "Project Key"] as const).some(
+								(name) =>
+									!selectorText(
+										{
+											properties: page.properties as Record<
+												string,
+												NotionPageProperty
+											>,
+										},
+										name,
+									).complete,
+							)) ||
 						title.title.some((item) => typeof item?.plain_text !== "string"))
 				)
 					throw new Error("Unreadable project identity");
@@ -639,6 +657,6 @@ function titleEvidence(input: unknown) {
 	return [
 		cell.id,
 		cell.has_more ?? false,
-		cell.title.map((item) => [item.type, item.plain_text]),
+		cell.title.map((item) => [item.type, item.mention?.type, item.plain_text]),
 	];
 }

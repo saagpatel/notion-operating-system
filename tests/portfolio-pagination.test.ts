@@ -41,6 +41,24 @@ test("requires complete project enumeration and preserves exact names", async ()
 		.mockResolvedValueOnce({ results: [page], has_more: false });
 	request.mockResolvedValueOnce({ results: [page], has_more: false });
 	expect((await read())[0]?.title).toBe("Alpha ");
+	const broken = {
+		...page,
+		properties: {
+			...page.properties,
+			"Project Key": { type: "rich_text", rich_text: [{ type: "text" }] },
+		},
+	};
+	request.mockResolvedValueOnce({ results: [broken], has_more: false });
+	await expect(read()).rejects.toThrow(/Unreadable/);
+	request.mockResolvedValueOnce({ results: [broken], has_more: false });
+	expect(
+		await fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"source",
+			"Name",
+			{ exactProjectIdentity: true, retainPartialSelectors: true },
+		),
+	).toHaveLength(1);
 	const capped = Array.from({ length: 25 }, (_, i) => ({
 		plain_text: i === 0 ? "Alpha" : "",
 	}));
@@ -156,6 +174,38 @@ test("an explicit continuation requires additional fragments and stable sibling 
 	await expect(read()).rejects.toThrow(/Incomplete project title/);
 	hydrate.mockResolvedValue([{ plain_text: "Alpha" }, { plain_text: " beta" }]);
 	expect((await read())[0]?.title).toBe("Alpha beta");
+	revision.mockResolvedValueOnce({
+		id: page.id,
+		lastEditedTime: page.last_edited_time,
+		properties: {
+			...page.properties,
+			"Project Key": {
+				type: "rich_text",
+				rich_text: [{ plain_text: "changed" }],
+			},
+		},
+	});
+	await expect(read()).rejects.toThrow(/changed during/);
+	const mixed = Array.from({ length: 26 }, (_, i) => ({
+		type: "mention",
+		mention: { type: i === 25 ? "user" : "date" },
+		plain_text: i === 25 ? "Anonymous" : "date",
+	}));
+	const properties = { Name: { type: "title", id: "title", title: mixed } };
+	query.mockResolvedValueOnce({
+		results: [{ ...page, properties }],
+		has_more: false,
+	});
+	revision.mockResolvedValueOnce({
+		id: page.id,
+		lastEditedTime: page.last_edited_time,
+		properties,
+	});
+	hydrate.mockResolvedValueOnce(
+		mixed.map((m, i) => (i === 25 ? { ...m, plain_text: "changed" } : m)),
+	);
+	await expect(read()).rejects.toThrow(/Inconsistent project title/);
+
 	query
 		.mockResolvedValueOnce({ results: [page], has_more: false })
 		.mockResolvedValueOnce({ results: [], has_more: false });
