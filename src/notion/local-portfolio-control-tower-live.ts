@@ -107,12 +107,28 @@ export async function ensureLocalPortfolioControlTowerSchema(
 	});
 }
 
+function projectParent(value: unknown, source: string) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const parent = value as Record<string, unknown>;
+	return (
+		Object.keys(parent).every((k) =>
+			["type", "data_source_id", "database_id"].includes(k),
+		) &&
+		(parent.type === undefined || parent.type === "data_source_id") &&
+		typeof parent.data_source_id === "string" &&
+		!!normalizedReferenceId(source) &&
+		normalizedReferenceId(parent.data_source_id) ===
+			normalizedReferenceId(source)
+	);
+}
+
 export async function fetchAllPages(
 	client: Client | DirectNotionClient,
 	dataSourceId: string,
 	titlePropertyName: string,
-	options: FetchAllPagesOptions = {},
+	input: FetchAllPagesOptions = {},
 ): Promise<DataSourcePageRef[]> {
+	const options = structuredClone(input);
 	if (
 		options.exactProjectIdentity &&
 		(options.filter !== undefined || options.maxResults !== undefined)
@@ -252,16 +268,8 @@ export async function fetchAllPages(
 						page.in_trash !== page.archived
 					)
 						throw new Error("Conflicting project lifecycle flags");
-					const parent = (
-						raw as { parent?: { type?: string; data_source_id?: string } }
-					).parent;
-					if (
-						parent !== undefined &&
-						(!parent?.data_source_id ||
-							(parent.type !== undefined && parent.type !== "data_source_id") ||
-							normalizeNotionId(parent.data_source_id) !==
-								normalizeNotionId(dataSourceId))
-					)
+					const parent = (raw as { parent?: unknown }).parent;
+					if (parent !== undefined && !projectParent(parent, dataSourceId))
 						throw new Error("Wrong project parent");
 					if (page.archived === undefined && page.in_trash === undefined)
 						throw new Error("Missing project lifecycle flag");
@@ -293,6 +301,8 @@ export async function fetchAllPages(
 					const refreshed = await client.retrievePageState(page.id);
 					if (
 						!normalizedReferenceId(refreshed.id) ||
+						(refreshed.rawParent !== undefined &&
+							!projectParent(refreshed.rawParent, dataSourceId)) ||
 						!normalizedReferenceId(refreshed.parentDataSourceId) ||
 						normalizedReferenceId(refreshed.parentDataSourceId) !==
 							normalizedReferenceId(dataSourceId) ||
@@ -407,6 +417,7 @@ export async function fetchAllPages(
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [preview, verified]);
 				if (
+					!options.exactProjectIdentity &&
 					options.maxResults !== undefined &&
 					pages.length >= options.maxResults
 				) {
@@ -424,7 +435,15 @@ export async function fetchAllPages(
 			for (const name of ["Local Path", "Project Key"] as const) {
 				if (!columns.has(name)) continue;
 				for (const page of pages) {
-					if (Object.hasOwn(page.properties, name)) continue;
+					if (Object.hasOwn(page.properties, name)) {
+						if (
+							!Object.hasOwn(schema!.properties, name) ||
+							schema!.properties[name]?.type === page.properties[name]?.type
+						)
+							continue;
+						if (!options.retainPartialSelectors)
+							throw new Error("Project selector schema mismatch");
+					}
 					if (!options.retainPartialSelectors)
 						throw new Error("Missing project selector cell");
 					page.properties = { ...page.properties, [name]: { type: "missing" } };
