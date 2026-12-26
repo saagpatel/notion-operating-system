@@ -223,6 +223,17 @@ test("property items reject missing destinations and invalid date ranges", async
 	});
 	for (const fragment of [
 		date("not-a-date"),
+		date("2026-01-01T00:00:00.000002Z", "2026-01-01T00:00:00.000001Z"),
+		...[
+			"ftp://www.notion.so/" + "1".repeat(32),
+			"https://www.notion.so/" + "2".repeat(32) + "?p=a-" + "1".repeat(32),
+			"notion://example.invalid/" + "1".repeat(32),
+		].map((href) => ({
+			type: "mention",
+			plain_text: "A",
+			href,
+			mention: { type: "page", page: { id: "1".repeat(32) } },
+		})),
 		date("2026-02-29"),
 		date("2026-01-01", "bad"),
 		date("2026-01-01", "2025-12-31"),
@@ -234,11 +245,18 @@ test("property items reject missing destinations and invalid date ranges", async
 			mention: { type: "page", page: { id: "1".repeat(32) } },
 		},
 	]) {
-		requestJson.mockResolvedValueOnce(wrap(fragment));
-		await expect(read()).rejects.toThrow();
+		requestJson.mockReset().mockResolvedValue(wrap(fragment));
+		await expect(read()).rejects.toThrow(/Unsupported project title fragment/);
+		expect(requestJson).toHaveBeenCalledTimes(1);
 	}
 	for (const fragment of [
 		date("2024-02-29"),
+		{
+			type: "mention",
+			plain_text: "A",
+			href: "https://www.notion.so/" + "2".repeat(32) + "?p=" + "1".repeat(32),
+			mention: { type: "page", page: { id: "1".repeat(32) } },
+		},
 		date("2026-01-01T12:30:00.000-08:00", "2026-01-01T21:00:00Z"),
 		date("2026-01-01T12:00:00", undefined, "America/Los_Angeles"),
 		{ type: "equation", plain_text: "a", equation: { expression: "a" } },
