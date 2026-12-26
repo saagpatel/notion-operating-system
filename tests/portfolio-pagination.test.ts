@@ -1,6 +1,10 @@
 import { DirectNotionClient } from "../src/notion/direct-notion-client.js";
 import { expect, test, vi } from "vitest";
 import { fetchAllPages } from "../src/notion/local-portfolio-control-tower-live.js";
+const projectSchema = {
+	id: "5".repeat(32),
+	properties: { Name: { type: "title" } },
+};
 test("requires complete project enumeration and preserves exact names", async () => {
 	const request = vi.fn();
 	const read = () =>
@@ -8,7 +12,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			"5".repeat(32),
 			"Name",
-			{ exactProjectIdentity: true },
+			{ exactProjectIdentity: true, projectSchema },
 		);
 	for (const response of [
 		{ results: [], has_more: true },
@@ -32,6 +36,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 	request.mockResolvedValueOnce(part).mockResolvedValueOnce(part);
 	await expect(read()).rejects.toThrow(/pagination/);
 	const page = {
+		in_trash: false,
 		id: "0123456789ab4def8123456789abcdef",
 		url: "",
 		properties: { Name: { type: "title", title: [{ plain_text: "Alpha " }] } },
@@ -56,7 +61,11 @@ test("requires complete project enumeration and preserves exact names", async ()
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			"5".repeat(32),
 			"Name",
-			{ exactProjectIdentity: true, retainPartialSelectors: true },
+			{
+				exactProjectIdentity: true,
+				projectSchema,
+				retainPartialSelectors: true,
+			},
 		),
 	).toHaveLength(1);
 	const capped = Array.from({ length: 25 }, (_, i) => ({
@@ -78,6 +87,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 	}
 	const moved = {
 		...page,
+		in_trash: false,
 		id: "01234567-89AB-4DEF-8123-456789ABCDEF",
 		properties: { Name: { type: "title", title: [{ plain_text: "Beta" }] } },
 	};
@@ -97,6 +107,7 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		DirectNotionClient.prototype,
 	) as DirectNotionClient;
 	const page = {
+		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
 		properties: {
@@ -125,6 +136,7 @@ test("an explicit continuation requires additional fragments and stable sibling 
 	const read = () =>
 		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
+			projectSchema,
 			retainPartialSelectors: true,
 		});
 	await expect(read()).rejects.toThrow(/Incomplete project title/);
@@ -146,12 +158,20 @@ test("an explicit continuation requires additional fragments and stable sibling 
 	await expect(read()).rejects.toThrow(/changed during/);
 	for (const flag of ["in_trash", "archived"]) {
 		query.mockResolvedValueOnce({
-			results: [{ ...page, [flag]: "false" }],
+			results: [
+				{
+					...page,
+					in_trash: flag === "archived" ? true : false,
+					[flag]: "false",
+				},
+			],
 			has_more: false,
 		});
 		await expect(read()).rejects.toThrow(/lifecycle/);
 		query.mockResolvedValueOnce({
-			results: [{ ...page, [flag]: true }],
+			results: [
+				{ ...page, in_trash: flag === "archived" ? true : false, [flag]: true },
+			],
 			has_more: false,
 		});
 		expect(await read()).toEqual([]);
@@ -229,6 +249,7 @@ test("hydration respects explicit completion and concrete reference targets", as
 				title: conflict === "complete" ? prefix : [...prefix, preview],
 			};
 			const page = {
+				in_trash: false,
 				id: "3".repeat(32),
 				last_edited_time: "2026-01-01",
 				properties: { Name },
@@ -254,6 +275,7 @@ test("hydration respects explicit completion and concrete reference targets", as
 			});
 			const read = fetchAllPages(client, "5".repeat(32), "Name", {
 				exactProjectIdentity: true,
+				projectSchema,
 				retainPartialSelectors: true,
 			});
 			if (conflict === "ok")
@@ -271,6 +293,7 @@ test("hydrated mention targets are mandatory and stable across inventory reads",
 		plain_text: "a",
 	}));
 	const page = {
+		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
 		properties: {
@@ -297,6 +320,7 @@ test("hydrated mention targets are mandatory and stable across inventory reads",
 	const read = () =>
 		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
+			projectSchema,
 			retainPartialSelectors: true,
 		});
 	hydrate.mockResolvedValue([...prefix, mention()]);
@@ -330,6 +354,7 @@ test("rejects unexplained suffixes and missing references before the cap", async
 								: ref(),
 						];
 		const page = {
+			in_trash: false,
 			id: "3".repeat(32),
 			last_edited_time: "2026-01-01",
 			properties: { Name: { id: "title", type: "title", title } },
@@ -352,6 +377,7 @@ test("rejects unexplained suffixes and missing references before the cap", async
 		});
 		const result = fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
+			projectSchema,
 			retainPartialSelectors: true,
 		});
 		if (kind === "placeholder")
@@ -365,6 +391,7 @@ test("compares ordered selector references across paginated scans", async () => 
 			const request = vi.fn();
 			for (const id of ["1", "2"]) {
 				const page = {
+					in_trash: false,
 					id: "3".repeat(32),
 					properties: {
 						Name: { type: "title", title: [{ plain_text: "Alpha" }] },
@@ -393,7 +420,7 @@ test("compares ordered selector references across paginated scans", async () => 
 					{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 					"5".repeat(32),
 					"Name",
-					{ exactProjectIdentity: true },
+					{ exactProjectIdentity: true, projectSchema },
 				),
 			).rejects.toThrow(/inventory changed/);
 		}
@@ -405,6 +432,7 @@ test("compares link targets even when project labels match", async () => {
 		"https://example.invalid/b",
 	]) {
 		const page = {
+			in_trash: false,
 			id: "3".repeat(32),
 			properties: {
 				Name: {
@@ -433,7 +461,7 @@ test("compares link targets even when project labels match", async () => {
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			"5".repeat(32),
 			"Name",
-			{ exactProjectIdentity: true },
+			{ exactProjectIdentity: true, projectSchema },
 		),
 	).rejects.toThrow(/inventory changed/);
 });
@@ -441,6 +469,7 @@ test("a filtered namesake cannot establish uniqueness", async () => {
 	const request = vi.fn().mockResolvedValue({
 		results: [
 			{
+				in_trash: false,
 				id: "1".repeat(32),
 				properties: {
 					Name: { type: "title", title: [{ plain_text: "Alpha" }] },
@@ -456,6 +485,7 @@ test("a filtered namesake cannot establish uniqueness", async () => {
 			"Name",
 			{
 				exactProjectIdentity: true,
+				projectSchema,
 				filter: { property: "Active", checkbox: { equals: true } },
 			},
 		),
@@ -467,6 +497,7 @@ test("keeps date selectors and withholds capped reference claims without droppin
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	const rich = (rich_text: unknown[]) => ({ type: "rich_text", rich_text });
 	const page = {
+		in_trash: false,
 		id: "3".repeat(32),
 		properties: {
 			Name: { type: "title", title: [{ plain_text: "Alpha" }] },
@@ -496,7 +527,7 @@ test("keeps date selectors and withholds capped reference claims without droppin
 		{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 		"5".repeat(32),
 		"Name",
-		{ exactProjectIdentity: true, retainPartialSelectors: true },
+		{ exactProjectIdentity: true, projectSchema, retainPartialSelectors: true },
 	);
 	expect(selectorText(row!, "Local Path")).toEqual({
 		complete: true,
@@ -518,6 +549,7 @@ test("rejects disagreement between inline and hydrated dates with identical labe
 		mention: { type: "date", date: { start } },
 	});
 	const page = {
+		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
 		properties: {
@@ -546,6 +578,7 @@ test("rejects disagreement between inline and hydrated dates with identical labe
 	await expect(
 		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
+			projectSchema,
 			retainPartialSelectors: true,
 		}),
 	).rejects.toThrow(/Inconsistent/);
@@ -557,7 +590,11 @@ test("preserves preview selectors and neighboring pages while checking target UR
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			"5".repeat(32),
 			"Name",
-			{ exactProjectIdentity: true, retainPartialSelectors: true },
+			{
+				exactProjectIdentity: true,
+				projectSchema,
+				retainPartialSelectors: true,
+			},
 		);
 	for (const url of ["a", "a", "a", "b"]) {
 		const Name = { type: "title", title: [{ plain_text: "Alpha" }] };
@@ -573,6 +610,7 @@ test("preserves preview selectors and neighboring pages while checking target UR
 			.mockResolvedValueOnce({
 				results: [
 					{
+						in_trash: false,
 						id: "1".repeat(32),
 						properties: {
 							Name,
@@ -586,6 +624,7 @@ test("preserves preview selectors and neighboring pages while checking target UR
 			.mockResolvedValueOnce({
 				results: [
 					{
+						in_trash: false,
 						id: "2".repeat(32),
 						properties: {
 							Name: { type: "title", title: [{ plain_text: "Beta" }] },
@@ -609,6 +648,7 @@ test("only omitted post-cap references explain additional fragments", async () =
 	};
 	const refs = Array.from({ length: 25 }, () => ref);
 	const page = {
+		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
 		properties: {
@@ -636,6 +676,7 @@ test("only omitted post-cap references explain additional fragments", async () =
 	const read = () =>
 		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
+			projectSchema,
 			retainPartialSelectors: true,
 		});
 	expect((await read())[0]?.title).toBe("A".repeat(26) + "!");
@@ -665,6 +706,7 @@ test("incomplete preview and date references cannot authorize an identity", asyn
 		expect(selectorText({ properties }, "Local Path").complete).toBe(false);
 		for (const hydrated of [true, false]) {
 			const page = {
+				in_trash: false,
 				id: "1".repeat(32),
 				last_edited_time: "2026-01-01",
 				properties: {
@@ -693,6 +735,7 @@ test("incomplete preview and date references cannot authorize an identity", asyn
 			await expect(
 				fetchAllPages(client, "5".repeat(32), "Name", {
 					exactProjectIdentity: true,
+					projectSchema,
 					retainPartialSelectors: true,
 				}),
 			).rejects.toThrow(/target/);
@@ -704,6 +747,7 @@ test("contradictory link metadata cannot agree across scans", async () => {
 	const href = "https://example.invalid/";
 	for (const link of [null, { url: href }]) {
 		const page = {
+			in_trash: false,
 			id: "3".repeat(32),
 			properties: {
 				Name: {
@@ -725,7 +769,7 @@ test("contradictory link metadata cannot agree across scans", async () => {
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			"5".repeat(32),
 			"Name",
-			{ exactProjectIdentity: true },
+			{ exactProjectIdentity: true, projectSchema },
 		),
 	).rejects.toThrow(/Inconsistent/);
 });
@@ -738,7 +782,11 @@ test("only supported inline fragments can supply exact labels and selectors", as
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			"5".repeat(32),
 			"Name",
-			{ exactProjectIdentity: true, retainPartialSelectors: true },
+			{
+				exactProjectIdentity: true,
+				projectSchema,
+				retainPartialSelectors: true,
+			},
 		);
 	const emoji = (id: string) => ({
 		type: "mention",
@@ -746,6 +794,7 @@ test("only supported inline fragments can supply exact labels and selectors", as
 		plain_text: "Alpha",
 	});
 	const page = (fragment: unknown) => ({
+		in_trash: false,
 		id: "3".repeat(32),
 		properties: {
 			Name: { type: "title", title: [fragment] },
@@ -768,6 +817,7 @@ test("only supported inline fragments can supply exact labels and selectors", as
 						...page(fragment).properties,
 						Name: { type: "title", title: [{ plain_text: "A" }] },
 					},
+					in_trash: false,
 					id: "3".repeat(32),
 				},
 			],
@@ -812,6 +862,7 @@ test("rejects an incomplete or contradictory refreshed preview before publishing
 	};
 	const Name = { type: "title", id: "title", title: [first], has_more: true };
 	const page = {
+		in_trash: false,
 		id: "1".repeat(32),
 		properties: { Name },
 		last_edited_time: "2026-01-01",
@@ -838,6 +889,7 @@ test("rejects an incomplete or contradictory refreshed preview before publishing
 		await expect(
 			fetchAllPages(client, "5".repeat(32), "Name", {
 				exactProjectIdentity: true,
+				projectSchema,
 				retainPartialSelectors: true,
 			}),
 		).rejects.toThrow(/Inconsistent/);
@@ -878,6 +930,7 @@ test("the property endpoint and inventory share rich text validation", async () 
 		})),
 	];
 	const page = {
+		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
 		properties: { Name: { type: "title", id: "title", title } },
@@ -903,6 +956,7 @@ test("the property endpoint and inventory share rich text validation", async () 
 	const read = () =>
 		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
+			projectSchema,
 		});
 	expect((await read())[0]?.title).toBe("A".repeat(25));
 	expect(requestJson).toHaveBeenCalledTimes(4);
@@ -948,6 +1002,7 @@ test("an equation with conflicting text in the refreshed preview is rejected", a
 	};
 	const Name = { id: "title", type: "title", title: [first], has_more: true };
 	const page = {
+		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
 		properties: { Name },
@@ -968,6 +1023,7 @@ test("an equation with conflicting text in the refreshed preview is rejected", a
 	await expect(
 		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
+			projectSchema,
 		}),
 	).rejects.toThrow(/Inconsistent/);
 });
@@ -1004,7 +1060,7 @@ test("conflicting mention destinations never supply a selector or title", async 
 		};
 		expect(selectorText({ properties }, "Project Key").complete).toBe(false);
 		request.mockResolvedValueOnce({
-			results: [{ id: "1".repeat(32), properties }],
+			results: [{ in_trash: false, id: "1".repeat(32), properties }],
 			has_more: false,
 		});
 		await expect(
@@ -1012,7 +1068,11 @@ test("conflicting mention destinations never supply a selector or title", async 
 				{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 				"5".repeat(32),
 				"Name",
-				{ exactProjectIdentity: true, retainPartialSelectors: true },
+				{
+					exactProjectIdentity: true,
+					projectSchema,
+					retainPartialSelectors: true,
+				},
 			),
 		).rejects.toThrow(/Inconsistent/);
 	}
@@ -1053,14 +1113,14 @@ test("equations and Notion destinations agree with the asserted identity", async
 		};
 		expect(selectorText({ properties }, "Project Key").complete).toBe(valid);
 		request.mockResolvedValueOnce({
-			results: [{ id: "1".repeat(32), properties }],
+			results: [{ in_trash: false, id: "1".repeat(32), properties }],
 			has_more: false,
 		});
 		const read = fetchAllPages(
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			"5".repeat(32),
 			"Name",
-			{ exactProjectIdentity: true },
+			{ exactProjectIdentity: true, projectSchema },
 		);
 		if (valid) expect(await read).toHaveLength(1);
 		else await expect(read).rejects.toThrow(/Inconsistent/);
@@ -1077,6 +1137,7 @@ test("aligns retained placeholders with omitted references without losing traili
 	});
 	const refs = Array.from({ length: 25 }, () => ref("1".repeat(32)));
 	const page = {
+		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
 		properties: {
@@ -1109,6 +1170,7 @@ test("aligns retained placeholders with omitted references without losing traili
 	const read = () =>
 		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
+			projectSchema,
 		});
 	expect((await read())[0]?.title).toBe("A".repeat(27) + "!");
 	hydrate.mockResolvedValueOnce([
@@ -1129,10 +1191,10 @@ test("withholds missing cells in known columns and refuses contradictory lifecyc
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			source,
 			"Name",
-			{ exactProjectIdentity: true, retainPartialSelectors },
+			{ exactProjectIdentity: true, projectSchema, retainPartialSelectors },
 		);
 	const Name = { type: "title", title: [{ plain_text: "Twin" }] };
-	const a = { id: "1".repeat(32), properties: { Name } };
+	const a = { in_trash: false, id: "1".repeat(32), properties: { Name } };
 	const b = { ...a, id: "2".repeat(32) };
 	request.mockResolvedValueOnce({
 		has_more: false,
@@ -1210,6 +1272,7 @@ test("a final refresh cannot certify a moved or trashed project", async () => {
 		});
 		const run = fetchAllPages(client, source, "Name", {
 			exactProjectIdentity: true,
+			projectSchema,
 		});
 		if (Object.keys(change).length)
 			await expect(run).rejects.toThrow(/changed during/);
@@ -1227,7 +1290,13 @@ test("SDK and direct transports share pagination and page membership checks", as
 	const page = {
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
-		properties: { Name: { id: "title", type: "title", title } },
+		properties: {
+			Name: {
+				id: "title",
+				type: "title",
+				title: title.map(({ plain_text }) => ({ plain_text })),
+			},
+		},
 		parent: { type: "data_source_id", data_source_id: source },
 		in_trash: false,
 	};
@@ -1252,7 +1321,7 @@ test("SDK and direct transports share pagination and page membership checks", as
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			source,
 			"Name",
-			{ exactProjectIdentity: true },
+			{ exactProjectIdentity: true, projectSchema },
 		);
 	expect((await run())[0]?.title).toBe("A".repeat(25));
 	expect(request).toHaveBeenCalledTimes(12);
@@ -1276,7 +1345,7 @@ test("trashed pages can establish a known selector column", async () => {
 	const request = vi.fn().mockResolvedValue({
 		has_more: false,
 		results: [
-			{ id: "1".repeat(32), properties: { Name } },
+			{ in_trash: false, id: "1".repeat(32), properties: { Name } },
 			{
 				id: "2".repeat(32),
 				in_trash: true,
@@ -1292,7 +1361,7 @@ test("trashed pages can establish a known selector column", async () => {
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
 			"5".repeat(32),
 			"Name",
-			{ exactProjectIdentity: true, retainPartialSelectors },
+			{ exactProjectIdentity: true, projectSchema, retainPartialSelectors },
 		);
 	await expect(run(false)).rejects.toThrow(/Missing project selector/);
 	const { selectorText } =
@@ -1301,4 +1370,40 @@ test("trashed pages can establish a known selector column", async () => {
 		complete: false,
 		text: "",
 	});
+});
+test("schema distinguishes omitted selectors and rejects unknown lifecycle", async () => {
+	const page = {
+		id: "1".repeat(32),
+		properties: { Name: { type: "title", title: [{ plain_text: "Alpha" }] } },
+	};
+	const client = Object.assign(Object.create(DirectNotionClient.prototype), {
+		queryDataSourcePages: vi.fn(),
+		retrievePageState: vi.fn().mockResolvedValue({ inTrash: true }),
+	});
+	const run = (retainPartialSelectors = false) =>
+		fetchAllPages(client, projectSchema.id, "Name", {
+			exactProjectIdentity: true,
+			projectSchema: {
+				...projectSchema,
+				properties: {
+					...projectSchema.properties,
+					"Project Key": { type: "rich_text" },
+				},
+			},
+			retainPartialSelectors,
+		});
+	client.queryDataSourcePages
+		.mockResolvedValueOnce({ results: [page], has_more: false })
+		.mockResolvedValue({
+			results: [{ ...page, archived: false }],
+			has_more: false,
+		});
+	await expect(run()).rejects.toThrow(/lifecycle/);
+	await expect(run()).rejects.toThrow(/selector cell/);
+	expect((await run(true))[0]?.properties["Project Key"]?.type).toBe("missing");
+	await expect(
+		fetchAllPages(client, projectSchema.id, "Name", {
+			exactProjectIdentity: true,
+		}),
+	).rejects.toThrow(/schema/);
 });
