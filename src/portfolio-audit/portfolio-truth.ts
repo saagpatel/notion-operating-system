@@ -14,7 +14,7 @@ export interface Identity {
 }
 
 export type Match<T> =
-	| { state: "matched"; row: T; identity: Identity }
+	| { state: "matched"; row: T; identity: Identity; localTitle?: string }
 	| { state: "ambiguous" | "unknown"; row?: undefined };
 
 function pathRoot() {
@@ -180,7 +180,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		return !id.invalidKey && validKey(id.key) ? id.key : undefined;
 	});
 	const byPath = groupBy(rows, (row) => projectPath(identify(row).path ?? ""));
-	function lookup(selector: Identity): Match<T> {
+	function lookup(selector: Identity, uniqueLocalPath?: string): Match<T> {
 		const { key, title, invalidKey } = selector;
 		let { path } = selector;
 		if (invalidKey) return { state: "unknown" };
@@ -201,9 +201,10 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 					? byTitle.get(title)
 					: undefined;
 			if (
-				independent?.length === 1 &&
-				projectPath(identify(independent[0]!).path ?? "") ===
-					projectPath(repaired)
+				(!key && !independent && uniqueLocalPath === repaired) ||
+				(independent?.length === 1 &&
+					projectPath(identify(independent[0]!).path ?? "") ===
+						projectPath(repaired))
 			)
 				path = repaired;
 		}
@@ -250,8 +251,13 @@ export function joinProjectPages<T>(
 		owners.add(page);
 		index.set(key, owners);
 	}
+	const partialDotted = new Map<string, string[]>();
 	const partialKeys: string[] = [],
-		partialPaths: { prefix: string; title: string }[] = [];
+		partialPaths: {
+			prefix: string;
+			title: string;
+			truncated: string | undefined;
+		}[] = [];
 	const partialTitles: string[] = [],
 		allTitlePrefixes: string[] = [];
 	const titleOnly = new Set<DataSourcePageRef>();
@@ -263,7 +269,7 @@ export function joinProjectPages<T>(
 		if (!pageProof(page)) {
 			partialTitles.push("");
 			partialKeys.push("");
-			partialPaths.push({ prefix: "", title: "" });
+			partialPaths.push({ prefix: "", title: "", truncated: "" });
 			continue;
 		}
 		if (truncated !== undefined) allTitlePrefixes.push(truncated);
@@ -275,12 +281,17 @@ export function joinProjectPages<T>(
 		if (key.complete) reserve(keys, key.text.trim(), page);
 		else partialKeys.push(key.text.trimStart());
 		if (!local.complete) {
-			partialPaths.push({ prefix: local.text, title });
+			partialPaths.push({ prefix: local.text, title, truncated });
 			continue;
 		}
 		const path = projectPath(local.text);
 		reserve(paths, path, page);
 		if (path.endsWith(".")) {
+			if (truncated !== undefined)
+				partialDotted.set(path, [
+					...(partialDotted.get(path) ?? []),
+					truncated,
+				]);
 			const candidate = lookup({ title, path });
 			if (
 				candidate.state === "matched" &&
@@ -329,11 +340,24 @@ export function joinProjectPages<T>(
 			return { state: "ambiguous" };
 		const { key } = match.identity;
 		const path = projectPath(match.identity.path ?? "");
+		const dottedPath = path + ".";
+		for (const prefix of partialDotted.get(dottedPath) ?? []) {
+			for (const title of [match.identity.title, match.localTitle]) {
+				if (!title?.startsWith(prefix)) continue;
+				const repaired = lookup({ title, path: dottedPath });
+				if (
+					repaired.state === "matched" &&
+					projectPath(repaired.identity.path ?? "") === path
+				)
+					return { state: "ambiguous" };
+			}
+		}
 		if (
 			partialTitles.some(
 				(prefix) =>
 					page.title.startsWith(prefix) ||
-					match.identity.title?.startsWith(prefix),
+					match.identity.title?.startsWith(prefix) ||
+					match.localTitle?.startsWith(prefix),
 			)
 		)
 			return { state: "ambiguous" };
@@ -346,7 +370,7 @@ export function joinProjectPages<T>(
 			return { state: "ambiguous" };
 		if (
 			path &&
-			partialPaths.some(({ prefix, title }) => {
+			partialPaths.some(({ prefix, title, truncated }) => {
 				const root = pathRoot();
 				const variantsOf = (s: string) => [
 					s,
@@ -369,11 +393,20 @@ export function joinProjectPages<T>(
 					return true;
 				if (!variants.some((v) => (v + "./").startsWith(prefix))) return false;
 				// A literal dotted project takes precedence over legacy punctuation.
-				const dotted = lookup({ title, path: path + "." });
-				return (
-					dotted.state === "matched" &&
-					projectPath(dotted.identity.path ?? "") === path
-				);
+				const candidates =
+					truncated === undefined
+						? [title]
+						: [match.identity.title, match.localTitle].filter((name) =>
+								name?.startsWith(truncated),
+							);
+				return candidates.some((name) => {
+					if (!name) return false;
+					const dotted = lookup({ title: name, path: path + "." });
+					return (
+						dotted.state === "matched" &&
+						projectPath(dotted.identity.path ?? "") === path
+					);
+				});
 			})
 		)
 			return { state: "ambiguous" };
@@ -396,6 +429,7 @@ export function joinProjectPages<T>(
 		const page = pages[i]!;
 		if (
 			unresolvedTitles.has(exactTitle(page.title)) ||
+			(match.localTitle && unresolvedTitles.has(match.localTitle)) ||
 			(match.identity.title && unresolvedTitles.has(match.identity.title))
 		)
 			return { state: "ambiguous" };

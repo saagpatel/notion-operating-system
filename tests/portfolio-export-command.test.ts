@@ -1,0 +1,318 @@
+import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { test, vi, expect } from "vitest";
+import { runExportProjectSnapshotCommand } from "../src/notion/export-project-snapshot.js";
+const revision = vi.hoisted(() => vi.fn());
+const hydrate = vi.hoisted(() => vi.fn());
+const query = vi.hoisted(() => vi.fn());
+vi.mock("../src/cli/command-summary.js", () => ({
+	recordCommandOutputSummary: vi.fn(),
+}));
+vi.mock("../src/config/runtime-config.js", () => ({
+	loadRuntimeConfig: () => ({ notion: { token: "fixture" } }),
+}));
+vi.mock("../src/logging/run-logger.js", () => ({
+	RunLogger: { fromRuntimeConfig: () => ({ init: vi.fn() }) },
+}));
+vi.mock("../src/notion/runtime-generation.js", () => ({
+	verifySnapshotRuntimeSource: () => ({ mode: "fixture" }),
+}));
+vi.mock("../src/notion/direct-notion-client.js", () => ({
+	DirectNotionClient: class {
+		async retrieveDataSource(id: string) {
+			return {
+				id,
+				properties: {
+					Name: { id: "title", type: "title" },
+					"Local Path": { id: "path", type: "rich_text" },
+					"Project Key": { id: "key", type: "rich_text" },
+				},
+				titlePropertyName: "Name",
+			};
+		}
+		retrievePageState = revision;
+		retrieveFullTitle = hydrate;
+		queryDataSourcePages = query;
+	},
+}));
+vi.mock("../src/portfolio-generation-reader.js", () => ({
+	DEFAULT_PORTFOLIO_GENERATION_ROOT: "fixture",
+	readPortfolioTruth: async () => ({
+		authoritative: true,
+		artifactSha256: "a".repeat(64),
+		payload: {
+			generated_at: "2026-01-01",
+			projects: ["team-alpha", "other"].map((name) => ({
+				identity: { project_key: name, path: name, display_name: name },
+				derived: { attention_state: "parked" },
+			})),
+		},
+	}),
+}));
+test("export preserves pages and withholds disputed attention even with incomplete selectors", async () => {
+	const root = await mkdtemp(join(tmpdir(), "partial-export-"));
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		vi.stubEnv("NOTION_SNAPSHOT_OUTPUT_ROOT", root);
+		const output = join(root, "out.json");
+		const run = () => runExportProjectSnapshotCommand({ output });
+		query.mockResolvedValueOnce({
+			results: [],
+			has_more: false,
+			next_cursor: null,
+			request_status: {
+				type: "incomplete",
+				incomplete_reason: "query_result_limit_reached",
+			},
+		});
+		await expect(run()).rejects.toThrow(/Incomplete project inventory/);
+		await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
+		const parentDataSourceId = query.mock.calls[0]![0].dataSourceId;
+		function page(n: number, name: string, fields: Record<string, unknown>) {
+			return {
+				parent: { data_source_id: parentDataSourceId },
+				in_trash: false,
+				id: String(n).repeat(32),
+				last_edited_time: "2026-01-01T00:00:00Z",
+				url: "",
+				properties: {
+					Name: { id: "title", type: "title", title: [{ plain_text: name }] },
+					"Local Path": { id: "path", type: "rich_text", rich_text: [] },
+					"Project Key": { id: "key", type: "rich_text", rich_text: [] },
+					...fields,
+				},
+			};
+		}
+		const rich = (plain_text: string, id = "key") => ({
+			id,
+			type: "rich_text",
+			rich_text: [{ plain_text }],
+		});
+		const a = page(1, "team-alpha", {
+			"Local Path": rich("team-alpha", "path"),
+		});
+		const other = page(2, "other", { "Local Path": rich("other", "path") });
+		for (const marker of ["incomplete", "unsupported"]) {
+			query.mockResolvedValueOnce({
+				results: [
+					page(4, "", {
+						Name: {
+							id: "title",
+							type: "title",
+							title: [{ plain_text: "Alpha" }],
+							[marker]: {},
+						},
+					}),
+				],
+				has_more: false,
+			});
+			await expect(run()).rejects.toThrow(/Invalid inline/);
+			await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
+		}
+		const changed = page(1, "team-alpha", { "Project Key": rich("other") });
+		for (const first of [a, changed]) {
+			query
+				.mockResolvedValueOnce({
+					results: [first],
+					has_more: true,
+					next_cursor: "cursor",
+				})
+				.mockResolvedValueOnce({ results: [other], has_more: false });
+		}
+		await expect(run()).rejects.toThrow(/inventory changed/);
+		await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
+		for (const full of [
+			"team-alpha",
+			"team-alpha-long",
+			"team-alpha resolved",
+		]) {
+			const parts = Array.from({ length: 25 }, (_, i) => ({
+				plain_text: i === 0 ? "team-alpha" : "",
+				...(full.endsWith(" resolved")
+					? {
+							type: "mention",
+							mention: { type: "user", user: { id: "4".repeat(32) } },
+						}
+					: {}),
+			}));
+			if (full !== "team-alpha")
+				parts.push({
+					plain_text: full.slice(10),
+					...(full.endsWith(" resolved")
+						? {
+								type: "mention",
+								mention: { type: "user", user: { id: "4".repeat(32) } },
+							}
+						: {}),
+				});
+			hydrate.mockResolvedValueOnce(parts);
+			const capped = page(4, "", {
+				Name: {
+					...(full === "team-alpha-long" ? { has_more: true } : {}),
+					type: "title",
+					id: "title",
+					title: Array.from({ length: 25 }, (_, i) => ({
+						plain_text: i === 0 ? "team-alpha" : "",
+					})),
+				},
+			});
+			if (full.endsWith(" resolved")) {
+				Object.assign(capped.properties.Name, {
+					title: Array.from({ length: 26 }, (_, i) => ({
+						type: "mention",
+						mention: { type: "user", user: { id: "4".repeat(32) } },
+						plain_text: i === 0 ? "team-alpha" : i === 25 ? "Anonymous" : "",
+					})),
+				});
+			}
+			const current = {
+				id: capped.id,
+				inTrash: false,
+				parentDataSourceId,
+				lastEditedTime: capped.last_edited_time,
+				properties: capped.properties,
+			};
+			if (full === "team-alpha") {
+				revision.mockResolvedValueOnce({
+					...current,
+					inTrash: false,
+					parentDataSourceId,
+					lastEditedTime: "2026-01-02T00:00:00Z",
+					properties: { ...current.properties, "Project Key": rich("other") },
+				});
+				query.mockResolvedValueOnce({
+					results: [capped, other],
+					has_more: false,
+				});
+				await expect(run()).rejects.toThrow(/changed during/);
+				await expect(readFile(output)).rejects.toMatchObject({
+					code: "ENOENT",
+				});
+				hydrate.mockResolvedValueOnce(parts);
+			}
+			if (full === "team-alpha-long") {
+				const file = (url: string) => ({
+					type: "files",
+					files: [{ name: "file", file: { url } }],
+				});
+				current.properties = { ...capped.properties };
+				Object.assign(capped.properties, { "Local Path": file("old") });
+				Object.assign(current.properties, { "Local Path": file("new") });
+			}
+			revision.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
+			hydrate.mockResolvedValueOnce(parts);
+			query.mockResolvedValueOnce({
+				results: [capped, other],
+				has_more: false,
+			});
+			query.mockResolvedValueOnce({
+				results: [capped, other],
+				has_more: false,
+			});
+			await run();
+			const data = JSON.parse(await readFile(output, "utf8"));
+			expect(data.project_count).toBe(2);
+			if (full === "team-alpha-long")
+				expect(
+					data.projects.every(
+						(row: { attention_authority: { state: string | null } }) =>
+							row.attention_authority.state === null,
+					),
+				).toBe(true);
+			expect(data.projects.map((r: { title: string }) => r.title)).toEqual([
+				full,
+				"other",
+			]);
+		}
+		const before = await readFile(output, "utf8");
+		const literal = Array.from({ length: 26 }, (_, i) => ({
+			type: "text",
+			plain_text: i === 25 ? "-production" : "a",
+		}));
+		const mismatch = page(5, "", {
+			Name: { id: "title", type: "title", title: literal },
+		});
+		query.mockResolvedValueOnce({ results: [mismatch], has_more: false });
+		revision.mockResolvedValueOnce({
+			id: mismatch.id,
+			properties: mismatch.properties,
+			inTrash: false,
+			parentDataSourceId,
+			lastEditedTime: mismatch.last_edited_time,
+		});
+		hydrate.mockResolvedValueOnce([
+			...literal.slice(0, 25),
+			{ type: "text", plain_text: "-sandbox" },
+		]);
+		await expect(run()).rejects.toThrow(/Inconsistent project title/);
+		expect(await readFile(output, "utf8")).toBe(before);
+		const long = page(6, "", {
+			Name: {
+				type: "title",
+				id: "title",
+				title: [{ plain_text: "team-" }],
+				has_more: true,
+			},
+			"Project Key": rich("team-alpha"),
+		});
+		query.mockResolvedValueOnce({ results: [long, other], has_more: false });
+		hydrate.mockResolvedValueOnce([{ plain_text: "team-" }]);
+		revision.mockResolvedValueOnce({
+			id: long.id,
+			inTrash: false,
+			parentDataSourceId,
+			lastEditedTime: long.last_edited_time,
+			properties: long.properties,
+		});
+		await expect(run()).rejects.toThrow(/Incomplete project title/);
+		expect(await readFile(output, "utf8")).toBe(before);
+		for (const sibling of [
+			other,
+			page(2, "other", { "Project Key": rich("team-alpha") }),
+		]) {
+			query.mockResolvedValueOnce({
+				results: [long, sibling],
+				has_more: false,
+			});
+			hydrate.mockResolvedValueOnce([
+				{ plain_text: "team-" },
+				{ plain_text: "alpha" },
+			]);
+			revision.mockResolvedValueOnce({
+				id: long.id,
+				inTrash: false,
+				parentDataSourceId,
+				lastEditedTime: long.last_edited_time,
+				properties: long.properties,
+			});
+		}
+		await expect(run()).rejects.toThrow(/inventory changed/);
+		expect(await readFile(output, "utf8")).toBe(before);
+		for (const key of [
+			{ ...rich(" team-"), has_more: true },
+			{ type: "rollup", rollup: { type: "incomplete", incomplete: {} } },
+		]) {
+			const stale = page(3, "Old", { "Project Key": key });
+			for (const results of [
+				[a, stale, other],
+				[stale, a, other],
+			]) {
+				query.mockResolvedValueOnce({ results, has_more: false });
+				await run();
+				const data = JSON.parse(await readFile(output, "utf8"));
+				expect(data.project_count).toBe(3);
+				expect(
+					data.projects.map(
+						(r: { attention_authority: { state: string | null } }) =>
+							r.attention_authority.state,
+					),
+				).toEqual([null, null, key.type === "rollup" ? null : "parked"]);
+			}
+		}
+	} finally {
+		log.mockRestore();
+		vi.unstubAllEnvs();
+		await rm(root, { recursive: true, force: true });
+	}
+});

@@ -39,14 +39,14 @@ test("literals after the reference cap cannot exclude an omitted competitor", ()
 					type: i % 2 ? "user" : "page",
 					[i % 2 ? "user" : "page"]: { id: "1".repeat(32) },
 				},
-				plain_text: i === 0 ? "team-" : "",
+				plain_text: i === 0 ? "team-" : i === 24 ? "a" : "",
 			})),
 			{ type: "text", plain_text: "!" },
 		];
 		const title = name === "Name";
 		const b = {
 			id: "2",
-			title: title ? "team-!" : "Old",
+			title: title ? "team-a!" : "Old",
 			url: "",
 			properties: {
 				[name]: title
@@ -55,7 +55,10 @@ test("literals after the reference cap cannot exclude an omitted competitor", ()
 			},
 		};
 		if (name === "Local Path" || name === "Project Key")
-			expect(selectorText(b, name)).toEqual({ complete: false, text: "team-" });
+			expect(selectorText(b, name)).toEqual({
+				complete: false,
+				text: "team-a",
+			});
 		for (const pages of [
 			[a, b],
 			[b, a],
@@ -63,5 +66,48 @@ test("literals after the reference cap cannot exclude an omitted competitor", ()
 			expect(
 				joinProjectPages(pages, truth.lookup)[pages.indexOf(a)]?.state,
 			).toBe("ambiguous");
+		if (title) {
+			fragments[24]!.plain_text = "b";
+			b.title = "team-b!";
+			expect(joinProjectPages([a, b], truth.lookup)[0]?.state).toBe("matched");
+		}
+	}
+});
+
+test("a partial title reserves a possible repair unless a literal path owns the dot", () => {
+	const item = (path: string) => ({
+		identity: { path, project_key: path, display_name: "Twin" },
+	});
+	const page = (id: string, title: string, path: string, partial = false) => ({
+		id,
+		title,
+		url: "",
+		properties: {
+			Name: {
+				type: "title",
+				title: [{ plain_text: title }],
+				has_more: partial,
+			},
+			"Local Path": { type: "rich_text", rich_text: [{ plain_text: path }] },
+		},
+	});
+	const exact = page("a", "Twin", "dir/Twin"),
+		partial = page("b", "Twi", "dir/Twin.", true);
+	for (const incomplete of [true, false]) {
+		Object.assign(partial.properties["Local Path"], { has_more: incomplete });
+		for (const literal of [false, true]) {
+			const truth = indexTruthProjects({
+				projects: literal
+					? [item("dir/Twin"), item("dir/Twin.")]
+					: [item("dir/Twin")],
+			});
+			for (const pages of [
+				[exact, partial],
+				[partial, exact],
+			])
+				expect(
+					joinProjectPages(pages, truth.lookup)[pages.indexOf(exact)]?.state,
+				).toBe(literal ? "matched" : "ambiguous");
+		}
 	}
 });
