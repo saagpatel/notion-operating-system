@@ -1,3 +1,4 @@
+import { losAngelesToday } from "../utils/date.js";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -30,11 +31,10 @@ export function pageIdentity(page: DataSourcePageRef): Identity {
 	const value = (name: string) =>
 		(page.properties[name]?.rich_text ?? [])
 			.map((item) => item.plain_text ?? "")
-			.join("")
-			.trim();
+			.join("");
 	return {
 		title: page.title.trim(),
-		key: value("Project Key"),
+		key: value("Project Key").trim(),
 		path: value("Local Path"),
 	};
 }
@@ -135,7 +135,10 @@ function text(value: unknown): string {
 	return typeof value === "string" ? value.trim() : "";
 }
 
-export function activityDate(value: unknown): string | null {
+export function activityDate(
+	value: unknown,
+	observed = losAngelesToday(),
+): string | null {
 	if (
 		typeof value !== "string" ||
 		!/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(
@@ -145,7 +148,9 @@ export function activityDate(value: unknown): string | null {
 	)
 		return null;
 	const day = value.slice(0, 10);
-	return new Date(day).toISOString().slice(0, 10) === day ? day : null;
+	return day <= observed && new Date(day).toISOString().slice(0, 10) === day
+		? day
+		: null;
 }
 
 const KNOWN_ATTENTION = new Set([
@@ -159,7 +164,7 @@ const KNOWN_ATTENTION = new Set([
 	"evidence-history",
 ]);
 
-function parseProject(value: unknown): TruthProject {
+function parseProject(value: unknown, observed: string): TruthProject {
 	const { identity, declared, derived } = object(value);
 	const id = object(identity);
 	const fields = object(declared);
@@ -169,7 +174,7 @@ function parseProject(value: unknown): TruthProject {
 		identity: {
 			project_key: text(id.project_key),
 			display_name: text(id.display_name),
-			path: projectPath(text(id.path)),
+			path: projectPath(typeof id.path === "string" ? id.path : ""),
 			repo_full_name: text(id.repo_full_name),
 		},
 		declared: {
@@ -182,6 +187,7 @@ function parseProject(value: unknown): TruthProject {
 			attention_state: KNOWN_ATTENTION.has(attention) ? attention : "",
 			last_meaningful_activity_at: activityDate(
 				signals.last_meaningful_activity_at,
+				observed,
 			),
 			stack: Array.isArray(signals.stack)
 				? signals.stack.map(text).filter(Boolean)
@@ -198,11 +204,17 @@ function truthIdentity({ identity }: TruthProject): Identity {
 	};
 }
 
-export function indexTruthProjects(payload: unknown) {
+export function indexTruthProjects(
+	payload: unknown,
+	observed = losAngelesToday(),
+) {
 	const { projects } = object(payload);
 	if (!Array.isArray(projects) || !projects.length)
 		throw new Error("Portfolio truth has no project rows");
-	const index = indexIdentities(projects.map(parseProject), truthIdentity);
+	const index = indexIdentities(
+		projects.map((row: unknown) => parseProject(row, observed)),
+		truthIdentity,
+	);
 	const coverage = {
 		rows: projects.length,
 		usable: 0,

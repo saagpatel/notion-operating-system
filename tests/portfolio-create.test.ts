@@ -1,0 +1,109 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+import { main } from "../src/internal/notion-maintenance/create-local-project-rows-from-truth.js";
+import {
+	indexTruthProjects,
+	joinProjectPages,
+} from "../src/portfolio-audit/portfolio-truth.js";
+const { request, installed } = vi.hoisted(() => ({
+	request: vi.fn(),
+	installed: vi.fn(),
+}));
+vi.mock("../src/cli/context.js", () => ({
+	resolveRequiredNotionToken: () => "fixture",
+}));
+vi.mock("../src/cli/command-summary.js", () => ({
+	recordCommandOutputSummary: vi.fn(),
+}));
+vi.mock("../src/notion/notion-sdk.js", () => ({
+	createNotionSdkClient: () => ({ request }),
+}));
+vi.mock("../src/portfolio-generation-reader.js", async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import("../src/portfolio-generation-reader.js")
+	>()),
+	readPortfolioTruth: installed,
+}));
+vi.mock(
+	"../src/notion/local-portfolio-control-tower-live.js",
+	async (importOriginal) => ({
+		...(await importOriginal<
+			typeof import("../src/notion/local-portfolio-control-tower-live.js")
+		>()),
+		fetchAllPages: async () => [],
+	}),
+);
+function row(project_key: string, path: string, display_name = "Alpha") {
+	return { identity: { project_key, path, display_name } };
+}
+test("creates from the explicit file and preserves the key if another project reuses the path", async () => {
+	const root = await mkdtemp(join(tmpdir(), "create-rows-"));
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		const file = join(root, "explicit.json");
+		await writeFile(
+			file,
+			JSON.stringify({
+				projects: [row("a", "demo "), row("other", "demo", "Other")],
+			}),
+		);
+		installed.mockResolvedValue({
+			authoritative: true,
+			payload: { projects: [row("b", "elsewhere")] },
+		});
+		const args = ["--live", "--truth-path", file, "--project-path", "demo "];
+		request.mockResolvedValueOnce({ properties: {} });
+		await expect(main(args)).rejects.toThrow(/Project Key/);
+		expect(request).toHaveBeenCalledTimes(1);
+		request
+			.mockResolvedValueOnce({
+				properties: { "Project Key": { type: "rich_text" } },
+			})
+			.mockResolvedValueOnce({ id: "new", url: "" });
+		await main(args);
+		expect(installed).not.toHaveBeenCalled();
+		expect(request).toHaveBeenCalledTimes(3);
+		const post = request.mock.calls[2]![0] as {
+			method: string;
+			body: {
+				properties: Record<
+					string,
+					{ rich_text: { text: { content: string } }[] }
+				>;
+			};
+		};
+		expect(post.method).toBe("post");
+		const read = (name: string) => ({
+			type: "rich_text",
+			rich_text: post.body.properties[name]!.rich_text.map((v) => ({
+				plain_text: v.text.content,
+			})),
+		});
+		const properties = {
+			"Project Key": read("Project Key"),
+			"Local Path": read("Local Path"),
+		};
+		expect(properties["Project Key"].rich_text[0]?.plain_text).toBe("a");
+		expect(properties["Local Path"].rich_text[0]?.plain_text).toMatch(
+			/\/demo $/,
+		);
+		const next = indexTruthProjects({
+			projects: [row("a", "moved"), row("b", "demo ", "Beta")],
+		});
+		const page = { title: "Alpha", id: "one", url: "", properties };
+		expect(joinProjectPages([page], next.lookup)[0]).toEqual({
+			state: "unknown",
+		});
+		expect(
+			joinProjectPages(
+				[{ ...page, properties: { "Local Path": read("Local Path") } }],
+				next.lookup,
+			)[0]?.row?.identity.project_key,
+		).toBe("b");
+	} finally {
+		log.mockRestore();
+		await rm(root, { recursive: true, force: true });
+	}
+});

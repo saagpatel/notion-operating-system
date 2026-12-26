@@ -312,3 +312,90 @@ test("joins structured truth to the inventory by path, without a report or synth
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("withholds future activity until a valid observation arrives", () => {
+	const properties = (day: string) =>
+		activityProperties(
+			indexTruthProjects(
+				{ projects: [project("k", "p", "One", "parked", day)] },
+				"2024-02-29",
+			).rows[0]!,
+		);
+	expect(properties("2099-01-01")).toEqual({});
+	expect(properties("2024-03-01")).toEqual({});
+	expect(properties("2024-02-29")).toEqual({
+		"Last Active": { date: { start: "2024-02-29" } },
+	});
+});
+
+test("keeps path spaces and rejects mixed workbook duplicates", async () => {
+	const root = await mkdtemp(join(tmpdir(), "portfolio-labels-"));
+	try {
+		vi.stubEnv("PROJECTS_ROOT", root);
+		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", join(root, ".generation"));
+		const file = join(root, "truth.json");
+		vi.stubEnv("PORTFOLIO_TRUTH_PATH", file);
+		vi.resetModules();
+		const { buildProjectIntelligenceDataset, joinIntelligencePages } =
+			await import("../src/portfolio-audit/project-intelligence.js");
+		for (const p of ["demo", "demo ", "other"]) await mkdir(join(root, p));
+		await writeFile(
+			file,
+			JSON.stringify({
+				projects: [
+					project("k-a", "demo ", "Alpha"),
+					project("k-b", "demo", "Beta"),
+					project("k-c", "other", "Gamma"),
+				],
+			}),
+		);
+		await writeFile(
+			join(root, "project-registry.md"),
+			"| Project | Status |\n|---|---|\n| Gamma | active |",
+		);
+		const book = createWorkbook();
+		book.addWorksheet("Projects").addRows([
+			["Project Name", "Notes"],
+			["Alpha", "unsafe"],
+			[
+				{ richText: [{ text: "Al" }, { text: "pha", font: { bold: true } }] },
+				"unsafe",
+			],
+			["Beta", "unsafe"],
+			[{ formula: '"Beta"', result: "Beta" }, "unsafe"],
+			[{ richText: [{ text: "Gamma", font: { bold: true } }] }, "safe"],
+		]);
+		await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
+		const { projects, scope } = await buildProjectIntelligenceDataset();
+		expect(scope.sourceCoverage.workbook).toMatchObject({
+			rows: 5,
+			unique: 1,
+			ambiguous: 3,
+			malformed: 1,
+			matched: 1,
+		});
+		const rows = joinIntelligencePages(
+			[
+				page("a", "Renamed", "demo "),
+				page("b", "Renamed", "demo"),
+				page("c", "Gamma", "other"),
+			],
+			projects,
+		);
+		expect(
+			rows.map((m) => [
+				m.row?.projectKey,
+				m.row?.localPath,
+				m.row?.canonicalNotes,
+			]),
+		).toEqual([
+			["k-a", "demo ", ""],
+			["k-b", "demo", ""],
+			["k-c", "other", "safe"],
+		]);
+	} finally {
+		vi.unstubAllEnvs();
+		vi.resetModules();
+		await rm(root, { recursive: true, force: true });
+	}
+});

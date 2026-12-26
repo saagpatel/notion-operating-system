@@ -890,11 +890,21 @@ async function loadWorkbookRows() {
 	const identityColumn = headerIndex.get("Project Name");
 	if (!identityColumn) throw new Error("Portfolio workbook lacks Project Name");
 	const rows: WorkbookRow[] = [];
+	const blocked = new Set<string>();
 	let malformed = 0;
 	for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
 		const row = worksheet.getRow(rowIndex);
-		const name = row.getCell(identityColumn).value;
-		if (typeof name !== "string" || !name.trim()) {
+		const cell = row.getCell(identityColumn);
+		const name = cell.text.trim();
+		const value = cell.value;
+		if (
+			!name ||
+			!(
+				typeof value === "string" ||
+				(value && typeof value === "object" && "richText" in value)
+			)
+		) {
+			if (name) blocked.add(name);
 			malformed++;
 			continue;
 		}
@@ -907,9 +917,10 @@ async function loadWorkbookRows() {
 				];
 			}),
 		) as WorkbookRow;
+		record["Project Name"] = name;
 		rows.push(record);
 	}
-	const index = indexLabels(rows, (row) => row["Project Name"]);
+	const index = indexLabels(rows, (row) => row["Project Name"], blocked);
 	return {
 		get: index.get,
 		coverage: { ...index.coverage, rows: rows.length + malformed, malformed },

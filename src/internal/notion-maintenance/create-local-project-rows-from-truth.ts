@@ -1,6 +1,9 @@
 import "../../config/load-default-env.js";
 
-import { readPortfolioTruth } from "../../portfolio-generation-reader.js";
+import {
+	readExplicitPortfolioTruth,
+	readPortfolioTruth,
+} from "../../portfolio-generation-reader.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -49,7 +52,7 @@ interface Flags {
 	live: boolean;
 	today: string;
 	config: string;
-	truthPath: string;
+	truthPath?: string;
 	selectors: Identity[];
 }
 
@@ -58,7 +61,7 @@ function parseFlags(argv: string[]): Flags {
 		live: false,
 		today: losAngelesToday(),
 		config: DEFAULT_LOCAL_PORTFOLIO_CONTROL_TOWER_PATH,
-		truthPath: DEFAULT_TRUTH_PATH,
+
 		selectors: [],
 	};
 
@@ -94,8 +97,9 @@ function parseFlags(argv: string[]): Flags {
 					: current === "--project-key"
 						? "key"
 						: "path";
+			const raw = requireValue(argv, index, current);
 			flags.selectors.push({
-				[key]: requireValue(argv, index, current).trim(),
+				[key]: key === "path" ? raw : raw.trim(),
 			});
 			index += 1;
 			continue;
@@ -201,8 +205,7 @@ function buildMarkdown(project: TruthProject, today: string): string {
 	].join("\n");
 }
 
-async function main(): Promise<void> {
-	const argv = process.argv.slice(2);
+export async function main(argv = process.argv.slice(2)): Promise<void> {
 	if (shouldShowHelp(argv)) {
 		console.log(
 			renderInternalScriptHelp({
@@ -223,7 +226,7 @@ async function main(): Promise<void> {
 					{
 						flag: "--truth-path <path>",
 						description:
-							"Fallback JSON path when no portfolio generation is available.",
+							"Read only this JSON file, overriding the installed generation.",
 					},
 					{
 						flag: "--project-key <key>",
@@ -244,8 +247,13 @@ async function main(): Promise<void> {
 	}
 
 	const flags = parseFlags(argv);
-	const readback = await readPortfolioTruth({ legacyPath: flags.truthPath });
-	const truthProjects = indexTruthProjects(readback.payload);
+	const readback = flags.truthPath
+		? await readExplicitPortfolioTruth(flags.truthPath)
+		: await readPortfolioTruth({ legacyPath: DEFAULT_TRUTH_PATH });
+	const truthProjects = indexTruthProjects(
+		readback.payload,
+		flags.today < losAngelesToday() ? flags.today : losAngelesToday(),
+	);
 	// Refuse an ambiguous or repeated selection before any provider call.
 	planTruthRows(truthProjects, flags.selectors, [], flags.live);
 	const token = resolveRequiredNotionToken(
@@ -267,6 +275,16 @@ async function main(): Promise<void> {
 
 	const created: Array<{ title: string; id: string; url: string }> = [];
 	if (flags.live) {
+		if (plans.some((plan) => !plan.existingId && plan.key)) {
+			const schema = (await sdk.request({
+				path: `data_sources/${config.database.dataSourceId}`,
+				method: "get",
+			})) as { properties?: Record<string, { type?: string }> };
+			if (schema.properties?.["Project Key"]?.type !== "rich_text")
+				throw new AppError(
+					"Creation requires a rich-text Project Key property",
+				);
+		}
 		for (const plan of plans) {
 			if (plan.existingId) {
 				continue;
@@ -298,6 +316,7 @@ async function main(): Promise<void> {
 						),
 						"Start Here": richTextValue(localPath(project)),
 						"Local Path": richTextValue(localPath(project)),
+						...(plan.key ? { "Project Key": richTextValue(plan.key) } : {}),
 						...activityProperties(project),
 					},
 					children: markdownToBlocks(buildMarkdown(project, flags.today)),
@@ -316,7 +335,11 @@ async function main(): Promise<void> {
 		live: flags.live,
 		today: flags.today,
 		dataSourceId: config.database.dataSourceId,
-		truthSource: readback.authoritative ? "generation" : "legacy",
+		truthSource: flags.truthPath
+			? "explicit"
+			: readback.authoritative
+				? "generation"
+				: "legacy",
 		truthCoverage: truthProjects.coverage,
 		plans: plans.map(
 			({ title, path, key, action, existingId, existingUrl, lastActive }) => ({
