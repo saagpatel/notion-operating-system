@@ -71,6 +71,7 @@ export function validReference(
 	if (fragment.type === "equation")
 		return (
 			m === undefined &&
+			fragment.href == null &&
 			fragment.text === undefined &&
 			typeof fragment.equation?.expression === "string" &&
 			Boolean(fragment.equation.expression.trim()) &&
@@ -80,11 +81,18 @@ export function validReference(
 		return (
 			m === undefined &&
 			fragment.equation === undefined &&
+			(fragment.href == null ||
+				(link?.url === fragment.href && webDestination(fragment.href))) &&
 			(fragment.text?.content === undefined ||
 				fragment.text.content === fragment.plain_text)
 		);
 	if (fragment.type !== "mention") return false;
 	if (!m?.type || Object.keys(m).some((k) => k !== "type" && k !== m.type))
+		return false;
+	if (
+		fragment.href != null &&
+		!["page", "database", "link_preview", "link_mention"].includes(m.type)
+	)
 		return false;
 	switch (m.type) {
 		case "user":
@@ -169,7 +177,10 @@ function matchingDestination(
 			!/^(?:(?:www\.)?notion\.so|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.notion\.site)$/i.test(
 				url.hostname,
 			) ||
-			!/^\/[^/]+\/?$/.test(url.pathname) ||
+			!/^\/(?:[a-z0-9_-]+\/)?[^/]+\/?$/i.test(url.pathname) ||
+			/^\/(?:api|v\d+|users|pricing|settings|login|help|templates|integrations|image|icons|file|s|share|oauth|product|marketplace)\//i.test(
+				url.pathname,
+			) ||
 			/(?:^|\/)(?:\.|%2e){1,2}\//i.test(href)
 		)
 			return false;

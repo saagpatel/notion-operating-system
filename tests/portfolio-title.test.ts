@@ -223,6 +223,18 @@ test("property items reject missing destinations and invalid date ranges", async
 	});
 	for (const fragment of [
 		date("not-a-date"),
+		{
+			type: "equation",
+			plain_text: "Alpha",
+			equation: { expression: "Alpha" },
+			href: "https://example.invalid/",
+		},
+		{
+			type: "mention",
+			plain_text: "A",
+			mention: { type: "page", page: { id: "2".repeat(32) } },
+			href: "https://www.notion.so/acme/Roadmap-" + "1".repeat(32),
+		},
 		date("2026-01-01T12:00:00", undefined, "+05:30"),
 		date("2026-03-08T02:30:00", undefined, "America/Los_Angeles"),
 		date("2026-11-01T01:30:00", undefined, "America/Los_Angeles"),
@@ -259,6 +271,12 @@ test("property items reject missing destinations and invalid date ranges", async
 	}
 	for (const fragment of [
 		date("2024-02-29"),
+		{
+			type: "mention",
+			plain_text: "A",
+			mention: { type: "page", page: { id: "1".repeat(32) } },
+			href: "https://www.notion.so/acme/Roadmap-" + "1".repeat(32),
+		},
 		{
 			type: "mention",
 			plain_text: "A",
