@@ -181,7 +181,7 @@ export function selectorText(
 	page: Pick<DataSourcePageRef, "properties">,
 	name: "Local Path" | "Project Key",
 ) {
-	if (hydratedTitles.has(page.properties[name]))
+	if (page.properties[name] && hydratedTitles.has(page.properties[name]))
 		return { complete: false, text: "" };
 	if (!Object.hasOwn(page.properties, name))
 		return { complete: true, text: "" };
