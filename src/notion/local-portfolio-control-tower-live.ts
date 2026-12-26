@@ -262,9 +262,9 @@ export async function fetchAllPages(
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
 					if (
-						!refreshed.parentDataSourceId ||
-						normalizeNotionId(refreshed.parentDataSourceId) !==
-							normalizeNotionId(dataSourceId) ||
+						!normalizedReferenceId(refreshed.parentDataSourceId) ||
+						normalizedReferenceId(refreshed.parentDataSourceId) !==
+							normalizedReferenceId(dataSourceId) ||
 						(refreshed.parentType !== undefined &&
 							refreshed.parentType !== "data_source_id") ||
 						(refreshed.inTrash === undefined &&
@@ -274,7 +274,8 @@ export async function fetchAllPages(
 							refreshed.archived !== false) ||
 						!page.last_edited_time ||
 						refreshed.lastEditedTime !== page.last_edited_time ||
-						normalizeNotionId(refreshed.id) !== normalizeNotionId(page.id) ||
+						normalizedReferenceId(refreshed.id) !==
+							normalizedReferenceId(page.id) ||
 						!isDeepStrictEqual(
 							titleEvidence(refreshed.properties[titlePropertyName]),
 							titleEvidence(title),
