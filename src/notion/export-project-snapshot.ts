@@ -1,3 +1,4 @@
+import { snapshotRevision, newerRevision } from "./snapshot-revision.js";
 import { lstat, mkdir, open, realpath, rename, unlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";
@@ -183,21 +184,23 @@ export function buildProjectSnapshot(input: {
 			input.today,
 		),
 	);
+	const revisions = input.pages.map((p) =>
+		snapshotRevision(p.lastEditedTime) ? p.lastEditedTime : null,
+	);
 	const entries = projects.map((project, index) =>
 		toSnapshotEntry(
 			project,
 			input.today,
 			input.pages[index]?.id ?? null,
-			input.pages[index]?.lastEditedTime ?? null,
+			revisions[index] ?? null,
 			input.attentionAuthority?.byTitle.get(project.title) ?? null,
 		),
 	);
-	const watermark = input.pages.reduce<string | null>((latest, page) => {
-		if (!page.lastEditedTime) return latest;
-		return latest === null || page.lastEditedTime > latest
-			? page.lastEditedTime
-			: latest;
-	}, null);
+	const watermark = revisions.reduce<string | null>(
+		(latest, value) =>
+			value && (!latest || newerRevision(value, latest)) ? value : latest,
+		null,
+	);
 	const contentSha256 = createHash("sha256")
 		.update(JSON.stringify(entries))
 		.digest("hex");
