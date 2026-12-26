@@ -1465,3 +1465,49 @@ test("exact reads snapshot their limits and reject contradictory parents and typ
 		fetchAllPages(client, projectSchema.id, "Name", mismatch),
 	).rejects.toThrow(/parent/);
 });
+
+test("a replacement property cannot inherit authority by reusing a name", async () => {
+	const schema = {
+		...projectSchema,
+		properties: {
+			...projectSchema.properties,
+			"Project Key": { type: "rich_text", id: "A" },
+		},
+	};
+	for (const id of ["B", undefined, "A"]) {
+		const page = {
+			id: "1".repeat(32),
+			in_trash: false,
+			properties: {
+				Name: { type: "title", title: [{ plain_text: "Demo" }] },
+				"Project Key": {
+					id,
+					type: "rich_text",
+					rich_text: [{ plain_text: "other" }],
+				},
+			},
+		};
+		const request = vi.fn(async ({ body }) =>
+			body.start_cursor
+				? { results: [], has_more: false }
+				: { results: [page], has_more: true, next_cursor: "two" },
+		);
+		const read = (retainPartialSelectors: boolean) =>
+			fetchAllPages(
+				{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+				schema.id,
+				"Name",
+				{
+					exactProjectIdentity: true,
+					projectSchema: schema,
+					retainPartialSelectors,
+				},
+			);
+		if (id !== "A") await expect(read(false)).rejects.toThrow(/schema/);
+		request.mockClear();
+		expect((await read(true))[0]?.properties["Project Key"]?.type).toBe(
+			id === "A" ? "rich_text" : "missing",
+		);
+		expect(request).toHaveBeenCalledTimes(4);
+	}
+});
