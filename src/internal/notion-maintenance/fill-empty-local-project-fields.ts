@@ -195,13 +195,17 @@ async function main(): Promise<void> {
 		eventPages,
 	] = await Promise.all([
 		buildProjectIntelligenceDataset(),
-		fetchProjectInventory(
-			sdk,
-			workspaceIds.getDataSource("localProjects"),
-			"Name",
-			await api.retrieveDataSource(workspaceIds.getDataSource("localProjects")),
-			true,
-		),
+		api
+			.retrieveDataSource(workspaceIds.getDataSource("localProjects"))
+			.then((schema) =>
+				fetchProjectInventory(
+					sdk,
+					workspaceIds.getDataSource("localProjects"),
+					"Name",
+					schema,
+					true,
+				),
+			),
 		fetchAllPages(sdk, config.relatedDataSources.buildLogId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.researchId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.skillsId, "Title"),

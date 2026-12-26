@@ -17,7 +17,19 @@ export function planRegistryBackfill(
 		lookupTruth: TruthIndex["lookup"];
 	},
 ) {
-	const matches = joinProjectPages(pages, dataset.lookupTruth);
+	const lookupLocal: TruthIndex["lookup"] = (selector) => {
+		const resolved = dataset.lookupTruth(selector);
+		const supplied = projectPath(selector.path ?? "");
+		if (
+			resolved.row &&
+			supplied &&
+			supplied !== resolved.row.identity.path &&
+			dataset.projects.some((p) => p.relativePath === supplied)
+		)
+			return { state: "unknown" };
+		return resolved;
+	};
+	const matches = joinProjectPages(pages, lookupLocal);
 	return matches.map((match, i) => {
 		const page = pages[i]!;
 		const selector = pageIdentity(page);
@@ -25,13 +37,7 @@ export function planRegistryBackfill(
 		const path = match.row.identity.path;
 		const candidates = dataset.projects.filter((p) => p.relativePath === path);
 		const supplied = projectPath(selector.path ?? "");
-		if (
-			candidates.length !== 1 ||
-			(!supplied && !selector.key) ||
-			(supplied &&
-				supplied !== path &&
-				dataset.projects.some((p) => p.relativePath === supplied))
-		)
+		if (candidates.length !== 1 || (!supplied && !selector.key))
 			return undefined;
 		const row = candidates[0]!;
 		const properties: Record<string, unknown> = {};

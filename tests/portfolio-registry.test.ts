@@ -230,6 +230,19 @@ test("dataset publishes separate registry values for namesakes in both input ord
 						lookupTruth: single.lookup,
 					}),
 				).toEqual([undefined, undefined]);
+			for (const group of [disputed, [...disputed].reverse()]) {
+				const literal = planRegistryBackfill(group, {
+					...dataset,
+					lookupTruth: single.lookup,
+					projects: [
+						...dataset.projects,
+						{ ...dataset.projects[0]!, relativePath: left + "." },
+					],
+				});
+				expect(literal.filter(Boolean).map((x) => x!.pageId)).toEqual([
+					"a".repeat(32),
+				]);
+			}
 			const { healthProperties, buildDateProperties, linkedBuildPlan } =
 				await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
 			const incomplete = page("c", "");
@@ -287,6 +300,12 @@ test("dataset publishes separate registry values for namesakes in both input ord
 				),
 			).toEqual({ [left]: "active", [right]: "parked" });
 		}
+		await rm(join(root, right), { recursive: true });
+		const local = (await buildProjectIntelligenceDataset()).projects.find(
+			(x) => x.relativePath === left,
+		)!;
+		expect(local.canonicalNotes).not.toContain("wrong twin evidence");
+		expect(local.canonicalStatus).not.toBe("Paused");
 		await mkdir(join(root, "A+B"));
 		await writeFile(
 			file,

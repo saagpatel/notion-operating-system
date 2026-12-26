@@ -240,15 +240,18 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 	const projects = await Promise.all(
 		inventory.map(async (project) => {
 			const label = project.projectName;
-			const unique = label !== "" && titleCounts.get(label) === 1;
+			const match = resolveTruthProject(sources.truth, {
+				path: project.relativePath,
+			});
+			const unique =
+				label !== "" &&
+				titleCounts.get(label) === 1 &&
+				!sources.truth.byTitle.get(label)?.some((owner) => owner !== match.row);
 			const workbookRow = unique ? sources.workbookRows.get(label) : undefined;
 			const named = unique ? sources.detailEntries.get(label) : undefined;
 			const detail =
 				detailByPath.get(normalizePathKey(project.relativePath)) ??
 				(!named?.relativePath ? named : undefined);
-			const match = resolveTruthProject(sources.truth, {
-				path: project.relativePath,
-			});
 			const registry = match.row?.registry;
 			const projectPath = path.join(PROJECTS_ROOT, project.relativePath);
 			const signals = await inspectProjectSignals(projectPath, detail);
