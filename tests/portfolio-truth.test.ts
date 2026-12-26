@@ -768,3 +768,37 @@ test("metadata alone never proves an empty rollup", async () => {
 		}
 	}
 });
+test("even keyed title previews prevent a title-only match and unreadable types reserve claims", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("a", "one", "Alpha"), project("b", "two", "Beta")],
+	});
+	const a = page("1", "Alpha"),
+		keyed = page("1", "Alpha", "", "a"),
+		preview = page("2", "Al", "", "b");
+	Object.assign(preview.properties, {
+		Name: { type: "title", has_more: true, title: [{ plain_text: "Al" }] },
+	});
+	for (const pair of [
+		[a, preview],
+		[preview, a],
+	])
+		expect(joinProjectPages(pair, truth.lookup)[pair.indexOf(a)]?.state).toBe(
+			"ambiguous",
+		);
+	expect(joinProjectPages([keyed, preview], truth.lookup)[0]?.state).toBe(
+		"matched",
+	);
+	for (const column of ["Project Key", "Local Path"]) {
+		const bad = page("3", "Old");
+		Object.assign(bad.properties, { [column]: { type: 42 } });
+		for (const pair of [
+			[keyed, bad],
+			[bad, keyed],
+		])
+			expect(
+				joinProjectPages(pair, truth.lookup)[pair.indexOf(keyed)]?.state,
+			).toBe("ambiguous");
+	}
+});

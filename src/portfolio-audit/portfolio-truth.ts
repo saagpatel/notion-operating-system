@@ -189,6 +189,11 @@ export function joinProjectPages<T>(
 			const cell = object(value);
 			// Missing or unrecognized payloads provide no evidence of emptiness.
 			const kind = cell.type;
+			if (
+				Object.hasOwn(cell, "type") &&
+				(typeof kind !== "string" || !kind.trim())
+			)
+				prefixes.push("");
 			if (typeof kind === "string") {
 				const payload = cell[kind];
 				if (kind === "rollup" || kind === "formula") {
@@ -425,7 +430,8 @@ export function joinProjectPages<T>(
 	}
 	const partialKeys: string[] = [],
 		partialPaths: { prefix: string; title: string }[] = [];
-	const partialTitles: string[] = [];
+	const partialTitles: string[] = [],
+		allTitlePrefixes: string[] = [];
 	const titleOnly = new Set<DataSourcePageRef>();
 	for (const page of pages) {
 		const keyPrefixes: string[] = [],
@@ -437,7 +443,10 @@ export function joinProjectPages<T>(
 			const cell = page.properties[name];
 			if (
 				Object.hasOwn(page.properties, name) &&
-				(!cell || typeof cell !== "object" || !cell.type)
+				(!cell ||
+					typeof cell !== "object" ||
+					typeof cell.type !== "string" ||
+					!cell.type.trim())
 			)
 				prefixes.push("");
 		}
@@ -449,6 +458,7 @@ export function joinProjectPages<T>(
 		);
 		for (const prefix of keyPrefixes) partialKeys.push(prefix);
 		const truncated = partialTitle(page);
+		if (truncated !== undefined) allTitlePrefixes.push(truncated);
 		const title = truncated === undefined ? exactTitle(page.title) : "";
 		for (const prefix of pathPrefixes) partialPaths.push({ prefix, title });
 		if (
@@ -504,7 +514,8 @@ export function joinProjectPages<T>(
 		const suppliedPath = projectPath(selector.path ?? "");
 		if (
 			(titleOnly.has(page) &&
-				titles.get(exactTitle(page.title))!.length !== 1) ||
+				(titles.get(exactTitle(page.title))!.length !== 1 ||
+					allTitlePrefixes.some((prefix) => page.title.startsWith(prefix)))) ||
 			!pageId(page) ||
 			ids.get(pageId(page))!.length !== 1 ||
 			(suppliedPath && disputed(paths, suppliedPath, page))
