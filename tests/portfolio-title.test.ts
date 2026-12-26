@@ -229,6 +229,11 @@ test("property items reject missing destinations and invalid date ranges", async
 		date("2026-01-01T00:00:00.000002Z", "2026-01-01T00:00:00.000001Z"),
 		...[
 			"ftp://www.notion.so/" + "1".repeat(32),
+			"https://api.notion.com/v1/users/" + "1".repeat(32),
+			"https://api.notion.com/" + "1".repeat(32),
+			"https://www.notion.so/v1/users/" + "1".repeat(32),
+			"https://www.notion.so/api/" + "1".repeat(32),
+			"https://www.notion.so/%2f-" + "1".repeat(32),
 			"https://www.notion.so/" + "2".repeat(32) + "?p=a-" + "1".repeat(32),
 			"notion://example.invalid/" + "1".repeat(32),
 		].map((href) => ({
