@@ -114,3 +114,27 @@ test("ignores indented and fenced examples containing registry tables", () => {
 		expect(rows.get("B")).toBeUndefined();
 	}
 });
+test("reserves split labels regardless of order without importing quoted examples", () => {
+	const header = "| Project | Status |\n|---|---|\n";
+	for (const label of ["A|B", "A | B", "A|B|C"]) {
+		const valid = "| " + label.replaceAll("|", "\\|") + " | active |";
+		const damaged = "| " + label + " | parked |";
+		for (const rows of [
+			[valid, damaged],
+			[damaged, valid],
+		])
+			expect(
+				parseRegistry(header + rows.join("\n")).get(label),
+			).toBeUndefined();
+	}
+	const actual = header + "| A | active |";
+	const quoted = "> | Project | Status |\n> |---|---|\n> | A | parked |";
+	expect(parseRegistry(actual + "\n\n" + quoted).get("A")?.status).toBe(
+		"active",
+	);
+	expect(
+		parseRegistry(actual + "\n\n<!--\n" + header + "| A | parked |\n-->").get(
+			"A",
+		)?.status,
+	).toBe("active");
+});

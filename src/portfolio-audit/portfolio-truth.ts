@@ -61,6 +61,8 @@ export function parseRegistry(registryText: string) {
 	let header: string[] | undefined;
 	let malformed = 0;
 	const blocked = new Set<string>();
+	const disputed: string[] = [];
+	let comment = false;
 	let fence = "";
 	let damaged = false;
 	let pending: string[] | undefined;
@@ -73,10 +75,17 @@ export function parseRegistry(registryText: string) {
 				fence = "";
 			continue;
 		}
+		if (comment || line.startsWith("<!--")) {
+			comment = !line.includes("-->");
+			header = pending = undefined;
+			damaged = false;
+			continue;
+		}
 		const opening = /^ {0,3}(~{3,}|`{3,})/.exec(raw);
 		if (opening) fence = opening[1]!;
 		if (
 			fence ||
+			line.startsWith(">") ||
 			/^(?: {4}| {0,3}\t| {0,3}#{1,6}(?:\s|$))/.test(raw) ||
 			!line.includes("|")
 		) {
@@ -87,7 +96,7 @@ export function parseRegistry(registryText: string) {
 			continue;
 		}
 		const leading = line.startsWith("|");
-		const cells: string[] = [];
+		const parts: string[] = [];
 		let cell = "";
 		let closed = false;
 		for (let i = leading ? 1 : 0; i < line.length; i++) {
@@ -96,13 +105,17 @@ export function parseRegistry(registryText: string) {
 			if (ch === "\\" && (line[i + 1] === "|" || line[i + 1] === "\\")) {
 				cell += line[++i]!;
 			} else if (ch === "|") {
-				cells.push(cell.trim());
+				parts.push(cell);
 				cell = "";
 				closed = true;
 			} else cell += ch;
 		}
-		if (!closed) cells.push(cell.trim());
+		if (!closed) parts.push(cell);
+		const cells = parts.map((value) => value.trim());
 		if (!header && !pending) {
+			// Only top-level delimited headers are emitted by the registry.
+			if (!leading || !closed) continue;
+
 			if (cells.includes("Project") && cells.includes("Status"))
 				pending = cells;
 			continue;
@@ -137,6 +150,9 @@ export function parseRegistry(registryText: string) {
 			// Reserve all candidate cells, even outside the expected column.
 			if (cells.length !== header.length) {
 				for (const label of cells) if (label) blocked.add(label);
+				// Keep untrimmed spacing around separators, so a split label can
+				// be recognized against a valid entry before or after this row.
+				disputed.push(parts.join("|"));
 			} else
 				header.forEach((column, i) => {
 					const label = cells[i];
@@ -151,6 +167,10 @@ export function parseRegistry(registryText: string) {
 			contextQuality: row["Context Quality"],
 			notes: row.Notes,
 		});
+	}
+	for (const { label } of rows) {
+		if (label.includes("|") && disputed.some((line) => line.includes(label)))
+			blocked.add(label);
 	}
 	const index = indexLabels(rows, (row) => row.label, blocked);
 	return {
