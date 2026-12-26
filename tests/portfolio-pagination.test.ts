@@ -2164,7 +2164,50 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 			"ambiguous",
 			"matched",
 		]);
-		request.mockResolvedValueOnce({ results: [page], has_more: false });
-		await expect(read()).rejects.toThrow();
+		if (!id) {
+			const anonymous = { ...other("a", "Alpha"), id: undefined };
+			request.mockResolvedValueOnce({
+				results: [anonymous, other("c", "Beta")],
+				has_more: false,
+			});
+			const issued = await read("snapshot");
+			expect(issued[0]?.titlePartial).toBeUndefined();
+			expect(pageIdentity(issued[0]!)).toEqual({ title: "Alpha" });
+			expect(
+				joinProjectPages(issued, index.lookup).map((m) => m.state),
+			).toEqual(["ambiguous", "matched"]);
+			request.mockResolvedValueOnce({ results: [page], has_more: false });
+			await expect(read()).rejects.toThrow(/Missing project page id/);
+		} else {
+			const client = Object.create(
+				DirectNotionClient.prototype,
+			) as DirectNotionClient;
+			const revision = vi.fn().mockResolvedValue({
+				id,
+				parentDataSourceId: projectSchema.id,
+				inTrash: false,
+				properties: page.properties,
+			});
+			const hydrate = vi.fn().mockResolvedValue(page.properties.Name.title);
+			Object.assign(client, {
+				queryDataSourcePages: async () => ({
+					results: [page],
+					has_more: false,
+				}),
+				retrieveFullTitle: hydrate,
+				retrievePageState: revision,
+			});
+			await expect(
+				fetchProjectInventory(
+					client,
+					projectSchema.id,
+					"Name",
+					projectSchema,
+					true,
+				),
+			).rejects.toThrow(/Project changed during title hydration/);
+			expect(hydrate).toHaveBeenCalledTimes(1);
+			expect(revision).toHaveBeenCalledTimes(1);
+		}
 	}
 });
