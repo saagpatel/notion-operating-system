@@ -205,6 +205,7 @@ export function consumeProjectPage(page: DataSourcePageRef) {
 
 // Bind even an empty enumeration to its source. Keep the original members
 // private so replacing or removing a row cannot mint a live-read receipt.
+const snapshotMembers = new WeakSet<DataSourcePageRef>();
 const issuedInventories = new WeakMap<
 	DataSourcePageRef[],
 	{
@@ -250,13 +251,15 @@ export async function fetchProjectInventory(
 		snapshotOnly: mode === "snapshot",
 		buildLogId,
 	});
-	if (mode === "snapshot")
+	if (mode === "snapshot") {
+		for (const page of pages) snapshotMembers.add(page);
 		issuedInventories.set(pages, {
 			buildLogId: normalizedReferenceId(buildLogId)!,
 			source: normalizeNotionId(dataSourceId),
 			members: pages.slice(),
 			observedAt: new Date().toISOString(),
 		});
+	}
 	return pages;
 }
 
@@ -423,6 +426,10 @@ export async function fetchAllPages(
 				"unsupported" in cell ||
 				result?.function !== "count" ||
 				incompleteStatus(result) ||
+				Object.keys(result).some(
+					(key) =>
+						!["type", "function", "request_status", result.type].includes(key),
+				) ||
 				"unsupported" in result ||
 				(!(result.type === "incomplete" && !("number" in result)) &&
 					(result.type !== "number" ||
@@ -552,7 +559,7 @@ export async function fetchAllPages(
 		return {
 			title: page.title,
 			fragments: titles.get(page),
-			exported: options.snapshotOnly ? snapshotRecord(page) : undefined,
+			exported: options.snapshotOnly ? snapshotInputs(page) : undefined,
 			dates: options.snapshotOnly ? snapshotDates(page.properties) : undefined,
 			key: selectorEvidence(page, "Project Key"),
 			path: selectorEvidence(page, "Local Path"),
@@ -925,7 +932,7 @@ export async function fetchAllPages(
 					)
 						throw new Error("Project changed during blocker hydration");
 					const projected = (properties: unknown) =>
-						snapshotRecord({
+						snapshotInputs({
 							id: page.id,
 							url: "",
 							title: "",
@@ -1243,6 +1250,10 @@ const snapshotColumns = {
 	"Biggest Blocker": "rich_text",
 };
 export function snapshotRecord(page: DataSourcePageRef) {
+	if (!snapshotMembers.has(page)) throw new Error("Unverified snapshot page");
+	return snapshotInputs(page);
+}
+function snapshotInputs(page: DataSourcePageRef) {
 	return {
 		id: page.id,
 		url: page.url,

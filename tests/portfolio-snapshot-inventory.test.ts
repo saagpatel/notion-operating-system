@@ -687,6 +687,12 @@ test("matching session totals cannot override incomplete property status", async
 	const sessions = baseFields["Build Sessions"],
 		count = baseFields["Build Session Count"];
 	for (const fields of [
+		{
+			"Build Session Count": {
+				...count,
+				rollup: { ...count.rollup, array: [] },
+			},
+		},
 		{ "Build Sessions": { ...sessions, ...warning } },
 		{ "Build Session Count": { ...count, ...warning } },
 		{
@@ -754,6 +760,10 @@ test("receipt binds the build log and verifies the full session set and blocker"
 	});
 	const properties = {
 		...baseFields,
+		"Related Research Count": {
+			type: "rollup",
+			rollup: { type: "number", number: 7 },
+		},
 		Name: { type: "title", id: "title", title: [text("Project")] },
 		"Build Sessions": {
 			id: "sessions",
@@ -966,18 +976,16 @@ test("receipt binds the build log and verifies the full session set and blocker"
 	);
 	const row = snapshotPages(await read(), projectSchema.id, buildLogId)
 		.pages[0]!;
-	expect(
+	expect(snapshotRecord(row)).not.toHaveProperty("relatedResearchCount");
+	expect(() =>
 		snapshotRecord({
 			...row,
 			properties: {
 				...row.properties,
-				"Related Research Count": {
-					type: "rollup",
-					rollup: { type: "number", number: 7 },
-				},
+				Name: { type: "title", has_more: true, title: [text("Part")] },
 			},
 		}),
-	).not.toHaveProperty("relatedResearchCount");
+	).toThrow(/Unverified snapshot page/);
 	expect(JSON.parse(JSON.stringify(snapshotRecord(row))).url).toBe("");
 	expect(snapshotRecord(row)).toMatchObject({
 		buildSessionCount: 26,
