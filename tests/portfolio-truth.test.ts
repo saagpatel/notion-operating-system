@@ -402,7 +402,11 @@ test("an unresolved title-only page reserves every namesake, but verified keys c
 	const { joinProjectPages } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	const truth = indexTruthProjects({
-		projects: [first, second, project("", "other", "Other")],
+		projects: [
+			first,
+			second,
+			{ identity: { path: "other", display_name: "Other" } },
+		],
 	});
 	const a = page("1", "Twin", "", "key-a"),
 		b = page("2", "Twin", "", "key-b"),
