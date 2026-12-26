@@ -733,6 +733,21 @@ function exclusiveItem(item: object, type: string) {
 		["object", "id", "type", "request_status", "next_url", type].includes(key),
 	);
 }
+// The result rows contain the rolled-up values, not the aggregate.
+// Their property IDs and types may differ from the count descriptor.
+function singularResult(value: unknown) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const row = value as Record<string, unknown>;
+	const type = row["type"];
+	return (
+		typeof type === "string" &&
+		/^[a-z][a-z0-9_]*$/.test(type) &&
+		!["object", "id", "type", "request_status", "next_url"].includes(type) &&
+		(row["object"] === undefined || row["object"] === "property_item") &&
+		Object.hasOwn(row, type) &&
+		exclusiveItem(row, type)
+	);
+}
 export class PageIdentityReader {
 	constructor(
 		private readonly http: {
@@ -868,6 +883,7 @@ export class PageIdentityReader {
 				"unsupported" in rollup ||
 				!exclusiveRollupPayload(rollup) ||
 				incompleteStatus(rollup) ||
+				!response.results.every(singularResult) ||
 				markedPayload(response.results) ||
 				(response.request_status !== undefined &&
 					(response.request_status?.type !== "complete" ||
