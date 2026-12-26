@@ -318,9 +318,7 @@ export async function fetchAllPages(
 	function verifySnapshotFields(input: unknown) {
 		if (!options.snapshotOnly) return;
 		const bag = input as Record<string, NotionPageProperty> | undefined;
-		for (const name of [titlePropertyName, "Project Key", "Local Path"])
-			if (markedPayload(bag?.[name]))
-				throw new Error("Invalid inline snapshot identity field");
+		throw new Error("Invalid inline snapshot identity field");
 		// Auxiliary research, skill and tool counts do not enter snapshot signals.
 		{
 			const name = "Build Session Count";
