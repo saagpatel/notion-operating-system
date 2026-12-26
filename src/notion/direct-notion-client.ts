@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
+import { type IdentityFragment, validReference } from "./identity-fragment.js";
+type TitleItem = IdentityFragment & { plain_text: string; href?: string };
 import type {
 	ContentUpdate,
 	CreatePageInput,
@@ -202,23 +205,10 @@ export class DirectNotionClient implements NotionApi {
 	public async retrieveFullTitle(
 		pageId: string,
 		propertyId: string,
-	): Promise<
-		Array<{
-			plain_text: string;
-			href?: string;
-			type?: string;
-			mention?: {
-				type?: string;
-				user?: { id?: string };
-				page?: { id?: string };
-				database?: { id?: string };
-			};
-		}>
-	> {
+	): Promise<TitleItem[]> {
 		const first = await this.readTitleItems(pageId, propertyId);
 		if (
-			JSON.stringify(first) !==
-			JSON.stringify(await this.readTitleItems(pageId, propertyId))
+			!isDeepStrictEqual(first, await this.readTitleItems(pageId, propertyId))
 		)
 			throw new Error("Project changed during title hydration");
 		return first;
@@ -226,17 +216,7 @@ export class DirectNotionClient implements NotionApi {
 	private async readTitleItems(pageId: string, propertyId: string) {
 		const seen = new Set<string>();
 		let cursor: string | undefined;
-		const title: Array<{
-			plain_text: string;
-			href?: string;
-			type?: string;
-			mention?: {
-				type?: string;
-				user?: { id?: string };
-				page?: { id?: string };
-				database?: { id?: string };
-			};
-		}> = [];
+		const title: TitleItem[] = [];
 		do {
 			const params = new URLSearchParams({ page_size: "100" });
 			if (cursor) params.set("start_cursor", cursor);
@@ -249,18 +229,7 @@ export class DirectNotionClient implements NotionApi {
 				results?: Array<{
 					id?: string;
 					type?: string;
-					title?: {
-						plain_text?: string;
-						href?: string | null;
-						text?: { content?: string; link?: { url?: string } | null };
-						type?: string;
-						mention?: {
-							type?: string;
-							user?: { id?: string };
-							page?: { id?: string };
-							database?: { id?: string };
-						};
-					};
+					title?: IdentityFragment;
 				}>;
 				has_more?: boolean;
 				next_cursor?: string | null;
@@ -293,6 +262,22 @@ export class DirectNotionClient implements NotionApi {
 				const href = item.title.href;
 				if (href != null && (typeof href !== "string" || !href.trim()))
 					throw new Error("Invalid project title link");
+				if (!validReference(item.title))
+					throw new Error(
+						"Unsupported project title fragment or invalid target",
+					);
+				const base = {
+					plain_text: item.title.plain_text,
+					...(href ? { href } : {}),
+				};
+				if (item.title.type === "equation") {
+					title.push({
+						...base,
+						type: "equation",
+						equation: item.title.equation,
+					});
+					continue;
+				}
 				const m = item.title.mention;
 				if (item.title.type === "text" && m === undefined) {
 					const text = item.title.text;
@@ -311,20 +296,30 @@ export class DirectNotionClient implements NotionApi {
 					});
 					continue;
 				}
+				if (item.title.type !== "mention" || !m?.type)
+					throw new Error("Unsupported project title fragment");
 				if (
-					item.title.type !== "mention" ||
-					!m ||
-					(m.type !== "user" && m.type !== "page" && m.type !== "database")
+					m.type === "date" ||
+					m.type === "template_mention" ||
+					m.type === "link_preview" ||
+					m.type === "link_mention"
+				) {
+					const mention =
+						m.type === "link_mention"
+							? { type: m.type, link_mention: { href: m.link_mention?.href } }
+							: { type: m.type, [m.type]: m[m.type] };
+					title.push({ ...base, type: "mention", mention });
+					continue;
+				}
+				if (
+					m.type !== "user" &&
+					m.type !== "page" &&
+					m.type !== "database" &&
+					m.type !== "custom_emoji"
 				)
 					throw new Error("Unsupported project title fragment");
 				const id = m[m.type]?.id;
-				if (
-					typeof id !== "string" ||
-					!/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(
-						id,
-					)
-				)
-					throw new Error("Missing project title reference target");
+				if (!id) throw new Error("Missing project title reference target");
 				title.push({
 					type: "mention",
 					...(href ? { href } : {}),

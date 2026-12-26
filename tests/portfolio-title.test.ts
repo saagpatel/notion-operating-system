@@ -204,3 +204,146 @@ test("checks each item identity and linked text destination", async () => {
 	await expect(read()).rejects.toThrow(/changed during/);
 	expect((await read())[0]?.href).toBe("https://example.invalid/b");
 });
+test("property items reject missing destinations and invalid date ranges", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const read = () => client.retrieveFullTitle("page", "title");
+	const wrap = (fragment: unknown) => ({
+		property_item: { type: "title", id: "title" },
+		results: [{ id: "title", type: "title", title: fragment }],
+		has_more: false,
+	});
+	const date = (start: string, end?: string, time_zone?: string) => ({
+		type: "mention",
+		plain_text: "day",
+		mention: { type: "date", date: { start, end, time_zone } },
+	});
+	for (const fragment of [
+		date("not-a-date"),
+		{
+			type: "equation",
+			plain_text: "Alpha",
+			equation: { expression: "Alpha" },
+			href: "https://example.invalid/",
+		},
+		{
+			type: "mention",
+			plain_text: "A",
+			mention: { type: "page", page: { id: "2".repeat(32) } },
+			href: "https://www.notion.so/acme/Roadmap-" + "1".repeat(32),
+		},
+		date("2026-01-01T12:00:00", undefined, "+05:30"),
+		date("2026-03-08T02:30:00", undefined, "America/Los_Angeles"),
+		date("2026-11-01T01:30:00", undefined, "America/Los_Angeles"),
+		date("2026-01-01T00:00:00.000002Z", "2026-01-01T00:00:00.000001Z"),
+		...[
+			"ftp://www.notion.so/" + "1".repeat(32),
+			"https://api.notion.com/v1/users/" + "1".repeat(32),
+			"https://api.notion.com/" + "1".repeat(32),
+			"https://www.notion.so/v1/users/" + "1".repeat(32),
+			"https://www.notion.so/api/" + "1".repeat(32),
+			"https://www.notion.so/%2f-" + "1".repeat(32),
+			"https://www.notion.so/" + "2".repeat(32) + "?p=a-" + "1".repeat(32),
+			"notion://example.invalid/" + "1".repeat(32),
+		].map((href) => ({
+			type: "mention",
+			plain_text: "A",
+			href,
+			mention: { type: "page", page: { id: "1".repeat(32) } },
+		})),
+		date("2026-02-29"),
+		date("2026-01-01", "bad"),
+		date("2026-01-01", "2025-12-31"),
+		date("2026-01-01T25:00:00Z"),
+		{
+			type: "mention",
+			plain_text: "A",
+			href: "https://www.notion.com/pricing",
+			mention: { type: "page", page: { id: "1".repeat(32) } },
+		},
+	]) {
+		requestJson.mockReset().mockResolvedValue(wrap(fragment));
+		await expect(read()).rejects.toThrow(/Unsupported project title fragment/);
+		expect(requestJson).toHaveBeenCalledTimes(1);
+	}
+	for (const fragment of [
+		date("2024-02-29"),
+		{
+			type: "mention",
+			plain_text: "A",
+			mention: { type: "page", page: { id: "1".repeat(32) } },
+			href: "https://www.notion.so/acme/Roadmap-" + "1".repeat(32),
+		},
+		{
+			type: "mention",
+			plain_text: "A",
+			href: "https://www.notion.so/" + "2".repeat(32) + "?p=" + "1".repeat(32),
+			mention: { type: "page", page: { id: "1".repeat(32) } },
+		},
+		date("2026-01-01T12:30:00.000-08:00", "2026-01-01T21:00:00Z"),
+		date("2026-01-01T12:00:00", undefined, "America/Los_Angeles"),
+		{ type: "equation", plain_text: "a", equation: { expression: "a" } },
+		{
+			type: "mention",
+			plain_text: "a",
+			mention: { type: "custom_emoji", custom_emoji: { id: "1".repeat(32) } },
+		},
+	]) {
+		requestJson.mockResolvedValue(wrap(fragment));
+		expect(await read()).toEqual([fragment]);
+	}
+	const emoji = (id: string) => ({
+		type: "mention",
+		plain_text: "same",
+		mention: { type: "custom_emoji", custom_emoji: { id } },
+	});
+	const compact = "0123456789ab4def8123456789abcdef";
+	requestJson
+		.mockResolvedValueOnce(wrap(emoji("01234567-89AB-4DEF-8123-456789ABCDEF")))
+		.mockResolvedValue(wrap(emoji(compact)));
+	const [item] = await read();
+	const href: string | undefined = item?.href;
+	expect(href).toBeUndefined();
+	expect(item).toEqual(emoji(compact));
+	requestJson.mockResolvedValueOnce(wrap(emoji("1".repeat(32))));
+	await expect(read()).rejects.toThrow(/changed during/);
+});
+test("preview and rich link mentions require a web destination", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const requestJson = vi.fn();
+	Object.assign(client, { http: { requestJson } });
+	for (const type of ["link_preview", "link_mention"]) {
+		for (const href of [
+			"javascript:void(0)",
+			"data:,",
+			"https://example.invalid/path",
+		]) {
+			const fragment = {
+				type: "mention",
+				plain_text: "roadmap",
+				mention: {
+					type,
+					[type]: type === "link_preview" ? { url: href } : { href },
+				},
+			};
+			requestJson.mockReset().mockResolvedValue({
+				property_item: { type: "title", id: "title" },
+				results: [{ id: "title", type: "title", title: fragment }],
+				has_more: false,
+			});
+			const read = client.retrieveFullTitle("page", "title");
+			if (href.startsWith("https:")) expect(await read).toEqual([fragment]);
+			else {
+				await expect(read).rejects.toThrow(
+					/Unsupported project title fragment/,
+				);
+				expect(requestJson).toHaveBeenCalledTimes(1);
+			}
+		}
+	}
+});
