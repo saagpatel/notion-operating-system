@@ -62,7 +62,10 @@ interface RelationPropertyItemClient {
 
 export interface FetchAllPagesOptions {
 	exactProjectIdentity?: boolean;
-	projectSchema?: { id: string; properties: Record<string, { type: string }> };
+	projectSchema?: {
+		id: string;
+		properties: Record<string, { type: string; id?: string }>;
+	};
 	retainPartialSelectors?: boolean;
 	filter?: Record<string, unknown>;
 	sorts?: Array<Record<string, unknown>>;
@@ -144,6 +147,17 @@ export async function fetchAllPages(
 			schema.properties?.[titlePropertyName]?.type !== "title")
 	)
 		throw new Error("Missing or mismatched project schema");
+	function matchesColumn(name: string, cell: NotionPageProperty | undefined) {
+		const expected = schema?.properties[name];
+		return (
+			!!expected &&
+			expected.type === cell?.type &&
+			(expected.id === undefined ||
+				(typeof expected.id === "string" &&
+					!!expected.id.trim() &&
+					expected.id === cell?.id))
+		);
+	}
 	const reader = () =>
 		client instanceof DirectNotionClient
 			? client
@@ -283,6 +297,12 @@ export async function fetchAllPages(
 				let title = (
 					page.properties as Record<string, NotionPageProperty> | undefined
 				)?.[titlePropertyName];
+				if (
+					options.exactProjectIdentity &&
+					!matchesColumn(titlePropertyName, title) &&
+					title?.type === "title"
+				)
+					throw new Error("Project title schema mismatch");
 				const preview = options.exactProjectIdentity
 					? titleEvidence(title)
 					: undefined;
@@ -438,7 +458,7 @@ export async function fetchAllPages(
 					if (Object.hasOwn(page.properties, name)) {
 						if (
 							!Object.hasOwn(schema!.properties, name) ||
-							schema!.properties[name]?.type === page.properties[name]?.type
+							matchesColumn(name, page.properties[name])
 						)
 							continue;
 						if (!options.retainPartialSelectors)
