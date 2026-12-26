@@ -22,7 +22,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 	request.mockResolvedValueOnce(part).mockResolvedValueOnce(part);
 	await expect(read()).rejects.toThrow(/pagination/);
 	const page = {
-		id: "0123456789abcdef0123456789abcdef",
+		id: "0123456789ab4def8123456789abcdef",
 		url: "",
 		properties: { Name: { type: "title", title: [{ plain_text: "Alpha " }] } },
 	};
@@ -32,7 +32,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 	expect((await read())[0]?.title).toBe("Alpha ");
 	const moved = {
 		...page,
-		id: "01234567-89AB-CDEF-0123-456789ABCDEF",
+		id: "01234567-89AB-4DEF-8123-456789ABCDEF",
 		properties: { Name: { type: "title", title: [{ plain_text: "Beta" }] } },
 	};
 	request
