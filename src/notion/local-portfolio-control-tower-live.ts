@@ -1,8 +1,8 @@
+import { registerProjectPage } from "../portfolio-audit/project-page-proof.js";
 import { singleTitle } from "./project-title-schema.js";
 import {
 	cappedReference,
-	recordHydratedTitle,
-	selectorText,
+	inlineSelector,
 } from "../portfolio-audit/portfolio-truth.js";
 import {
 	type IdentityFragment,
@@ -127,13 +127,13 @@ function projectParent(value: unknown, source: string) {
 	);
 }
 
-const pendingTitles = new WeakMap<DataSourcePageRef, NotionPageProperty>();
-export function consumeCompletedTitle(
-	page: DataSourcePageRef,
-	cell: NotionPageProperty,
-) {
-	return pendingTitles.get(page) === cell && pendingTitles.delete(page);
+const pendingTitles = new WeakMap<DataSourcePageRef, "inline" | "complete">();
+export function consumeProjectPage(page: DataSourcePageRef) {
+	const proof = pendingTitles.get(page);
+	pendingTitles.delete(page);
+	return proof;
 }
+
 export async function fetchAllPages(
 	client: Client | DirectNotionClient,
 	dataSourceId: string,
@@ -451,7 +451,7 @@ export async function fetchAllPages(
 						(!options.retainPartialSelectors &&
 							(["Local Path", "Project Key"] as const).some(
 								(name) =>
-									!selectorText(
+									!inlineSelector(
 										{
 											properties: page.properties as Record<
 												string,
@@ -536,10 +536,11 @@ export async function fetchAllPages(
 				}
 			}
 		}
-		for (const [index, cell] of completed) {
-			pendingTitles.set(pages[index]!, cell);
-			await recordHydratedTitle(pages[index]!, cell);
-		}
+		if (options.exactProjectIdentity)
+			for (const [index, page] of pages.entries()) {
+				pendingTitles.set(page, completed.has(index) ? "complete" : "inline");
+				await registerProjectPage(page);
+			}
 		return { pages, multiple: hydrated || seenCursors.size > 0 };
 	}
 }
@@ -846,7 +847,7 @@ function selectorEvidence(
 ) {
 	const cell = page.properties[name];
 	return [
-		selectorText(page, name),
+		inlineSelector(page, name),
 		cell?.type,
 		cell?.id,
 		cell?.has_more,
