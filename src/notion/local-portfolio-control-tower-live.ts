@@ -42,6 +42,7 @@ export interface NotionPageProperty {
 }
 
 export interface DataSourcePageRef {
+	titlePartial?: boolean;
 	id: string;
 	url: string;
 	title: string;
@@ -69,6 +70,7 @@ export interface FetchAllPagesOptions {
 		properties: Record<string, { type: string; id?: string }>;
 	};
 	retainPartialSelectors?: boolean;
+	snapshotOnly?: boolean;
 	filter?: Record<string, unknown>;
 	sorts?: Array<Record<string, unknown>>;
 	pageSize?: number;
@@ -137,20 +139,46 @@ export function consumeProjectPage(page: DataSourcePageRef) {
 	return proof;
 }
 
+// Bind even an empty enumeration to its source. Keep the original members
+// private so replacing or removing a row cannot mint a live-read receipt.
+const issuedInventories = new WeakMap<
+	DataSourcePageRef[],
+	{ source: string; members: DataSourcePageRef[] }
+>();
+export function snapshotPages(pages: DataSourcePageRef[], source: string) {
+	const issued = issuedInventories.get(pages);
+	if (
+		!issued ||
+		issued.source !== normalizeNotionId(source) ||
+		issued.members.length !== pages.length ||
+		issued.members.some((page, i) => page !== pages[i])
+	)
+		throw new Error(
+			"Snapshot requires an unchanged inventory from the requested source",
+		);
+	return issued.members.slice();
+}
 // Entry point for exact portfolio joins. General-purpose fetchAllPages
 // calls can project or filter data and cannot establish uniqueness.
-export function fetchProjectInventory(
+export async function fetchProjectInventory(
 	client: Client | DirectNotionClient,
 	dataSourceId: string,
 	titlePropertyName: string,
 	projectSchema: NonNullable<FetchAllPagesOptions["projectSchema"]>,
 	retainPartialSelectors = false,
+	mode?: "snapshot",
 ) {
-	return fetchAllPages(client, dataSourceId, titlePropertyName, {
+	const pages = await fetchAllPages(client, dataSourceId, titlePropertyName, {
 		exactProjectIdentity: true,
 		projectSchema,
 		retainPartialSelectors,
+		snapshotOnly: mode === "snapshot",
 	});
+	issuedInventories.set(pages, {
+		source: normalizeNotionId(dataSourceId),
+		members: pages.slice(),
+	});
+	return pages;
 }
 
 export async function fetchAllPages(
@@ -234,21 +262,35 @@ export async function fetchAllPages(
 	const first = await enumerate();
 	if (!options.exactProjectIdentity || !first.multiple) return first.pages;
 	const second = await enumerate();
-	function evidence(pages: DataSourcePageRef[]) {
-		return new Map(
-			pages.map((page) => [
-				page.id,
-				{
-					title: page.title,
-					fragments: titles.get(page),
-					key: selectorEvidence(page, "Project Key"),
-					path: selectorEvidence(page, "Local Path"),
-					edited: page.lastEditedTime,
-				},
-			]),
-		);
+	function evidence(page: DataSourcePageRef) {
+		return {
+			title: page.title,
+			fragments: titles.get(page),
+			key: selectorEvidence(page, "Project Key"),
+			path: selectorEvidence(page, "Local Path"),
+			edited: page.lastEditedTime,
+		};
 	}
-	if (!isDeepStrictEqual(evidence(first.pages), evidence(second.pages)))
+	function consistent() {
+		if (first.pages.length !== second.pages.length) return false;
+		const identified = new Map(
+			first.pages.filter((p) => p.id).map((p) => [p.id, evidence(p)]),
+		);
+		const anonymous = first.pages.filter((p) => !p.id);
+		for (const page of second.pages) {
+			const current = evidence(page);
+			if (page.id) {
+				if (!isDeepStrictEqual(identified.get(page.id), current)) return false;
+				identified.delete(page.id);
+			} else {
+				const i = anonymous.findIndex((row) => isDeepStrictEqual(row, page));
+				if (i < 0) return false;
+				anonymous.splice(i, 1);
+			}
+		}
+		return identified.size === 0 && anonymous.length === 0;
+	}
+	if (!consistent())
 		throw new Error("Project inventory changed during pagination");
 	return second.pages;
 	async function enumerate() {
@@ -327,15 +369,24 @@ export async function fetchAllPages(
 					? structuredClone(raw)
 					: { ...raw };
 				if (options.exactProjectIdentity) {
-					if (typeof page.id !== "string" || !page.id.trim())
-						throw new Error("Missing project page id");
-					const id = normalizedReferenceId(page.id);
+					if (
+						page.id == null ||
+						(typeof page.id === "string" && !page.id.trim())
+					) {
+						if (!options.snapshotOnly)
+							throw new Error("Missing project page id");
+						page.id = "";
+					} else {
+						if (typeof page.id !== "string")
+							throw new Error("Invalid project page id");
+						const id = normalizedReferenceId(page.id);
+						if (!id || seenPageIds.has(id))
+							throw new Error("Missing or repeated project page id");
+						seenPageIds.add(id);
+					}
 					for (const name of ["Local Path", "Project Key"])
 						if (page.properties && Object.hasOwn(page.properties, name))
 							columns.add(name);
-					if (!id || seenPageIds.has(id))
-						throw new Error("Missing or repeated project page id");
-					seenPageIds.add(id);
 				}
 				if (options.exactProjectIdentity) {
 					if (
@@ -376,9 +427,16 @@ export async function fetchAllPages(
 					: undefined;
 				let verified: unknown;
 				let hydratedCell = false;
+				// A missing ID or revision cannot bind hydrated fragments to this read.
+				// Retain the validated inline claim for conflict detection only.
+				const previewOnly =
+					options.snapshotOnly &&
+					(!page.id || !page.last_edited_time) &&
+					(title?.has_more || (title?.title?.length ?? 0) >= 25);
 
 				if (
 					options.exactProjectIdentity &&
+					!previewOnly &&
 					title?.type === "title" &&
 					title.id &&
 					Array.isArray(title.title) &&
@@ -462,11 +520,11 @@ export async function fetchAllPages(
 				}
 				if (
 					options.exactProjectIdentity &&
-					(!page.id?.trim() ||
+					((!options.snapshotOnly && !page.id?.trim()) ||
 						title?.type !== "title" ||
-						title.has_more ||
+						(!previewOnly && title.has_more) ||
 						!Array.isArray(title.title) ||
-						(!verified && title.title.length >= 25) ||
+						(!previewOnly && !verified && title.title.length >= 25) ||
 						(!options.retainPartialSelectors &&
 							(["Local Path", "Project Key"] as const).some(
 								(name) =>
@@ -494,10 +552,12 @@ export async function fetchAllPages(
 							},
 							name,
 						);
-				if (options.exactProjectIdentity && !verified)
+				if (options.exactProjectIdentity && !verified && !previewOnly)
 					verified = verifiedTitle(title!.title!);
 				pages.push({
-					id: normalizeNotionId(page.id),
+					...(previewOnly ? { titlePartial: true } : {}),
+					id:
+						options.snapshotOnly && !page.id ? "" : normalizeNotionId(page.id),
 					url: page.url,
 					createdTime: page.created_time,
 					lastEditedTime: page.last_edited_time,

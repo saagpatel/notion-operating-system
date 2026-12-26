@@ -2009,3 +2009,54 @@ test("conflicting title declarations stop enumeration before a query", async () 
 	).rejects.toThrow(/project schema/);
 	expect(request).not.toHaveBeenCalled();
 });
+
+test("only snapshot inventories preserve anonymous rows and compare all properties across reads", async () => {
+	const { fetchProjectInventory, snapshotPages } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const request = vi.fn();
+	const read = (mode?: "snapshot") =>
+		fetchProjectInventory(
+			{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+			projectSchema.id,
+			"Name",
+			projectSchema,
+			true,
+			mode,
+		);
+	const make = (name: string) => ({
+		parent: { data_source_id: projectSchema.id },
+		in_trash: false,
+		url: "",
+		properties: {
+			Name: { type: "title", id: "title", title: [{ plain_text: "Same" }] },
+			"Current State": { type: "select", select: { name } },
+		},
+	});
+	const a = make("Paused"),
+		b = make("Active");
+	request.mockResolvedValueOnce({ results: [a], has_more: false });
+	await expect(read()).rejects.toThrow(/Missing project page id/);
+	for (const end of [a, b]) {
+		request
+			.mockResolvedValueOnce({
+				results: [a],
+				has_more: true,
+				next_cursor: "second",
+			})
+			.mockResolvedValueOnce({ results: [b], has_more: false })
+			.mockResolvedValueOnce({ results: [b, end], has_more: false });
+		if (end === b) {
+			await expect(read("snapshot")).rejects.toThrow(
+				/changed during pagination/,
+			);
+			continue;
+		}
+		const issued = await read("snapshot");
+		expect(snapshotPages(issued, projectSchema.id)).toHaveLength(2);
+		expect(() => snapshotPages(issued, "1".repeat(32))).toThrow(
+			/requested source/,
+		);
+		issued.pop();
+		expect(() => snapshotPages(issued, projectSchema.id)).toThrow(/unchanged/);
+	}
+});
