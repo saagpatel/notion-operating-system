@@ -46,6 +46,16 @@ test("count aggregates follow cursors and reject unfinished or mismatched respon
 	await expect(read()).rejects.toThrow(/pagination/);
 	expect(requestJson).toHaveBeenCalledTimes(2);
 	for (const bad of [
+		{
+			...done,
+			property_item: {
+				...done.property_item,
+				rollup: {
+					...done.property_item.rollup,
+					request_status: { type: "incomplete" },
+				},
+			},
+		},
 		{ ...done, property_item: { ...done.property_item, id: "other" } },
 		{ ...done, property_item: more.property_item },
 		{
@@ -109,5 +119,114 @@ test("schema preserves count ownership and pagination never discards a higher to
 			/Decreasing rollup count/,
 		);
 		expect(requestJson).toHaveBeenCalledTimes(2);
+	}
+});
+
+test("session pages enforce membership and complete pagination", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const read = () => client.retrieveSessionIds("page", "sessions");
+	const prop = { type: "relation", id: "sessions" };
+	const page = (n: string, next: string | null) => ({
+		property_item: prop,
+		results: [{ ...prop, relation: { id: n.repeat(32) } }],
+		has_more: !!next,
+		next_cursor: next,
+	});
+	requestJson
+		.mockResolvedValueOnce(page("2", "more"))
+		.mockResolvedValueOnce(page("1", null));
+	expect(await read()).toEqual(["1".repeat(32), "2".repeat(32)]);
+	requestJson
+		.mockReset()
+		.mockResolvedValueOnce({ ...page("1", "more+&"), results: [] })
+		.mockResolvedValueOnce(page("2", null));
+	expect(await read()).toEqual(["2".repeat(32)]);
+	expect(requestJson.mock.calls[1]![0]).toBe(
+		"/pages/page/properties/sessions?page_size=100&start_cursor=more%2B%26",
+	);
+	for (const origin of [
+		"https://example.invalid",
+		"https://api.notion.com:8443",
+	]) {
+		requestJson.mockReset().mockResolvedValueOnce({
+			...page("1", "more"),
+			property_item: {
+				...prop,
+				next_url:
+					origin + "/v1/pages/page/properties/sessions?start_cursor=more",
+			},
+		});
+		await expect(read()).rejects.toThrow(/session continuation/);
+		expect(requestJson).toHaveBeenCalledTimes(1);
+	}
+	for (const path of [
+		"page/properties/other",
+		"other/properties/sessions",
+		"page/properties/sessions",
+	]) {
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce({
+				...page("1", "more"),
+				property_item: {
+					...prop,
+					next_url:
+						"https://api.notion.com/v1/pages/" + path + "?start_cursor=more",
+				},
+			})
+			.mockResolvedValueOnce(page("2", null));
+		if (path === "page/properties/sessions")
+			expect(await read()).toHaveLength(2);
+		else {
+			await expect(read()).rejects.toThrow(/session continuation/);
+			expect(requestJson).toHaveBeenCalledTimes(1);
+		}
+	}
+	for (const bad of [
+		{
+			...page("2", null),
+			results: [{ ...prop, id: "other", relation: { id: "2".repeat(32) } }],
+		},
+		page("1", null),
+		page("2", "more"),
+		{ ...page("2", null), next_cursor: "bad" },
+		{ ...page("2", null), property_item: { ...prop, id: "foreign" } },
+	]) {
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce(page("1", "more"))
+			.mockResolvedValueOnce(bad);
+		await expect(read()).rejects.toThrow(/session/);
+	}
+});
+
+test("schema projection preserves nested warnings on required descriptors", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const id = "3".repeat(32);
+	for (const warning of [
+		{ type: "incomplete" },
+		{ type: "unsupported" },
+		{ unsupported: {} },
+		{ incomplete: {} },
+		{ request_status: { type: "incomplete" } },
+	]) {
+		requestJson.mockResolvedValueOnce({
+			id,
+			properties: {
+				Name: { type: "title", id: "title" },
+				Sessions: { id: "sessions", type: "relation", relation: warning },
+			},
+		});
+		expect(
+			(await client.retrieveDataSource(id)).properties["Sessions"],
+		).toMatchObject({ unsupported: true });
 	}
 });

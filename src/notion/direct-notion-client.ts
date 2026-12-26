@@ -1,3 +1,10 @@
+import {
+	marked,
+	incompleteEnvelope,
+	incompleteStatus,
+	markers,
+	markedPayload,
+} from "./property-evidence.js";
 import { isDeepStrictEqual } from "node:util";
 import {
 	type IdentityFragment,
@@ -203,6 +210,12 @@ export class DirectNotionClient implements NotionApi {
 			propertyId,
 		);
 	}
+	public async retrieveSessionIds(pageId: string, propertyId: string) {
+		return new PageIdentityReader(this.http).retrieveSessionIds(
+			pageId,
+			propertyId,
+		);
+	}
 	public async retrieveRollupCount(pageId: string, propertyId: string) {
 		return new PageIdentityReader(this.http).retrieveRollupCount(
 			pageId,
@@ -262,6 +275,8 @@ export class DirectNotionClient implements NotionApi {
 			>;
 		}>(`/data_sources/${dataSourceId}`);
 
+		if (incompleteEnvelope(response))
+			throw new Error("Incomplete data source schema");
 		const properties = Object.fromEntries(
 			Object.entries(response.properties).map(([name, property]) => [
 				name,
@@ -575,12 +590,15 @@ function mapPropertySchema(
 	},
 ): PropertySchema {
 	return {
+		...markers(property),
+		...(markedPayload(property) ? { unsupported: true } : {}),
 		id: property.id,
 		name: property.name ?? name,
 		type: property.type,
 		...(property.type === "rollup" && property.rollup
 			? {
 					rollup: {
+						...markers(property.rollup),
 						relation_property_id: property.rollup.relation_property_id,
 						function: property.rollup.function,
 					},
@@ -655,12 +673,121 @@ function richTextToPlainText(value: unknown): string | undefined {
 	return plainText || undefined;
 }
 
+function continuationMatches(
+	value: unknown,
+	pageId: string,
+	propertyId: string,
+	cursor: string,
+) {
+	if (typeof value !== "string" || !URL.canParse(value)) return false;
+	const url = new URL(value);
+	const match = /^\/(?:v1\/)?pages\/([^/]+)\/properties\/([^/]+)$/.exec(
+		url.pathname,
+	);
+	const tokens = url.searchParams.getAll("start_cursor");
+	if (
+		!match ||
+		tokens.length !== 1 ||
+		tokens[0] !== cursor ||
+		url.origin !== "https://api.notion.com" ||
+		url.username ||
+		url.password ||
+		url.hash
+	)
+		return false;
+	try {
+		const page = decodeURIComponent(match[1]!);
+		return (
+			(page === pageId ||
+				(!!normalizedReferenceId(pageId) &&
+					normalizedReferenceId(pageId) === normalizedReferenceId(page))) &&
+			decodeURIComponent(match[2]!) ===
+				decodeURIComponent(encodeNotionPathSegment(propertyId))
+		);
+	} catch {
+		return false;
+	}
+}
 export class PageIdentityReader {
 	constructor(
 		private readonly http: {
 			requestJson<T extends object>(path: string): Promise<T>;
 		},
 	) {}
+	public async retrieveSessionIds(pageId: string, propertyId: string) {
+		const path =
+			"/pages/" +
+			encodeNotionPathSegment(pageId) +
+			"/properties/" +
+			encodeNotionPathSegment(propertyId);
+		const ids = new Set<string>(),
+			seen = new Set<string>();
+		const same = (id: unknown) =>
+			typeof id === "string" &&
+			encodeNotionPathSegment(id) === encodeNotionPathSegment(propertyId);
+		let cursor: string | undefined;
+		for (;;) {
+			const params = new URLSearchParams({ page_size: "100" });
+			if (cursor) params.set("start_cursor", cursor);
+			const page = await this.http.requestJson<{
+				results?: Array<{
+					id?: string;
+					type?: string;
+					relation?: { id?: string };
+				}>;
+				property_item?: {
+					id?: string;
+					type?: string;
+					next_url?: string | null;
+				};
+				has_more?: boolean;
+				next_cursor?: string | null;
+				request_status?: { type?: string; incomplete_reason?: unknown };
+			}>(path + "?" + params.toString());
+			const prop = page.property_item;
+			if (
+				marked(page) ||
+				markedPayload(prop) ||
+				marked(page.request_status) ||
+				prop?.type !== "relation" ||
+				!same(prop.id) ||
+				!Array.isArray(page.results) ||
+				typeof page.has_more !== "boolean" ||
+				(page.request_status !== undefined &&
+					(page.request_status?.type !== "complete" ||
+						page.request_status.incomplete_reason != null))
+			)
+				throw new Error("Unverified session relation");
+			for (const item of page.results) {
+				const id = normalizedReferenceId(item?.relation?.id);
+				if (
+					!id ||
+					incompleteEnvelope(item) ||
+					markedPayload(item.relation) ||
+					item.type !== "relation" ||
+					!same(item.id) ||
+					ids.has(id)
+				)
+					throw new Error("Invalid session relation member");
+				ids.add(id);
+			}
+			const next = page.next_cursor;
+			if (!page.has_more) {
+				if (next != null || prop.next_url != null)
+					throw new Error("Incomplete session relation");
+				return [...ids].sort();
+			}
+			if (typeof next !== "string" || !next.trim() || seen.has(next))
+				throw new Error("Invalid session cursor");
+			if (
+				prop.next_url !== undefined &&
+				!continuationMatches(prop.next_url, pageId, propertyId, next)
+			)
+				throw new Error("Inconsistent session continuation");
+			seen.add(next);
+			cursor = next;
+		}
+	}
 	/** Count rollups expose the aggregate on the last property page only. */
 	public async retrieveRollupCount(
 		pageId: string,
@@ -700,10 +827,15 @@ export class PageIdentityReader {
 			if (
 				!Array.isArray(response.results) ||
 				typeof response.has_more !== "boolean" ||
+				marked(response) ||
+				incompleteEnvelope(item) ||
+				marked(response.request_status) ||
 				item?.type !== "rollup" ||
 				item.id !== propertyId ||
 				rollup?.function !== "count" ||
 				"unsupported" in rollup ||
+				incompleteStatus(rollup) ||
+				markedPayload(response.results) ||
 				(response.request_status !== undefined &&
 					(response.request_status?.type !== "complete" ||
 						response.request_status.incomplete_reason != null))
@@ -741,15 +873,11 @@ export class PageIdentityReader {
 				seen.has(next)
 			)
 				throw new Error("Invalid count pagination");
-			if (item.next_url !== undefined) {
-				if (typeof item.next_url !== "string" || !URL.canParse(item.next_url))
-					throw new Error("Invalid count continuation");
-				const cursors = new URL(item.next_url).searchParams.getAll(
-					"start_cursor",
-				);
-				if (cursors.length !== 1 || cursors[0] !== next)
-					throw new Error("Inconsistent count continuation");
-			}
+			if (
+				item.next_url !== undefined &&
+				!continuationMatches(item.next_url, pageId, propertyId, next)
+			)
+				throw new Error("Inconsistent count continuation");
 			seen.add(next);
 			cursor = next;
 		}
@@ -769,6 +897,8 @@ export class PageIdentityReader {
 				{ type?: string; title?: Array<{ plain_text?: string }> }
 			>;
 		}>(`/pages/${pageId}`);
+		if (incompleteEnvelope(response))
+			throw new Error("Incomplete project page");
 		const title = findPageTitle(response.properties);
 		return {
 			id: normalizeNotionId(response.id),
@@ -845,6 +975,8 @@ export class PageIdentityReader {
 			);
 			if (
 				!Array.isArray(response.results) ||
+				incompleteEnvelope(response) ||
+				markedPayload(response.property_item) ||
 				response.property_item?.type !== field ||
 				response.property_item.id !== propertyId ||
 				typeof response.has_more !== "boolean" ||
@@ -856,6 +988,8 @@ export class PageIdentityReader {
 			for (const raw of response.results) {
 				if (
 					!raw ||
+					incompleteEnvelope(raw) ||
+					markedPayload(raw[field]) ||
 					raw.type !== field ||
 					(field === "title" ? "rich_text" : "title") in raw ||
 					"unsupported" in raw ||
@@ -958,13 +1092,11 @@ export class PageIdentityReader {
 			if (typeof cursor !== "string" || !cursor.trim() || seen.has(cursor))
 				throw new Error("Incomplete project title pagination");
 			const next = response.property_item.next_url;
-			if (next !== undefined) {
-				if (typeof next !== "string" || !URL.canParse(next))
-					throw new Error("Invalid project title pagination");
-				const cursors = new URL(next).searchParams.getAll("start_cursor");
-				if (cursors.length !== 1 || cursors[0] !== cursor)
-					throw new Error("Inconsistent project title pagination");
-			}
+			if (
+				next !== undefined &&
+				!continuationMatches(next, pageId, propertyId, cursor)
+			)
+				throw new Error("Inconsistent project title pagination");
 			seen.add(cursor);
 		} while (cursor);
 		throw new Error("Incomplete project title");
