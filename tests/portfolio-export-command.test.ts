@@ -448,6 +448,54 @@ test("export preserves pages and withholds disputed attention even with incomple
 				),
 			).toEqual([null, null, "parked"]);
 		}
+		const preview = {
+			...page(8, "", {
+				Name: {
+					type: "title",
+					id: "title",
+					has_more: true,
+					title: [{ plain_text: "team-alpha" }],
+				},
+			}),
+			last_edited_time: undefined,
+		};
+		query.mockResolvedValueOnce({
+			results: [preview, a, other],
+			has_more: false,
+		});
+		await run();
+		const previewData = JSON.parse(await readFile(output, "utf8"));
+		expect(previewData.projects[0]).toMatchObject({
+			title: "team-alpha",
+			page_id: null,
+			title_complete: false,
+		});
+		expect(previewData.projects[1]).toMatchObject({
+			title: "team-alpha",
+			title_complete: true,
+		});
+		expect(previewData.projects[1].page_id.replaceAll("-", "")).toBe(a.id);
+		const moved = { ...other, id: undefined };
+		for (const [index, second] of [
+			[other, moved, missing, missing],
+			[other, moved, moved, missing],
+			[other, moved, missing],
+		].entries()) {
+			query
+				.mockResolvedValueOnce({
+					results: [missing, moved],
+					has_more: true,
+					next_cursor: "second",
+				})
+				.mockResolvedValueOnce({ results: [missing, other], has_more: false })
+				.mockResolvedValueOnce({ results: second, has_more: false });
+			if (index === 0) {
+				await run();
+				expect(JSON.parse(await readFile(output, "utf8")).project_count).toBe(
+					4,
+				);
+			} else await expect(run()).rejects.toThrow(/changed during pagination/);
+		}
 	} finally {
 		log.mockRestore();
 		vi.unstubAllEnvs();

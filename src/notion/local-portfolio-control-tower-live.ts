@@ -42,6 +42,7 @@ export interface NotionPageProperty {
 }
 
 export interface DataSourcePageRef {
+	titlePartial?: boolean;
 	id: string;
 	url: string;
 	title: string;
@@ -261,21 +262,35 @@ export async function fetchAllPages(
 	const first = await enumerate();
 	if (!options.exactProjectIdentity || !first.multiple) return first.pages;
 	const second = await enumerate();
-	function evidence(pages: DataSourcePageRef[]) {
-		return new Map(
-			pages.map((page, index) => [
-				page.id || "unidentified-" + index,
-				{
-					title: page.title,
-					fragments: titles.get(page),
-					key: selectorEvidence(page, "Project Key"),
-					path: selectorEvidence(page, "Local Path"),
-					edited: page.lastEditedTime,
-				},
-			]),
-		);
+	function evidence(page: DataSourcePageRef) {
+		return {
+			title: page.title,
+			fragments: titles.get(page),
+			key: selectorEvidence(page, "Project Key"),
+			path: selectorEvidence(page, "Local Path"),
+			edited: page.lastEditedTime,
+		};
 	}
-	if (!isDeepStrictEqual(evidence(first.pages), evidence(second.pages)))
+	function consistent() {
+		if (first.pages.length !== second.pages.length) return false;
+		const identified = new Map(
+			first.pages.filter((p) => p.id).map((p) => [p.id, evidence(p)]),
+		);
+		const anonymous = first.pages.filter((p) => !p.id).map(evidence);
+		for (const page of second.pages) {
+			const current = evidence(page);
+			if (page.id) {
+				if (!isDeepStrictEqual(identified.get(page.id), current)) return false;
+				identified.delete(page.id);
+			} else {
+				const i = anonymous.findIndex((row) => isDeepStrictEqual(row, current));
+				if (i < 0) return false;
+				anonymous.splice(i, 1);
+			}
+		}
+		return identified.size === 0 && anonymous.length === 0;
+	}
+	if (!consistent())
 		throw new Error("Project inventory changed during pagination");
 	return second.pages;
 	async function enumerate() {
@@ -540,6 +555,7 @@ export async function fetchAllPages(
 				if (options.exactProjectIdentity && !verified && !previewOnly)
 					verified = verifiedTitle(title!.title!);
 				pages.push({
+					...(previewOnly ? { titlePartial: true } : {}),
 					id:
 						options.snapshotOnly && !page.id ? "" : normalizeNotionId(page.id),
 					url: page.url,

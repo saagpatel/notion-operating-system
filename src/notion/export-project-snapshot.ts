@@ -88,7 +88,8 @@ export interface ProjectSnapshotEntry {
 	// (GithubRepoAuditor's project registry, and through it bridge-db's shipped-event
 	// sync) previously had to source page ids from a hand-maintained static map that
 	// covered 91 of 158 rows; the ids were always in hand here and simply dropped.
-	// Null only if the provider returned a row without a usable id.
+	// A partial title must never supply a title-to-ID mapping, even for older readers.
+	title_complete: boolean;
 	page_id: string | null;
 	current_state: string;
 	portfolio_call: string;
@@ -124,6 +125,7 @@ function toSnapshotEntry(
 	pageId: string | null,
 	sourceLastEditedAt: string | null,
 	attentionState: string | null,
+	titleComplete: boolean,
 ): ProjectSnapshotEntry {
 	const overdue =
 		project.nextReviewDate != null && project.nextReviewDate < today;
@@ -144,6 +146,7 @@ function toSnapshotEntry(
 
 	return {
 		title: project.title,
+		title_complete: titleComplete,
 		page_id: pageId || null,
 		current_state: project.currentState,
 		portfolio_call: project.portfolioCall,
@@ -206,9 +209,12 @@ export function buildProjectSnapshot(request: {
 		toSnapshotEntry(
 			project,
 			input.today,
-			input.pages[index]?.id ?? null,
+			input.pages[index]?.titlePartial
+				? null
+				: (input.pages[index]?.id ?? null),
 			input.pages[index]?.lastEditedTime ?? null,
 			matches?.[index]?.row?.derived.attention_state || null,
+			!input.pages[index]?.titlePartial,
 		),
 	);
 	const watermark = input.pages.reduce<string | null>((latest, page) => {
