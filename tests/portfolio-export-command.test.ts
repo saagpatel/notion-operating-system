@@ -105,7 +105,11 @@ test("export preserves pages and withholds disputed attention even with incomple
 		}
 		await expect(run()).rejects.toThrow(/inventory changed/);
 		await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
-		for (const full of ["team-alpha", "team-alpha-long"]) {
+		for (const full of [
+			"team-alpha",
+			"team-alpha-long",
+			"team-alpha resolved",
+		]) {
 			hydrate.mockResolvedValueOnce(full);
 			const capped = page(4, "", {
 				Name: {
@@ -116,6 +120,14 @@ test("export preserves pages and withholds disputed attention even with incomple
 					})),
 				},
 			});
+			if (full.endsWith(" resolved")) {
+				Object.assign(capped.properties.Name, {
+					title: Array.from({ length: 26 }, (_, i) => ({
+						type: "mention",
+						plain_text: i === 0 ? "team-alpha" : i === 25 ? "Anonymous" : "",
+					})),
+				});
+			}
 			const current = {
 				id: capped.id,
 				lastEditedTime: capped.last_edited_time,
@@ -146,7 +158,12 @@ test("export preserves pages and withholds disputed attention even with incomple
 				Object.assign(capped.properties, { "Local Path": file("old") });
 				Object.assign(current.properties, { "Local Path": file("new") });
 			}
-			revision.mockResolvedValueOnce(current);
+			revision.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
+			hydrate.mockResolvedValueOnce(full);
+			query.mockResolvedValueOnce({
+				results: [capped, other],
+				has_more: false,
+			});
 			query.mockResolvedValueOnce({
 				results: [capped, other],
 				has_more: false,
@@ -166,6 +183,33 @@ test("export preserves pages and withholds disputed attention even with incomple
 				"other",
 			]);
 		}
+		const before = await readFile(output, "utf8");
+		const long = page(6, "", {
+			Name: {
+				type: "title",
+				id: "title",
+				title: [{ plain_text: "team-" }],
+				has_more: true,
+			},
+			"Project Key": rich("team-alpha"),
+		});
+		for (const sibling of [
+			other,
+			page(2, "other", { "Project Key": rich("team-alpha") }),
+		]) {
+			query.mockResolvedValueOnce({
+				results: [long, sibling],
+				has_more: false,
+			});
+			hydrate.mockResolvedValueOnce("team-alpha");
+			revision.mockResolvedValueOnce({
+				id: long.id,
+				lastEditedTime: long.last_edited_time,
+				properties: long.properties,
+			});
+		}
+		await expect(run()).rejects.toThrow(/inventory changed/);
+		expect(await readFile(output, "utf8")).toBe(before);
 		for (const key of [
 			{ ...rich(" team-"), has_more: true },
 			{ type: "rollup", rollup: { type: "incomplete", incomplete: {} } },

@@ -120,6 +120,7 @@ export async function fetchAllPages(
 		throw new Error("Project inventory changed during pagination");
 	return second.pages;
 	async function enumerate() {
+		let hydrated = false;
 		const pages: DataSourcePageRef[] = [];
 		const seenPageIds = new Set<string>();
 		const seenCursors = new Set<string>();
@@ -188,7 +189,8 @@ export async function fetchAllPages(
 				} else if (cursor != null)
 					throw new Error("Inconsistent project pagination");
 			}
-			for (const page of response.results ?? []) {
+			for (const raw of response.results ?? []) {
+				const page = { ...raw };
 				if (options.exactProjectIdentity) {
 					if (typeof page.id !== "string" || !page.id.trim())
 						throw new Error("Missing project page id");
@@ -215,6 +217,7 @@ export async function fetchAllPages(
 					Array.isArray(title.title) &&
 					(title.has_more || title.title.length >= 25)
 				) {
+					hydrated = true;
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
 					if (
@@ -255,7 +258,10 @@ export async function fetchAllPages(
 							(item) => typeof item?.plain_text === "string",
 						) ||
 						!complete.startsWith(
-							title.title.map((item) => item.plain_text).join(""),
+							title.title
+								.slice(0, 25)
+								.map((item) => item.plain_text)
+								.join(""),
 						)
 					)
 						throw new Error("Inconsistent project title");
@@ -314,7 +320,7 @@ export async function fetchAllPages(
 			nextCursor = response.next_cursor;
 		}
 
-		return { pages, multiple: seenCursors.size > 0 };
+		return { pages, multiple: hydrated || seenCursors.size > 0 };
 	}
 }
 export async function hydrateCompleteRelationProperties(
