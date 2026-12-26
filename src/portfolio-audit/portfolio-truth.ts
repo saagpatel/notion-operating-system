@@ -69,7 +69,11 @@ export function pageIdentity(page: DataSourcePageRef): Identity | undefined {
 		local = value("Local Path");
 	if (key === undefined || local === undefined || key !== key.trim())
 		return undefined;
-	return { title: exactTitle(page.title), key, path: local };
+	return {
+		title: exactTitle(page.title),
+		...(key ? { key } : {}),
+		...(local ? { path: local } : {}),
+	};
 }
 
 function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
@@ -91,7 +95,16 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 	const byPath = groupBy(rows, (row) => projectPath(identify(row).path ?? ""));
 	function lookup({ key, path, title, invalidKey }: Identity): Match<T> {
 		if (invalidKey) return { state: "unknown" };
-		if (path) {
+		if (
+			key !== undefined &&
+			(typeof key !== "string" ||
+				!key ||
+				key.trim() !== key ||
+				key.includes("\0"))
+		)
+			return { state: "unknown" };
+		if (path !== undefined) {
+			if (typeof path !== "string" || !path) return { state: "unknown" };
 			path = projectPath(path);
 			if (!path) return { state: "unknown" };
 		}
@@ -514,7 +527,7 @@ function parseProject(value: unknown, observed: string): TruthProject {
 
 function truthIdentity({ identity }: TruthProject): Identity {
 	return {
-		key: identity.project_key,
+		...(identity.project_key ? { key: identity.project_key } : {}),
 		invalidKey: identity.invalidKey ?? false,
 		path: identity.path,
 		title: identity.display_name,
