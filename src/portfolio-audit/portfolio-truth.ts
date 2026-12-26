@@ -1,3 +1,4 @@
+import { markedPayload } from "../notion/property-evidence.js";
 import { pageProof, completeInventory } from "./project-page-proof.js";
 import { validReference } from "../notion/identity-fragment.js";
 import { losAngelesToday } from "../utils/date.js";
@@ -108,7 +109,19 @@ export function inlineSelector(
 	name: "Local Path" | "Project Key",
 ) {
 	const candidate = page.properties[name];
-	if (candidate?.id === "title") return { complete: false, text: "" };
+	// Only a single rich-text value can prove presence or absence.
+	if (
+		candidate?.id === "title" ||
+		markedPayload(candidate) ||
+		(candidate &&
+			Object.keys(candidate).some(
+				(k) =>
+					!["id", "type", "rich_text", "has_more", "request_status"].includes(
+						k,
+					),
+			))
+	)
+		return { complete: false, text: "" };
 	if (
 		candidate?.id !== undefined &&
 		Object.values(page.properties).filter((other) => other?.id === candidate.id)

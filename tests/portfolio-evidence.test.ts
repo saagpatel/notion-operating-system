@@ -98,3 +98,35 @@ test("only path traversal changes the target and view links cannot identify two 
 	expect(database(url + "&utm_content=docs/../roadmap")).toBe(true);
 	expect(database("https://www.notion.so/docs/../" + id)).toBe(false);
 });
+
+test("selectors with conflicting payloads or incomplete status are opaque", async () => {
+	const { inlineSelector } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	for (const name of ["Project Key", "Local Path"] as const) {
+		const read = (extra: Record<string, unknown>) =>
+			inlineSelector(
+				{
+					properties: {
+						[name]: { type: "rich_text", id: "field", rich_text: [], ...extra },
+					},
+				},
+				name,
+			);
+		expect(read({ request_status: { type: "complete" } })).toEqual({
+			complete: true,
+			text: "",
+		});
+		for (const extra of [
+			{ select: { name: "another" } },
+			{ number: null },
+			{ request_status: { type: "incomplete" } },
+			{
+				rich_text: [
+					{ plain_text: "claim", request_status: { type: "incomplete" } },
+				],
+			},
+		]) {
+			expect(read(extra)).toEqual({ complete: false, text: "" });
+		}
+	}
+});
