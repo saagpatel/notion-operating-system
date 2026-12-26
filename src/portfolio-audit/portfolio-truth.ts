@@ -275,7 +275,9 @@ export async function recordHydratedTitle(
 		page,
 		page.properties,
 		cell,
-		...originals.flat().filter((x) => x && typeof x === "object"),
+		...originals
+			.flat()
+			.filter((x): x is TitleCell => !!x && typeof x === "object"),
 	]);
 	if ([...targets].some((target) => !Object.isExtensible(target)))
 		throw new Error("Cannot mark verified identity");
