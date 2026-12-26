@@ -81,7 +81,8 @@ test("a competing title disputes the keyed match in both property orders", () =>
 		title: [{ plain_text: "Other" }],
 	};
 	const keyed = {
-		...page,
+		url: "",
+		title: page.title,
 		id: "b".repeat(32),
 		properties: {
 			"Project Key": { type: "rich_text", rich_text: [{ plain_text: "key" }] },
@@ -130,7 +131,8 @@ test("an unrelated registered cell cannot supply a key in either order", () => {
 			(x) => x,
 		);
 		const keyed = {
-			...page,
+			url: "",
+			title: page.title,
 			id: "c".repeat(32),
 			properties: {
 				"Project Key": {
@@ -164,7 +166,8 @@ test("a title ID under either selector cannot disambiguate a namesake", () => {
 		(x) => x,
 	);
 	const keyed = {
-		...page,
+		url: "",
+		title: page.title,
 		id: "c".repeat(32),
 		properties: {
 			"Project Key": {
