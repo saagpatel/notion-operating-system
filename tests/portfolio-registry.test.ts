@@ -231,6 +231,15 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			expect(planRegistryBackfill(await read([foreign]), partial)).toEqual([
 				undefined,
 			]);
+			const conflicting = indexTruthProjects({
+				projects: [row(left, "Beta", "active")],
+			});
+			expect(
+				planRegistryBackfill(await read([foreign]), {
+					...partial,
+					lookupTruth: conflicting.lookup,
+				}),
+			).toEqual([undefined]);
 			await writeFile(file, JSON.stringify({ projects: [] }));
 			const empty = await buildProjectIntelligenceDataset();
 			expect(planRegistryBackfill(pages, empty)).toEqual([
@@ -468,6 +477,21 @@ test("dataset publishes separate registry values for namesakes in both input ord
 				paths.length === 1 && paths[0] === "./A+B/",
 			);
 		}
+		await mkdir(join(root, "GrokPRJs", "A+B"), { recursive: true });
+		await writeFile(
+			join(root, "PORTFOLIO-AUDIT-REPORT.md"),
+			"### A+B\n**Path:** GrokPRJs/A+B",
+		);
+		const excluded = (await buildProjectIntelligenceDataset()).projects.find(
+			(x) => x.relativePath === "A+B",
+		)!;
+		expect(excluded.canonicalNotes).not.toContain("formatted evidence");
+		await rm(join(root, "GrokPRJs"), { recursive: true });
+		const reportOnly = (await buildProjectIntelligenceDataset()).projects.find(
+			(x) => x.relativePath === "A+B",
+		)!;
+		expect(reportOnly.canonicalNotes).not.toContain("formatted evidence");
+		await writeFile(join(root, "PORTFOLIO-AUDIT-REPORT.md"), "");
 		const mixed = [
 			["A+B", "Foreign", "duplicate evidence"],
 			[

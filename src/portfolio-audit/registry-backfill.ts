@@ -38,12 +38,7 @@ export function planRegistryBackfill(
 		const owners = dataset.projects.filter((p) => p.relativePath === path);
 		if (owners.length !== 1) return { state: "unknown" };
 		const localTitle = owners[0]!.projectName;
-		if (
-			selector.title &&
-			selector.title !== resolved.row.identity.display_name &&
-			selector.title !== localTitle &&
-			dataset.projects.some((p) => p.projectName === selector.title)
-		)
+		if (names.length && !names.some((p) => p.relativePath === path))
 			return { state: "unknown" };
 		return { ...resolved, localTitle };
 	};

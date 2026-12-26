@@ -214,6 +214,7 @@ interface ParsedSources {
 	workbookRows: Map<string, WorkbookRow>;
 	detailEntries: Map<string, DetailEntry>;
 	detailEntriesByPath: Map<string, DetailEntry>;
+	reportNames: Set<string>;
 	truth: TruthIndex;
 }
 
@@ -244,9 +245,25 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 			const match = resolveTruthProject(sources.truth, {
 				path: project.relativePath,
 			});
+			const section = sources.detailEntries.get(label);
 			const unique =
 				label !== "" &&
 				titleCounts.get(label) === 1 &&
+				!discoveredAll.some(
+					(p) =>
+						p.projectName === label && p.relativePath !== project.relativePath,
+				) &&
+				(!sources.reportNames.has(label) ||
+					(section &&
+						(!section.relativePath ||
+							normalizePathKey(section.relativePath) ===
+								project.relativePath))) &&
+				(!match.row ||
+					!discoveredAll.some(
+						(p) =>
+							p.projectName === match.row!.identity.display_name &&
+							p.projectName !== label,
+					)) &&
 				!sources.truth.byTitle.get(label)?.some((owner) => owner !== match.row);
 			const workbookRow = unique ? sources.workbookRows.get(label) : undefined;
 			const named = unique ? sources.detailEntries.get(label) : undefined;
@@ -818,6 +835,7 @@ async function loadParsedSources(): Promise<ParsedSources> {
 		workbookRows: workbookRows,
 		detailEntries: detailEntries.byName,
 		detailEntriesByPath: detailEntries.byPath,
+		reportNames: detailEntries.seenNames,
 		truth: indexTruthProjects(readback.payload, undefined, {
 			allowEmpty: true,
 		}),
@@ -1065,6 +1083,7 @@ function buildScopeReconciliation(input: {
 function parseDetailSections(reportText: string): {
 	byName: Map<string, DetailEntry>;
 	byPath: Map<string, DetailEntry>;
+	seenNames: Set<string>;
 } {
 	const lines = reportText.split("\n");
 	const seenNames = new Set<string>(),
@@ -1119,7 +1138,7 @@ function parseDetailSections(reportText: string): {
 	}
 
 	flush();
-	return { byName, byPath };
+	return { byName, byPath, seenNames };
 }
 
 function parseDetailBlock(
