@@ -200,6 +200,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		if (path?.endsWith(".") && !byPath.has(path)) {
 			const repaired = path.slice(0, -1);
 			const localPath = projectPath(uniqueLocalPath ?? "");
+			if (localPath === path) return { state: "unknown" };
 			const independent = key
 				? byKey.get(key)
 				: title
