@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+
+import { realpathSync, statSync } from "node:fs";
+import { relative, resolve } from "node:path";
+import { discover, startSelection } from "./affected-selection.mjs";
+
+const sourceFile = /^src\/(?:[\w-]+\/)*[\w.-]+\.ts$/;
+const testFile = /^tests\/[\w.-]+\.test\.ts$/;
+const usage = `Usage: scripts/test-affected src/notion/external-signal-sync.ts [tests/cli.test.ts ...]
+Run full Vitest files reached by imports or named explicitly.
+Source edits also run the static write gate.
+Use repo-relative paths to existing src/**/*.ts or tests/*.test.ts files.
+For npm integration, config, deleted files or dynamic lookups, run make check.`;
+
+function refuse(reason) {
+	console.error(reason + "\n" + usage);
+	process.exit(2);
+}
+
+function regularFile(path) {
+	return (
+		statSync(path, { throwIfNoEntry: false })?.isFile() &&
+		realpathSync(path) === resolve(path)
+	);
+}
+
+const paths = new Set(process.argv.slice(2));
+if (paths.size === 1 && paths.has("--help")) {
+	console.log(usage);
+	process.exit(0);
+}
+if (!paths.size) refuse("Provide at least one changed path.");
+process.chdir(resolve(import.meta.dirname, ".."));
+for (const path of paths) {
+	if (
+		(!sourceFile.test(path) && !testFile.test(path)) ||
+		path.endsWith(".d.ts") ||
+		!regularFile(path)
+	)
+		refuse("Unsupported, missing or linked path: " + path);
+}
+
+const { createVitest } = await import("vitest/node");
+const runner = await createVitest({
+	watch: false,
+	maxWorkers: 4,
+	allowOnly: false,
+});
+try {
+	// The write gate reads source files that Vitest cannot see as imports.
+	if ([...paths].some((path) => sourceFile.test(path)))
+		paths.add("tests/write-gate.test.ts");
+	await runner.standalone();
+	const selected = await discover(runner, paths);
+	for (const file of selected.keys()) {
+		if (!regularFile(file))
+			throw new Error("Missing or linked test: " + relative(".", file));
+	}
+	const { testModules, unhandledErrors } = await startSelection(
+		runner,
+		selected.values(),
+	);
+	if (unhandledErrors.length || testModules.length !== selected.size)
+		throw new Error("Vitest did not complete the selected files cleanly.");
+	for (const file of testModules) {
+		if (!selected.delete(resolve(file.moduleId)) || file.state() !== "passed")
+			process.exitCode = 1;
+		const cases = [...file.children.allTests()];
+		if (!cases.length || cases.some((test) => test.result().state !== "passed"))
+			throw new Error("Incomplete tests in " + relative(".", file.moduleId));
+	}
+} catch (error) {
+	console.error(error.message);
+	process.exitCode = 1;
+} finally {
+	await runner.close();
+}
