@@ -1,6 +1,7 @@
 import { test, expect } from "vitest";
 import {
 	joinProjectPages,
+	selectorText,
 	indexIdentities,
 	pageIdentity,
 	recordHydratedTitle,
@@ -153,4 +154,40 @@ test("accepted copies stay bound after replacing the properties object", () => {
 	expect(pageIdentity(copy)?.title).toBe(page.title);
 	Object.assign(copy, { properties: {} });
 	expect(pageIdentity(copy)).toBeUndefined();
+});
+
+test("a title ID under either selector cannot disambiguate a namesake", () => {
+	const { page, cell } = fixture();
+	recordHydratedTitle(page, cell);
+	const { lookup } = indexIdentities(
+		[{ key: "other", title: page.title, path: "demo" }],
+		(x) => x,
+	);
+	const keyed = {
+		...page,
+		id: "c".repeat(32),
+		properties: {
+			"Project Key": {
+				type: "rich_text",
+				rich_text: [{ plain_text: "other" }],
+			},
+		},
+	};
+	for (const name of ["Project Key", "Local Path"] as const) {
+		const disputed = {
+			...page,
+			properties: {
+				Name: cell,
+				[name]: {
+					id: cell.id,
+					type: "rich_text",
+					rich_text: [{ plain_text: "foreign" }],
+				},
+			},
+		};
+		expect(selectorText(disputed, name)).toEqual({ complete: false, text: "" });
+		expect(joinProjectPages([disputed, keyed], lookup)[1]?.state).toBe(
+			"ambiguous",
+		);
+	}
 });

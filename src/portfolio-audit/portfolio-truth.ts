@@ -181,7 +181,21 @@ export function selectorText(
 	page: Pick<DataSourcePageRef, "properties">,
 	name: "Local Path" | "Project Key",
 ) {
-	if (page.properties[name] && hydratedTitles.has(page.properties[name]))
+	const candidate = page.properties[name];
+	const linked = hydratedProperties.get(page.properties);
+	if (
+		candidate &&
+		(hydratedTitles.has(candidate) ||
+			(candidate.id !== undefined &&
+				(Object.values(page.properties).some(
+					(other) =>
+						other !== candidate &&
+						(other?.id === candidate.id ||
+							hydratedTitles.get(other)?.snapshot.id === candidate.id),
+				) ||
+					(linked &&
+						hydratedTitles.get(linked)?.snapshot.id === candidate.id))))
+	)
 		return { complete: false, text: "" };
 	if (!Object.hasOwn(page.properties, name))
 		return { complete: true, text: "" };
@@ -328,6 +342,20 @@ export function joinProjectPages<T>(
 		const key = selectorText(page, "Project Key"),
 			local = selectorText(page, "Local Path");
 		const truncated = partialTitle(page);
+		// Disputed hydration invalidates the row as a source of exclusion evidence.
+		if (
+			truncated !== undefined &&
+			(hydratedPages.has(page) ||
+				hydratedProperties.has(page.properties) ||
+				Object.values(page.properties).some((value) =>
+					hydratedTitles.has(value),
+				))
+		) {
+			partialTitles.push("");
+			partialKeys.push("");
+			partialPaths.push({ prefix: "", title: "" });
+			continue;
+		}
 		if (truncated !== undefined) allTitlePrefixes.push(truncated);
 		const title = truncated === undefined ? exactTitle(page.title) : "";
 		if (!local.text.trim() && !key.text.trim()) {
