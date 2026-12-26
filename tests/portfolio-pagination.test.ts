@@ -1,0 +1,379 @@
+import { DirectNotionClient } from "../src/notion/direct-notion-client.js";
+import { expect, test, vi } from "vitest";
+import { fetchAllPages } from "../src/notion/local-portfolio-control-tower-live.js";
+test("requires complete project enumeration and preserves exact names", async () => {
+	const request = vi.fn();
+	const read = () =>
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"source",
+			"Name",
+			{ exactProjectIdentity: true },
+		);
+	for (const response of [
+		{ results: [], has_more: true },
+		{
+			results: [],
+			has_more: false,
+			next_cursor: null,
+			request_status: {
+				type: "incomplete",
+				incomplete_reason: "query_result_limit_reached",
+			},
+		},
+		{ results: [] },
+		{ has_more: false },
+		{ has_more: false, results: [], next_cursor: "bad" },
+	]) {
+		request.mockResolvedValueOnce(response);
+		await expect(read()).rejects.toThrow();
+	}
+	const part = { results: [], has_more: true, next_cursor: "first" };
+	request.mockResolvedValueOnce(part).mockResolvedValueOnce(part);
+	await expect(read()).rejects.toThrow(/pagination/);
+	const page = {
+		id: "0123456789ab4def8123456789abcdef",
+		url: "",
+		properties: { Name: { type: "title", title: [{ plain_text: "Alpha " }] } },
+	};
+	request
+		.mockResolvedValueOnce(part)
+		.mockResolvedValueOnce({ results: [page], has_more: false });
+	request.mockResolvedValueOnce({ results: [page], has_more: false });
+	expect((await read())[0]?.title).toBe("Alpha ");
+	const broken = {
+		...page,
+		properties: {
+			...page.properties,
+			"Project Key": { type: "rich_text", rich_text: [{ type: "text" }] },
+		},
+	};
+	request.mockResolvedValueOnce({ results: [broken], has_more: false });
+	await expect(read()).rejects.toThrow(/Unreadable/);
+	request.mockResolvedValueOnce({ results: [broken], has_more: false });
+	expect(
+		await fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"source",
+			"Name",
+			{ exactProjectIdentity: true, retainPartialSelectors: true },
+		),
+	).toHaveLength(1);
+	const capped = Array.from({ length: 25 }, (_, i) => ({
+		plain_text: i === 0 ? "Alpha" : "",
+	}));
+	for (const field of ["Name", "Local Path", "Project Key"]) {
+		const properties = {
+			...page.properties,
+			[field]:
+				field === "Name"
+					? { type: "title", title: capped }
+					: { type: "rich_text", rich_text: capped },
+		};
+		request.mockResolvedValueOnce({
+			results: [{ ...page, properties }],
+			has_more: false,
+		});
+		await expect(read()).rejects.toThrow(/Unreadable project identity/);
+	}
+	const moved = {
+		...page,
+		id: "01234567-89AB-4DEF-8123-456789ABCDEF",
+		properties: { Name: { type: "title", title: [{ plain_text: "Beta" }] } },
+	};
+	request
+		.mockResolvedValueOnce({ ...part, results: [page] })
+		.mockResolvedValueOnce({
+			results: [moved],
+			has_more: true,
+			next_cursor: "second",
+		})
+		.mockResolvedValueOnce({ results: [], has_more: false });
+	await expect(read()).rejects.toThrow(/repeated project page/);
+});
+
+test("an explicit continuation requires additional fragments and stable sibling identities", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const page = {
+		id: "1".repeat(32),
+		last_edited_time: "2026-01-01",
+		properties: {
+			Name: {
+				id: "title",
+				type: "title",
+				has_more: true,
+				title: [{ plain_text: "Alpha" }],
+			},
+		},
+	};
+	const query = vi.fn().mockResolvedValue({ results: [page], has_more: false });
+	const hydrate = vi.fn().mockResolvedValue([{ plain_text: "Alpha" }]);
+	const revision = vi.fn().mockResolvedValue({
+		id: page.id,
+		lastEditedTime: page.last_edited_time,
+		properties: page.properties,
+	});
+	Object.assign(client, {
+		queryDataSourcePages: query,
+		retrieveFullTitle: hydrate,
+		retrievePageState: revision,
+	});
+	const read = () =>
+		fetchAllPages(client, "source", "Name", {
+			exactProjectIdentity: true,
+			retainPartialSelectors: true,
+		});
+	await expect(read()).rejects.toThrow(/Incomplete project title/);
+	hydrate.mockResolvedValue([{ plain_text: "Alpha" }, { plain_text: " beta" }]);
+	expect((await read())[0]?.title).toBe("Alpha beta");
+	revision.mockResolvedValueOnce({
+		id: page.id,
+		lastEditedTime: page.last_edited_time,
+		properties: {
+			...page.properties,
+			"Project Key": {
+				type: "rich_text",
+				rich_text: [{ plain_text: "changed" }],
+			},
+		},
+	});
+	await expect(read()).rejects.toThrow(/changed during/);
+	for (const flag of ["in_trash", "archived"]) {
+		query.mockResolvedValueOnce({
+			results: [{ ...page, [flag]: "false" }],
+			has_more: false,
+		});
+		await expect(read()).rejects.toThrow(/lifecycle/);
+		query.mockResolvedValueOnce({
+			results: [{ ...page, [flag]: true }],
+			has_more: false,
+		});
+		expect(await read()).toEqual([]);
+	}
+	const plain = Array.from({ length: 26 }, () => ({
+		type: "text",
+		plain_text: "abc",
+	}));
+	const literal = {
+		Name: { type: "title", id: "title", title: plain, has_more: false },
+	};
+	query.mockResolvedValueOnce({
+		results: [{ ...page, properties: literal }],
+		has_more: false,
+	});
+	revision.mockResolvedValueOnce({
+		id: page.id,
+		lastEditedTime: page.last_edited_time,
+		properties: literal,
+	});
+	hydrate.mockResolvedValueOnce([
+		...plain,
+		{ type: "text", plain_text: "suffix" },
+	]);
+	await expect(read()).rejects.toThrow(/Inconsistent project title length/);
+	const mixed = Array.from({ length: 26 }, (_, i) => ({
+		type: "mention",
+		mention: {
+			type: i === 25 ? "user" : "date",
+			...(i === 25 ? { user: { id: "4".repeat(32) } } : {}),
+		},
+		plain_text: i === 25 ? "Anonymous" : "date",
+	}));
+	const properties = { Name: { type: "title", id: "title", title: mixed } };
+	query.mockResolvedValueOnce({
+		results: [{ ...page, properties }],
+		has_more: false,
+	});
+	revision.mockResolvedValueOnce({
+		id: page.id,
+		lastEditedTime: page.last_edited_time,
+		properties,
+	});
+	hydrate.mockResolvedValueOnce(
+		mixed.map((m, i) => (i === 25 ? { ...m, plain_text: "changed" } : m)),
+	);
+	await expect(read()).rejects.toThrow(/Inconsistent project title/);
+
+	query
+		.mockResolvedValueOnce({ results: [page], has_more: false })
+		.mockResolvedValueOnce({ results: [], has_more: false });
+	await expect(read()).rejects.toThrow(/inventory changed/);
+});
+test("hydration respects explicit completion and concrete reference targets", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	for (const type of ["page", "user"]) {
+		const ref = (n: number, plain_text: string) => ({
+			type: "mention",
+			mention: { type, [type]: { id: String(n).repeat(32) } },
+			plain_text,
+		});
+		const prefix = Array.from({ length: 25 }, () => ref(1, "a"));
+		const preview = ref(1, type === "page" ? "Untitled" : "Anonymous");
+		for (const conflict of ["complete", "target", "ok"]) {
+			const Name = {
+				id: "title",
+				type: "title",
+				title: conflict === "complete" ? prefix : [...prefix, preview],
+			};
+			const page = {
+				id: "3".repeat(32),
+				last_edited_time: "2026-01-01",
+				properties: { Name },
+			};
+			Object.assign(client, {
+				queryDataSourcePages: async () => ({
+					results: [page],
+					has_more: false,
+				}),
+				retrieveFullTitle: async () => [
+					...prefix,
+					ref(conflict === "target" ? 2 : 1, "resolved"),
+				],
+				retrievePageState: async () => ({
+					id: page.id,
+					lastEditedTime: page.last_edited_time,
+					properties: {
+						Name: conflict === "complete" ? { ...Name, has_more: false } : Name,
+					},
+				}),
+			});
+			const read = fetchAllPages(client, "source", "Name", {
+				exactProjectIdentity: true,
+				retainPartialSelectors: true,
+			});
+			if (conflict === "ok")
+				expect((await read)[0]?.title).toBe("a".repeat(25) + "resolved");
+			else await expect(read).rejects.toThrow(/changed during|Inconsistent/);
+		}
+	}
+});
+test("hydrated mention targets are mandatory and stable across inventory reads", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const prefix = Array.from({ length: 25 }, () => ({
+		type: "text",
+		plain_text: "a",
+	}));
+	const page = {
+		id: "1".repeat(32),
+		last_edited_time: "2026-01-01",
+		properties: {
+			Name: { id: "title", type: "title", title: prefix, has_more: true },
+		},
+	};
+	const mention = (id?: string) => ({
+		type: "mention",
+		plain_text: "Untitled",
+		mention: { type: "page", page: { id } },
+	});
+	const hydrate = vi.fn();
+	Object.assign(client, {
+		queryDataSourcePages: async () => ({ results: [page], has_more: false }),
+		retrieveFullTitle: hydrate,
+		retrievePageState: async () => ({
+			id: page.id,
+			lastEditedTime: page.last_edited_time,
+			properties: page.properties,
+		}),
+	});
+	const read = () =>
+		fetchAllPages(client, "source", "Name", {
+			exactProjectIdentity: true,
+			retainPartialSelectors: true,
+		});
+	hydrate.mockResolvedValue([...prefix, mention()]);
+	await expect(read()).rejects.toThrow(/reference target/);
+	hydrate.mockResolvedValue([...prefix, mention("2".repeat(32))]);
+	expect((await read())[0]?.title).toBe("a".repeat(25) + "Untitled");
+	hydrate.mockResolvedValueOnce([...prefix, mention("3".repeat(32))]);
+	await expect(read()).rejects.toThrow(/inventory changed/);
+});
+test("rejects unexplained suffixes and missing references before the cap", async () => {
+	const ref = (id?: string) => ({
+		plain_text: "Untitled",
+		type: "mention",
+		mention: { type: "page", page: { id } },
+	});
+	const refs = Array.from({ length: 25 }, () => ref("1".repeat(32)));
+	const full = [...refs, { type: "text", plain_text: "Alpha" }];
+	for (const kind of ["suffix", "missing", "placeholder"]) {
+		const client = Object.create(
+			DirectNotionClient.prototype,
+		) as DirectNotionClient;
+		const title =
+			kind === "suffix"
+				? full
+				: kind === "missing"
+					? [ref(), ...full.slice(1)]
+					: [...refs, ref()];
+		const page = {
+			id: "3".repeat(32),
+			last_edited_time: "2026-01-01",
+			properties: { Name: { id: "title", type: "title", title } },
+		};
+		Object.assign(client, {
+			queryDataSourcePages: async () => ({ results: [page], has_more: false }),
+			retrievePageState: async () => ({
+				id: page.id,
+				lastEditedTime: page.last_edited_time,
+				properties: page.properties,
+			}),
+			retrieveFullTitle: async () =>
+				kind === "suffix"
+					? [...full, { type: "text", plain_text: " Beta" }]
+					: kind === "missing"
+						? full
+						: [...refs, { ...ref("2".repeat(32)), plain_text: "Beta" }],
+		});
+		const result = fetchAllPages(client, "source", "Name", {
+			exactProjectIdentity: true,
+			retainPartialSelectors: true,
+		});
+		if (kind === "placeholder")
+			expect((await result)[0]?.title).toBe("Untitled".repeat(25) + "Beta");
+		else await expect(result).rejects.toThrow(/Inconsistent/);
+	}
+});
+test("compares ordered selector references across paginated scans", async () => {
+	for (const name of ["Local Path", "Project Key"]) {
+		const request = vi.fn();
+		for (const id of ["1", "2"]) {
+			const page = {
+				id: "3".repeat(32),
+				properties: {
+					Name: { type: "title", title: [{ plain_text: "Alpha" }] },
+					[name]: {
+						type: "rich_text",
+						rich_text: [
+							{
+								type: "mention",
+								plain_text: "same",
+								mention: { type: "page", page: { id: id.repeat(32) } },
+							},
+						],
+					},
+				},
+			};
+			request
+				.mockResolvedValueOnce({
+					results: [],
+					has_more: true,
+					next_cursor: "next",
+				})
+				.mockResolvedValueOnce({ results: [page], has_more: false });
+		}
+		await expect(
+			fetchAllPages(
+				{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+				"source",
+				"Name",
+				{ exactProjectIdentity: true },
+			),
+		).rejects.toThrow(/inventory changed/);
+	}
+});
