@@ -14,7 +14,7 @@ export interface Identity {
 }
 
 export type Match<T> =
-	| { state: "matched"; row: T; identity: Identity }
+	| { state: "matched"; row: T; identity: Identity; localTitle?: string }
 	| { state: "ambiguous" | "unknown"; row?: undefined };
 
 function pathRoot() {
@@ -333,7 +333,8 @@ export function joinProjectPages<T>(
 			partialTitles.some(
 				(prefix) =>
 					page.title.startsWith(prefix) ||
-					match.identity.title?.startsWith(prefix),
+					match.identity.title?.startsWith(prefix) ||
+					match.localTitle?.startsWith(prefix),
 			)
 		)
 			return { state: "ambiguous" };
@@ -396,6 +397,7 @@ export function joinProjectPages<T>(
 		const page = pages[i]!;
 		if (
 			unresolvedTitles.has(exactTitle(page.title)) ||
+			(match.localTitle && unresolvedTitles.has(match.localTitle)) ||
 			(match.identity.title && unresolvedTitles.has(match.identity.title))
 		)
 			return { state: "ambiguous" };

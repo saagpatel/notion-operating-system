@@ -1,6 +1,7 @@
 import { readPortfolioTruth } from "../portfolio-generation-reader.js";
 import {
 	indexTruthProjects,
+	projectPath as normalizePathKey,
 	resolveTruthProject,
 	type TruthIndex,
 } from "./portfolio-truth.js";
@@ -867,7 +868,7 @@ async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
 			CANONICAL_COLUMNS.map((column) => [
 				column,
 				headerIndex.has(column)
-					? String(row.getCell(headerIndex.get(column)!).value ?? "").trim()
+					? row.getCell(headerIndex.get(column)!).text.trim()
 					: "",
 			]),
 		) as WorkbookRow;
@@ -1139,7 +1140,7 @@ function parseDetailBlock(
 	return {
 		headingName,
 		sectionName,
-		relativePath: extractInlineField(text, "Path")?.replace(/^\.\/+/, ""),
+		relativePath: extractInlineField(text, "Path"),
 		category: extractInlineField(text, "Category"),
 		summary: extractInlineField(text, "Summary"),
 		problemSolved: firstNonEmpty(
@@ -2064,10 +2065,6 @@ function normalizeKey(value: string): string {
 		.toLowerCase()
 		.replace(/[`*_]/g, "")
 		.replace(/[^a-z0-9]+/g, "");
-}
-
-function normalizePathKey(value: string): string {
-	return value.replace(/^\.\//, "");
 }
 
 function escapeRegExp(value: string): string {

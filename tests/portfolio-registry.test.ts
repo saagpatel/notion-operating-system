@@ -239,6 +239,20 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			]);
 			await writeFile(file, JSON.stringify({ projects }));
 			await rm(join(root, "Beta"), { recursive: true });
+			const renamed = page("a", left);
+			renamed.title = "Twin Service";
+			renamed.properties.Name.title = [{ plain_text: "Twin Service" }];
+			const alias = indexTruthProjects({
+				projects: [row(left, "Twin Service", "active")],
+			});
+			const aliases = await read([renamed, page("b", "")]);
+			for (const group of [aliases, [...aliases].reverse()])
+				expect(
+					planRegistryBackfill(group, {
+						...dataset,
+						lookupTruth: alias.lookup,
+					}),
+				).toEqual([undefined, undefined]);
 			const disputed = await read([page("a", left), page("b", left + ".")]);
 			for (const group of [disputed, [...disputed].reverse()])
 				expect(
@@ -357,6 +371,45 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			const exact = header === "Project Name" && name === "A+B";
 			expect(result.canonicalStatus === "Foreign").toBe(exact);
 			expect(result.canonicalNotes.includes("sample evidence")).toBe(exact);
+		}
+		const formatted = createWorkbook();
+		formatted.addWorksheet("Projects").addRows([
+			["Project Name", "Notes"],
+			[
+				{ richText: [{ text: "A+" }, { text: "B", font: { bold: true } }] },
+				{
+					richText: [
+						{ text: "formatted " },
+						{ text: "evidence", font: { bold: true } },
+					],
+				},
+			],
+		]);
+		await writeWorkbookFile(
+			formatted,
+			join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+		);
+		const formattedRow = (
+			await buildProjectIntelligenceDataset()
+		).projects.find((x) => x.relativePath === "A+B")!;
+		expect(formattedRow.canonicalNotes).toContain("formatted evidence");
+		expect(formattedRow.canonicalNotes).not.toContain("[object Object]");
+		for (const paths of [["./A+B/"], ["other"], ["A+B", "./A+B/"]]) {
+			await writeFile(
+				join(root, "PORTFOLIO-AUDIT-REPORT.md"),
+				paths
+					.map(
+						(path) =>
+							"### A+B\n**Path:** " + path + "\n**Summary:** scoped evidence",
+					)
+					.join("\n"),
+			);
+			const scoped = (await buildProjectIntelligenceDataset()).projects.find(
+				(x) => x.relativePath === "A+B",
+			)!;
+			expect(scoped.canonicalSummary.includes("scoped evidence")).toBe(
+				paths.length === 1 && paths[0] === "./A+B/",
+			);
 		}
 		const mixed = [
 			["A+B", "Foreign", "duplicate evidence"],

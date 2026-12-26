@@ -19,31 +19,26 @@ export function planRegistryBackfill(
 ) {
 	const lookupLocal: TruthIndex["lookup"] = (selector) => {
 		const resolved = dataset.lookupTruth(selector);
+		if (resolved.state !== "matched") return resolved;
+		const path = resolved.row.identity.path;
 		const supplied = projectPath(selector.path ?? "");
 		if (
-			resolved.row &&
 			supplied &&
-			supplied !== resolved.row.identity.path &&
+			supplied !== path &&
 			dataset.projects.some((p) => p.relativePath === supplied)
 		)
 			return { state: "unknown" };
+		const owners = dataset.projects.filter((p) => p.relativePath === path);
+		if (owners.length !== 1) return { state: "unknown" };
+		const localTitle = owners[0]!.projectName;
 		if (
-			resolved.row &&
 			selector.title &&
 			selector.title !== resolved.row.identity.display_name &&
-			dataset.projects.some(
-				(p) =>
-					p.projectName === selector.title &&
-					p.relativePath !== resolved.row!.identity.path,
-			) &&
-			!dataset.projects.some(
-				(p) =>
-					p.projectName === selector.title &&
-					p.relativePath === resolved.row!.identity.path,
-			)
+			selector.title !== localTitle &&
+			dataset.projects.some((p) => p.projectName === selector.title)
 		)
 			return { state: "unknown" };
-		return resolved;
+		return { ...resolved, localTitle };
 	};
 	const matches = joinProjectPages(pages, lookupLocal);
 	return matches.map((match, i) => {
