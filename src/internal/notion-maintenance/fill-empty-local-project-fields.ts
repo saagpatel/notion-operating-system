@@ -201,6 +201,9 @@ async function main(): Promise<void> {
 		buildProjectIntelligenceDataset(),
 		fetchAllPages(sdk, workspaceIds.getDataSource("localProjects"), "Name", {
 			exactProjectIdentity: true,
+			projectSchema: await api.retrieveDataSource(
+				workspaceIds.getDataSource("localProjects"),
+			),
 		}),
 		fetchAllPages(sdk, config.relatedDataSources.buildLogId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.researchId, "Title"),
