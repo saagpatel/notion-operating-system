@@ -36,7 +36,11 @@ const projectSchema = {
 		"Build Session Count": {
 			id: "A%3AC",
 			type: "rollup",
-			rollup: { relation_property_id: "sessions", function: "count" },
+			rollup: {
+				relation_property_id: "sessions",
+				rollup_property_id: "title",
+				function: "count",
+			},
 		},
 		Name: { id: "title", type: "title" },
 	},

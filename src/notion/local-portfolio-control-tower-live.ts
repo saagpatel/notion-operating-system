@@ -362,6 +362,8 @@ export async function fetchAllPages(
 		if (
 			marked(config) ||
 			config?.function !== "count" ||
+			typeof config.rollup_property_id !== "string" ||
+			!config.rollup_property_id.trim() ||
 			!config.relation_property_id ||
 			propertyKey(config.relation_property_id) !==
 				propertyKey(schema?.properties["Build Sessions"]?.id)
@@ -854,7 +856,12 @@ export async function fetchAllPages(
 					hydratedCell = needsTitle;
 					const client = reader();
 					const aggregate = needsCount
-						? await client.retrieveRollupCount(page.id, rollup.id!)
+						? await client.retrieveRollupCount(
+								page.id,
+								rollup.id!,
+								schema?.properties["Build Session Count"]?.rollup
+									?.rollup_property_id,
+							)
 						: undefined;
 					if (
 						needsCount &&
