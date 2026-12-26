@@ -272,26 +272,54 @@ export async function fetchAllPages(
 			edited: page.lastEditedTime,
 		};
 	}
+	// JSON response values plus optional undefined fields in the projection.
+	// Tag containers so user arrays cannot impersonate an object's entry list.
+	function canonical(value: unknown): unknown {
+		if (value === undefined) return ["undefined"];
+		if (Object.is(value, -0)) return ["-0"];
+		if (typeof value === "number" && !Number.isFinite(value))
+			throw new Error("Invalid numeric inventory value");
+		if (Array.isArray(value)) return ["array", value.map(canonical)];
+		if (value && typeof value === "object") {
+			if (
+				Object.getPrototypeOf(value) !== Object.prototype &&
+				Object.getPrototypeOf(value) !== null
+			)
+				throw new Error("Invalid inventory value");
+			return [
+				"object",
+				Object.keys(value)
+					.sort()
+					.map((k) => [k, canonical((value as Record<string, unknown>)[k])]),
+			];
+		}
+		return value;
+	}
 	function consistent() {
 		if (first.pages.length !== second.pages.length) return false;
 		const identified = new Map(
 			first.pages.filter((p) => p.id).map((p) => [p.id, evidence(p)]),
 		);
-		const anonymous = first.pages.filter((p) => !p.id);
+		const anonymous = new Map<string, number>();
+		for (const page of first.pages) {
+			if (page.id) continue;
+			const key = JSON.stringify(canonical(evidence(page)));
+			anonymous.set(key, (anonymous.get(key) ?? 0) + 1);
+		}
 		for (const page of second.pages) {
 			const current = evidence(page);
 			if (page.id) {
 				if (!isDeepStrictEqual(identified.get(page.id), current)) return false;
 				identified.delete(page.id);
 			} else {
-				const i = anonymous.findIndex((row) =>
-					isDeepStrictEqual(evidence(row), current),
-				);
-				if (i < 0) return false;
-				anonymous.splice(i, 1);
+				const key = JSON.stringify(canonical(current));
+				const count = anonymous.get(key);
+				if (!count) return false;
+				if (count === 1) anonymous.delete(key);
+				else anonymous.set(key, count - 1);
 			}
 		}
-		return identified.size === 0 && anonymous.length === 0;
+		return identified.size === 0 && anonymous.size === 0;
 	}
 	if (!consistent())
 		throw new Error("Project inventory changed during pagination");
