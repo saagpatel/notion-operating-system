@@ -1,3 +1,4 @@
+import { validReference } from "../notion/identity-fragment.js";
 import { losAngelesToday } from "../utils/date.js";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -70,7 +71,8 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 		let prefix = "";
 		let mentions = 0;
 		for (const fragment of cell.title) {
-			if (typeof fragment?.plain_text !== "string") return prefix;
+			if (typeof fragment?.plain_text !== "string" || !validReference(fragment))
+				return prefix;
 			prefix += fragment.plain_text;
 			if (cappedReference(fragment) && ++mentions === 25) return prefix;
 		}
@@ -100,7 +102,7 @@ export function selectorText(
 	let text = "";
 	let mentions = 0;
 	for (const fragment of cell.rich_text) {
-		if (typeof fragment?.plain_text !== "string")
+		if (typeof fragment?.plain_text !== "string" || !validReference(fragment))
 			return { complete: false, text };
 		text += fragment.plain_text;
 		if (cappedReference(fragment) && ++mentions === 25)
