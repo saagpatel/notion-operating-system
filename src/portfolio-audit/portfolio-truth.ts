@@ -39,6 +39,8 @@ export function projectPath(value: string): string {
 function exactPage(page: DataSourcePageRef): DataSourcePageRef {
 	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title" || !Array.isArray(cell.title)) continue;
+		if (cell.title.some((item) => typeof item?.plain_text !== "string"))
+			return page;
 		const raw = cell.title.map((item) => item?.plain_text ?? "").join("");
 		if (raw !== page.title && raw.trim() === page.title)
 			return { ...page, title: raw };

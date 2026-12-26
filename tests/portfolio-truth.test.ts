@@ -882,3 +882,37 @@ test("recover exact property spelling when the ordinary reader trims the flatten
 		).map((m) => m.row?.identity.project_key),
 	).toEqual(["a", "b", "c"]);
 });
+test("absent columns allow remaining exact selectors and malformed fragments do not coerce", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("a", "one", "Alpha"), project("b", "two", "Beta")],
+	});
+	const a = page("1", "Alpha", "one", "a");
+	for (const properties of [
+		{},
+		{ "Local Path": a.properties["Local Path"] },
+		{ "Project Key": a.properties["Project Key"] },
+	]) {
+		expect(
+			joinProjectPages([{ ...a, properties }], truth.lookup)[0]?.state,
+		).toBe("matched");
+	}
+	const malformed = page("3", "Al");
+	Object.assign(malformed.properties, {
+		Name: {
+			type: "title",
+			title: [{ plain_text: "Al" }, { plain_text: { toString: null } }],
+		},
+	});
+	const b = page("2", "Beta");
+	for (const pages of [
+		[a, malformed, b],
+		[b, malformed, a],
+	]) {
+		const result = joinProjectPages(pages, truth.lookup);
+		expect(result[1]?.state).toBe("unknown");
+		expect(result[pages.indexOf(a)]?.state).toBe("ambiguous");
+		expect(result[pages.indexOf(b)]?.state).toBe("matched");
+	}
+});
