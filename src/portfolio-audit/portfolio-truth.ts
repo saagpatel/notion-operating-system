@@ -405,8 +405,21 @@ function projectRegistry(value: Record<string, unknown>) {
 	const reported = findings
 		.filter(([n]) => positive(n))
 		.map(([n, kind]) => String(n) + " " + kind);
-	if (legacy && !reported.length && positive(security.open_high_critical))
-		reported.push(String(security.open_high_critical) + " high or critical");
+	// The legacy aggregate covers Dependabot only. Keep it separate from
+	// other providers and never add the total to its own breakdown.
+	if (legacy && positive(security.open_high_critical)) {
+		const high = count("dependabot", "high"),
+			critical = count("dependabot", "critical");
+		if (
+			(positive(high) ? high : 0) + (positive(critical) ? critical : 0) !==
+			security.open_high_critical
+		)
+			reported.push(
+				"reported dependency total " +
+					String(security.open_high_critical) +
+					" high or critical",
+			);
+	}
 	const warning = reported.length
 		? "[security: " + reported.join(" / ") + "]"
 		: "";

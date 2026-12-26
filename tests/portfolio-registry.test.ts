@@ -1,4 +1,11 @@
-import { expect, test } from "vitest";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	createWorkbook,
+	writeWorkbookFile,
+} from "../src/workbooks/file-workbook.js";
+import { expect, test, vi } from "vitest";
 import {
 	indexTruthProjects,
 	resolveTruthProject,
@@ -74,5 +81,59 @@ test("preserves nested findings without relying on compatibility mirrors", () =>
 		expect(truth.lookup({ path: "one" }).row?.registry.notes).toContain(
 			"[security: 2 high code / 1 open secrets]",
 		);
+	}
+});
+test("retains the legacy dependency total alongside unrelated findings", () => {
+	const item = row("one", "Alpha", "active");
+	for (const high of [undefined, 1, 3]) {
+		const security = {
+			open_high_critical: 3,
+			secret_scanning_open: 1,
+			code_scanning_high: 3,
+			dependabot_high: high,
+		};
+		const notes = indexTruthProjects({
+			projects: [{ ...item, security }],
+		}).lookup({ path: "one" }).row?.registry.notes;
+		expect(notes).toContain("1 open secrets");
+		expect(notes).toContain("3 high code");
+		expect(
+			notes?.includes("reported dependency total 3 high or critical"),
+		).toBe(high !== 3);
+	}
+});
+test("dataset publishes separate registry values for namesakes in both input orders", async () => {
+	const root = await mkdtemp(join(tmpdir(), "registry-"));
+	try {
+		vi.stubEnv("PROJECTS_ROOT", root);
+		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", join(root, ".generation"));
+		const file = join(root, "truth.json");
+		vi.stubEnv("PORTFOLIO_TRUTH_PATH", file);
+		vi.resetModules();
+		const { buildProjectIntelligenceDataset } =
+			await import("../src/portfolio-audit/project-intelligence.js");
+		const left = "VanityPRJs/Twin",
+			right = "ITPRJsViaClaude/Twin";
+		for (const path of [left, right])
+			await mkdir(join(root, path), { recursive: true });
+		await writeFile(join(root, "PORTFOLIO-AUDIT-REPORT.md"), "");
+		const book = createWorkbook();
+		book.addWorksheet("Projects").addRows([["Project Name", "Status"]]);
+		await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
+		const pair = [row(left, "Twin", "active"), row(right, "Twin", "stale")];
+		for (const projects of [pair, [...pair].reverse()]) {
+			await writeFile(file, JSON.stringify({ projects }));
+			const dataset = await buildProjectIntelligenceDataset();
+			expect(dataset.projects).toHaveLength(2);
+			expect(
+				Object.fromEntries(
+					dataset.projects.map((p) => [p.relativePath, p.registryStatus]),
+				),
+			).toEqual({ [left]: "active", [right]: "parked" });
+		}
+	} finally {
+		vi.unstubAllEnvs();
+		vi.resetModules();
+		await rm(root, { recursive: true, force: true });
 	}
 });
