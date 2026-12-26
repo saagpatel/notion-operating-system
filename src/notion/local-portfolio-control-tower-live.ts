@@ -377,10 +377,23 @@ export async function fetchAllPages(
 				const anonymousRow = options.exactProjectIdentity && !raw.id?.trim();
 				// Artwork is not exported. Compare all anonymous database properties
 				// and retain unsupported selectors verbatim, even if only a link changes.
-				const rawCells = (bag: unknown) =>
-					["Project Key", "Local Path"].map(
-						(name) => (bag as Record<string, unknown> | undefined)?.[name],
-					);
+				const rawCells = (bag: unknown) => {
+					const properties = bag as
+						Record<string, NotionPageProperty> | undefined;
+					return (["Project Key", "Local Path"] as const).map((name) => {
+						const cell = properties?.[name];
+						// Complete schema-bound selectors already have validated fragment evidence.
+						// Keep every other payload verbatim, including a mismatched property ID.
+						if (
+							!anonymousRow &&
+							properties &&
+							matchesColumn(properties, name, cell) &&
+							inlineSelector({ properties }, name).complete
+						)
+							return { validated: selectorEvidence({ properties }, name) };
+						return { raw: cell };
+					});
+				};
 				const originalSelectors = options.snapshotOnly
 					? structuredClone(rawCells(raw.properties))
 					: undefined;

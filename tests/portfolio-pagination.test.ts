@@ -2252,6 +2252,12 @@ const mismatchedEmoji = (url: string) => ({
 		},
 	],
 });
+function supportedEmoji(url: string, change = false) {
+	const cell = mismatchedEmoji(url);
+	cell.id = "Project Key";
+	if (change) cell.rich_text[0]!.mention.custom_emoji.id = "2".repeat(32);
+	return cell;
+}
 test("only snapshot reads issue receipts and refresh must agree on raw selectors", async () => {
 	const { fetchProjectInventory, snapshotPages } =
 		await import("../src/notion/local-portfolio-control-tower-live.js");
@@ -2259,6 +2265,8 @@ test("only snapshot reads issue receipts and refresh must agree on raw selectors
 		DirectNotionClient.prototype,
 	) as DirectNotionClient;
 	const id = "a".repeat(32);
+	let supported = false,
+		change = false;
 	let emojiMismatch = false;
 	const properties = (name: string) => ({
 		Name: {
@@ -2266,9 +2274,11 @@ test("only snapshot reads issue receipts and refresh must agree on raw selectors
 			id: "title",
 			title: Array.from({ length: 25 }, () => ({ plain_text: "a" })),
 		},
-		"Project Key": emojiMismatch
-			? mismatchedEmoji(name)
-			: { type: "select", id: "Project Key", select: { name } },
+		"Project Key": supported
+			? supportedEmoji(name, change && name === "beta")
+			: emojiMismatch
+				? mismatchedEmoji(name)
+				: { type: "select", id: "Project Key", select: { name } },
 	});
 	let revision = "   ",
 		value = "alpha";
@@ -2318,6 +2328,12 @@ test("only snapshot reads issue receipts and refresh must agree on raw selectors
 		/changed during title hydration/,
 	);
 	emojiMismatch = true;
+	await expect(read("snapshot")).rejects.toThrow(
+		/changed during title hydration/,
+	);
+	supported = true;
+	await expect(read("snapshot")).resolves.toHaveLength(1);
+	change = true;
 	await expect(read("snapshot")).rejects.toThrow(
 		/changed during title hydration/,
 	);
@@ -2408,6 +2424,12 @@ test("snapshot ignores artwork but compares even unsupported database cells exac
 		}
 		await expect(
 			read(file("folder/../report.pdf", "old"), file("report.pdf", "new")),
+		).rejects.toThrow(/changed during pagination/);
+		const rotated = read(supportedEmoji("a"), supportedEmoji("b"));
+		if (id) await expect(rotated).resolves.toHaveLength(1);
+		else await expect(rotated).rejects.toThrow(/changed during pagination/);
+		await expect(
+			read(supportedEmoji("a"), supportedEmoji("b", true)),
 		).rejects.toThrow(/changed during pagination/);
 		const policy = (v: string) => ({
 			type: "files",
