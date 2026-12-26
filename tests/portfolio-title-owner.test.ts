@@ -51,6 +51,31 @@ test("only intact issued pages can establish a selector", async () => {
 		expect(joined).toHaveLength(1);
 		expect(joined[0]?.state).not.toBe("matched");
 	}
-	Object.assign(page!.properties, bag);
-	expect(pageIdentity(page!)).toBeUndefined();
+	expect(() =>
+		Object.defineProperty(page!.properties, "Project Key", {
+			value: bag["Project Key"],
+		}),
+	).toThrow();
+	expect(() => Object.assign(page!.properties, bag)).toThrow();
+	expect(pageIdentity(page!)?.key).toBeUndefined();
+	request.mockResolvedValue({
+		results: [row, { ...row, id: "2".repeat(32) }],
+		has_more: false,
+	});
+	const pair = await fetchAllPages(
+		{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+		id,
+		"Name",
+		{ exactProjectIdentity: true, projectSchema: { id, properties: { Name } } },
+	);
+	for (const selection of [
+		pair,
+		pair.slice(0, 1),
+		[pair[0]!, pair[0]!],
+		[pair[0]!, page!],
+	]) {
+		const matches = joinProjectPages(selection, lookup);
+		expect(matches).toHaveLength(selection.length);
+		expect(matches.every((m) => m.state !== "matched")).toBe(true);
+	}
 });
