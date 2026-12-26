@@ -1,0 +1,126 @@
+import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { test, vi, expect } from "vitest";
+import { runExportProjectSnapshotCommand } from "../src/notion/export-project-snapshot.js";
+const hydrate = vi.hoisted(() => vi.fn());
+const query = vi.hoisted(() => vi.fn());
+vi.mock("../src/cli/command-summary.js", () => ({
+	recordCommandOutputSummary: vi.fn(),
+}));
+vi.mock("../src/config/runtime-config.js", () => ({
+	loadRuntimeConfig: () => ({ notion: { token: "fixture" } }),
+}));
+vi.mock("../src/logging/run-logger.js", () => ({
+	RunLogger: { fromRuntimeConfig: () => ({ init: vi.fn() }) },
+}));
+vi.mock("../src/notion/runtime-generation.js", () => ({
+	verifySnapshotRuntimeSource: () => ({ mode: "fixture" }),
+}));
+vi.mock("../src/notion/direct-notion-client.js", () => ({
+	DirectNotionClient: class {
+		async retrieveDataSource() {
+			return { titlePropertyName: "Name" };
+		}
+		retrieveFullTitle = hydrate;
+		queryDataSourcePages = query;
+	},
+}));
+vi.mock("../src/portfolio-generation-reader.js", () => ({
+	DEFAULT_PORTFOLIO_GENERATION_ROOT: "fixture",
+	readPortfolioTruth: async () => ({
+		authoritative: true,
+		artifactSha256: "a".repeat(64),
+		payload: {
+			generated_at: "2026-01-01",
+			projects: ["team-alpha", "other"].map((name) => ({
+				identity: { project_key: name, path: name, display_name: name },
+				derived: { attention_state: "parked" },
+			})),
+		},
+	}),
+}));
+test("export preserves pages and withholds disputed attention even with incomplete selectors", async () => {
+	const root = await mkdtemp(join(tmpdir(), "partial-export-"));
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		vi.stubEnv("NOTION_SNAPSHOT_OUTPUT_ROOT", root);
+		const output = join(root, "out.json");
+		const run = () => runExportProjectSnapshotCommand({ output });
+		query.mockResolvedValueOnce({
+			results: [],
+			has_more: false,
+			next_cursor: null,
+			request_status: {
+				type: "incomplete",
+				incomplete_reason: "query_result_limit_reached",
+			},
+		});
+		await expect(run()).rejects.toThrow(/Incomplete project inventory/);
+		await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
+		function page(n: number, name: string, fields: Record<string, unknown>) {
+			return {
+				id: String(n).repeat(32),
+				url: "",
+				properties: {
+					Name: { type: "title", title: [{ plain_text: name }] },
+					...fields,
+				},
+			};
+		}
+		const rich = (plain_text: string) => ({
+			type: "rich_text",
+			rich_text: [{ plain_text }],
+		});
+		const a = page(1, "team-alpha", { "Local Path": rich("team-alpha") });
+		const other = page(2, "other", { "Local Path": rich("other") });
+		for (const full of ["team-alpha", "team-alpha-long"]) {
+			hydrate.mockResolvedValueOnce(full);
+			const capped = page(4, "", {
+				Name: {
+					type: "title",
+					id: "title",
+					title: Array.from({ length: 25 }, (_, i) => ({
+						plain_text: i === 0 ? "team-alpha" : "",
+					})),
+				},
+			});
+			query.mockResolvedValueOnce({
+				results: [capped, other],
+				has_more: false,
+			});
+			await run();
+			const data = JSON.parse(await readFile(output, "utf8"));
+			expect(data.project_count).toBe(2);
+			expect(data.projects.map((r: { title: string }) => r.title)).toEqual([
+				full,
+				"other",
+			]);
+		}
+		for (const key of [
+			{ ...rich(" team-"), has_more: true },
+			{ type: "rollup", rollup: { type: "incomplete", incomplete: {} } },
+		]) {
+			const stale = page(3, "Old", { "Project Key": key });
+			for (const results of [
+				[a, stale, other],
+				[stale, a, other],
+			]) {
+				query.mockResolvedValueOnce({ results, has_more: false });
+				await run();
+				const data = JSON.parse(await readFile(output, "utf8"));
+				expect(data.project_count).toBe(3);
+				expect(
+					data.projects.map(
+						(r: { attention_authority: { state: string | null } }) =>
+							r.attention_authority.state,
+					),
+				).toEqual([null, null, key.type === "rollup" ? null : "parked"]);
+			}
+		}
+	} finally {
+		log.mockRestore();
+		vi.unstubAllEnvs();
+		await rm(root, { recursive: true, force: true });
+	}
+});
