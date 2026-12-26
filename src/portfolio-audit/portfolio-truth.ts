@@ -2,6 +2,8 @@ import { losAngelesToday } from "../utils/date.js";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import type { DataSourcePageRef } from "../notion/local-portfolio-control-tower-live.js";
+
 export interface Identity {
 	invalidKey?: boolean;
 	key?: string;
@@ -30,6 +32,44 @@ export function projectPath(value: string): string {
 	)
 		return "";
 	return relative;
+}
+
+// A partial title may veto possible namesakes, never authorize a match.
+function partialTitle(page: DataSourcePageRef): string | undefined {
+	for (const cell of Object.values(page.properties)) {
+		if (cell?.type !== "title") continue;
+		if (!Array.isArray(cell.title)) return "";
+		let prefix = "";
+		for (const fragment of cell.title) {
+			if (typeof fragment?.plain_text !== "string") return prefix;
+			prefix += fragment.plain_text;
+		}
+		if (cell.has_more || cell.title.length >= 25) return prefix;
+		if (prefix !== page.title) return "";
+	}
+	return undefined;
+}
+export function pageIdentity(page: DataSourcePageRef): Identity | undefined {
+	if (partialTitle(page) !== undefined) return undefined;
+	function value(name: string) {
+		const cell = page.properties[name];
+		if (!Object.hasOwn(page.properties, name)) return "";
+		if (!cell) return undefined;
+		if (
+			cell.type !== "rich_text" ||
+			cell.has_more ||
+			!Array.isArray(cell.rich_text) ||
+			cell.rich_text.length >= 25 ||
+			cell.rich_text.some((item) => typeof item?.plain_text !== "string")
+		)
+			return undefined;
+		return cell.rich_text.map((item) => item.plain_text).join("");
+	}
+	const key = value("Project Key"),
+		local = value("Local Path");
+	if (key === undefined || local === undefined || key !== key.trim())
+		return undefined;
+	return { title: exactTitle(page.title), key, path: local };
 }
 
 function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
@@ -96,6 +136,280 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		return { state: "matched", row, identity: { ...id, path: relative } };
 	}
 	return { rows, byTitle, lookup };
+}
+
+export function joinProjectPages<T>(
+	pages: DataSourcePageRef[],
+	lookup: (identity: Identity) => Match<T>,
+): Match<T>[] {
+	// Reserve both selectors even if the other one is stale or unreadable.
+	// The set of readable claims is deliberately wider than the set of
+	// writable rich-text identities. A formula result may veto, never grant.
+	function claims(
+		root: unknown,
+		prefixes: string[],
+		keyColumn: boolean,
+	): string[] {
+		const pending = [root],
+			seen = new Set<unknown>(),
+			result: string[] = [];
+		while (pending.length) {
+			const value = pending.pop();
+			if (typeof value === "string") {
+				result.push(value);
+				continue;
+			}
+			if (!value || typeof value !== "object" || seen.has(value)) continue;
+			seen.add(value);
+			if (Array.isArray(value)) {
+				for (const item of value) pending.push(item);
+				continue;
+			}
+			const cell = object(value);
+			// Formula and rollup values can veto a claim, never grant one.
+			if (typeof cell.number === "number" && Number.isFinite(cell.number))
+				result.push(
+					typeof cell.prefix === "string" && cell.prefix
+						? cell.prefix + "-" + String(cell.number)
+						: String(cell.number),
+				);
+			for (const flag of [cell.boolean, cell.checkbox])
+				if (typeof flag === "boolean") result.push(String(flag));
+			if (typeof cell.start === "string") result.push(cell.start);
+			// Inline people, relation and rollup lists can omit additional
+			// references. Complete multi-select options are not paginated.
+			for (const field of ["people", "relation", "array"]) {
+				const list = cell[field];
+				if (Array.isArray(list) && list.length >= 25) prefixes.push("");
+			}
+			if (
+				cell.type === "unsupported" ||
+				cell.unsupported !== undefined ||
+				cell.type === "incomplete" ||
+				cell.incomplete !== undefined
+			)
+				prefixes.push("");
+			if (
+				cell.has_more &&
+				!Array.isArray(cell.rich_text) &&
+				!Array.isArray(cell.title)
+			)
+				prefixes.push("");
+			for (const key of ["rich_text", "title"]) {
+				const fragments = cell[key];
+				if (!Array.isArray(fragments)) {
+					if (cell.type === key) prefixes.push("");
+					continue;
+				}
+				let prefix = "";
+				let partial = Boolean(cell.has_more) || fragments.length >= 25;
+				for (const item of fragments) {
+					const part = object(item);
+					const content =
+						typeof part.plain_text === "string"
+							? part.plain_text
+							: object(part.text).content;
+					if (typeof content !== "string") {
+						partial = true;
+						break;
+					}
+					prefix += content;
+				}
+				if (partial) prefixes.push(keyColumn ? prefix.trimStart() : prefix);
+				else result.push(prefix);
+			}
+			// Walk nested containers (including files, people and rollups)
+			// without treating schema metadata as displayed selector text.
+			for (const [field, nested] of Object.entries(cell)) {
+				if (field === "rich_text" || field === "title") continue;
+				if (nested && typeof nested === "object") {
+					if (
+						[
+							"people",
+							"files",
+							"created_by",
+							"last_edited_by",
+							"select",
+							"multi_select",
+							"status",
+						].includes(field)
+					) {
+						for (const entry of Array.isArray(nested) ? nested : [nested]) {
+							const name = object(entry).name;
+							if (typeof name === "string" && name.trim()) result.push(name);
+							else prefixes.push("");
+						}
+					} else pending.push(nested);
+				} else if (
+					typeof nested === "string" &&
+					[
+						"name",
+						"plain_text",
+						"string",
+						"url",
+						"email",
+						"phone_number",
+						"end",
+						"created_time",
+						"last_edited_time",
+						"content",
+					].includes(field)
+				)
+					result.push(nested);
+			}
+			if (typeof cell.id === "string" && !cell.type && !cell.name) {
+				result.push(cell.id, cell.id.replaceAll("-", ""));
+			}
+		}
+		return result;
+	}
+	const keys = new Map<string, Set<DataSourcePageRef>>();
+	const paths = new Map<string, Set<DataSourcePageRef>>();
+	function reserve(index: typeof keys, key: string, page: DataSourcePageRef) {
+		if (!key) return;
+		const owners = index.get(key) ?? new Set<DataSourcePageRef>();
+		owners.add(page);
+		index.set(key, owners);
+	}
+	const partialKeys: string[] = [],
+		partialPaths: { prefix: string; title: string }[] = [];
+	const partialTitles: string[] = [];
+	const titleOnly = new Set<DataSourcePageRef>();
+	for (const page of pages) {
+		const keyPrefixes: string[] = [],
+			pathPrefixes: string[] = [];
+		const keyClaims = claims(page.properties["Project Key"], keyPrefixes, true);
+		const pathClaims = claims(
+			page.properties["Local Path"],
+			pathPrefixes,
+			false,
+		);
+		for (const prefix of keyPrefixes) partialKeys.push(prefix);
+		const truncated = partialTitle(page);
+		const title = truncated === undefined ? exactTitle(page.title) : "";
+		for (const prefix of pathPrefixes) partialPaths.push({ prefix, title });
+		if (
+			![...keyClaims, ...pathClaims, ...keyPrefixes, ...pathPrefixes].some(
+				(value) => value.trim(),
+			)
+		) {
+			if (truncated !== undefined) partialTitles.push(truncated);
+			else titleOnly.add(page);
+		}
+		for (const key of keyClaims) reserve(keys, key.trim(), page);
+		for (const raw of pathClaims) {
+			const path = projectPath(raw);
+			reserve(paths, path, page);
+			if (!path.endsWith(".")) continue;
+			const candidate = lookup({ title, path });
+			if (
+				candidate.state === "matched" &&
+				projectPath(candidate.identity.path ?? "") === path.slice(0, -1)
+			)
+				reserve(paths, path.slice(0, -1), page);
+		}
+	}
+	function disputed(index: typeof keys, key: string, page: DataSourcePageRef) {
+		const owners = index.get(key);
+		return owners && (owners.size > 1 || !owners.has(page));
+	}
+
+	const pageId = (page: DataSourcePageRef) =>
+		typeof page.id === "string"
+			? page.id.trim().replaceAll("-", "").toLowerCase()
+			: "";
+	const ids = groupBy(pages, pageId);
+	const selectors = pages.map(pageIdentity);
+	const matches = selectors.map((selector): Match<T> => {
+		if (!selector) return { state: "unknown" };
+		return lookup(selector);
+	});
+	// A partial conflict must not make the other candidate appear unique.
+	const unresolvedTitles = new Set(
+		pages.flatMap((page, i) =>
+			titleOnly.has(page) && matches[i]?.state !== "matched"
+				? [exactTitle(page.title)]
+				: [],
+		),
+	);
+	const targets = groupBy(matches, (match) =>
+		match.state === "matched"
+			? projectPath(match.identity.path ?? "")
+			: undefined,
+	);
+	return matches.map((match, index): Match<T> => {
+		if (match.state !== "matched") return match;
+		const target = projectPath(match.identity.path ?? "");
+		if (!target || match.identity.invalidKey) return { state: "unknown" };
+		if (targets.get(target)!.length > 1) return { state: "ambiguous" };
+		const page = pages[index]!;
+		const selector = selectors[index]!;
+		const suppliedPath = projectPath(selector.path ?? "");
+		if (
+			!pageId(page) ||
+			ids.get(pageId(page))!.length !== 1 ||
+			(suppliedPath && disputed(paths, suppliedPath, page))
+		)
+			return { state: "ambiguous" };
+		const { key } = match.identity;
+		const path = projectPath(match.identity.path ?? "");
+		if (
+			partialTitles.some(
+				(prefix) =>
+					page.title.startsWith(prefix) ||
+					match.identity.title?.startsWith(prefix),
+			) ||
+			unresolvedTitles.has(exactTitle(page.title)) ||
+			(match.identity.title && unresolvedTitles.has(match.identity.title))
+		)
+			return { state: "ambiguous" };
+		if (
+			key &&
+			partialKeys.some(
+				(prefix) => key.startsWith(prefix) || key === prefix.trimEnd(),
+			)
+		)
+			return { state: "ambiguous" };
+		if (
+			path &&
+			partialPaths.some(({ prefix, title }) => {
+				const root = pathRoot();
+				const variantsOf = (s: string) => [
+					s,
+					"./" + s,
+					root + s,
+					root + "./" + s,
+				];
+				const variants = variantsOf(path);
+				if (
+					suppliedPath &&
+					suppliedPath !== path &&
+					variantsOf(suppliedPath).some((v) => (v + "/").startsWith(prefix))
+				)
+					return true;
+				if (
+					variants.some(
+						(v) => v.startsWith(prefix) || (v + "/").startsWith(prefix),
+					)
+				)
+					return true;
+				if (!variants.some((v) => (v + "./").startsWith(prefix))) return false;
+				// A literal dotted project takes precedence over legacy punctuation.
+				const dotted = lookup({ title, path: path + "." });
+				return (
+					dotted.state === "matched" &&
+					projectPath(dotted.identity.path ?? "") === path
+				);
+			})
+		)
+			return { state: "ambiguous" };
+		if (
+			(key && disputed(keys, key, page)) ||
+			(path && disputed(paths, projectPath(path), page))
+		)
+			return { state: "ambiguous" };
+		return match;
+	});
 }
 
 export interface TruthProject {
