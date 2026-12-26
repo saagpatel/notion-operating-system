@@ -937,3 +937,49 @@ test("an equation with conflicting text in the refreshed preview is rejected", a
 		fetchAllPages(client, "source", "Name", { exactProjectIdentity: true }),
 	).rejects.toThrow(/Inconsistent/);
 });
+test("conflicting mention destinations never supply a selector or title", async () => {
+	const { selectorText } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const request = vi.fn();
+	const dual = { template_mention_user: "me", template_mention_date: "today" };
+	for (const mention of [
+		{
+			type: "link_preview",
+			link_preview: { url: "https://example.invalid/b" },
+		},
+		{
+			type: "link_mention",
+			link_mention: { href: "https://example.invalid/b" },
+		},
+		...["template_mention_user", "template_mention_date"].map((type) => ({
+			type: "template_mention",
+			template_mention: { type, ...dual },
+		})),
+	]) {
+		const fragment = {
+			type: "mention",
+			plain_text: "Alpha",
+			mention,
+			...(mention.type === "template_mention"
+				? {}
+				: { href: "https://example.invalid/a" }),
+		};
+		const properties = {
+			Name: { type: "title", title: [fragment] },
+			"Project Key": { type: "rich_text", rich_text: [fragment] },
+		};
+		expect(selectorText({ properties }, "Project Key").complete).toBe(false);
+		request.mockResolvedValueOnce({
+			results: [{ id: "1".repeat(32), properties }],
+			has_more: false,
+		});
+		await expect(
+			fetchAllPages(
+				{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+				"source",
+				"Name",
+				{ exactProjectIdentity: true, retainPartialSelectors: true },
+			),
+		).rejects.toThrow(/Inconsistent/);
+	}
+});

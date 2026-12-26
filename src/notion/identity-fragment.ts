@@ -99,10 +99,13 @@ export function validReference(
 		case "link_mention":
 			return (
 				typeof m.link_mention?.href === "string" &&
-				Boolean(m.link_mention.href.trim())
+				Boolean(m.link_mention.href.trim()) &&
+				(fragment.href == null || fragment.href === m.link_mention.href)
 			);
 		case "template_mention": {
 			const t = m.template_mention;
+			if (!t || Object.keys(t).some((k) => k !== "type" && k !== t.type))
+				return false;
 			return t?.type === "template_mention_user"
 				? t.template_mention_user === "me"
 				: t?.type === "template_mention_date" &&
@@ -112,7 +115,8 @@ export function validReference(
 		case "link_preview":
 			return (
 				typeof m.link_preview?.url === "string" &&
-				Boolean(m.link_preview.url.trim())
+				Boolean(m.link_preview.url.trim()) &&
+				(fragment.href == null || fragment.href === m.link_preview.url)
 			);
 		case "date":
 			return typeof m.date?.start === "string" && Boolean(m.date.start.trim());
