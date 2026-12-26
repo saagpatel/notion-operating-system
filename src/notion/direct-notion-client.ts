@@ -689,7 +689,7 @@ function continuationMatches(
 		!match ||
 		tokens.length !== 1 ||
 		tokens[0] !== cursor ||
-		url.protocol !== "https:" ||
+		url.origin !== "https://api.notion.com" ||
 		url.username ||
 		url.password ||
 		url.hash

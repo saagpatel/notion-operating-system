@@ -2,7 +2,10 @@ export function marked(value: unknown) {
 	return (
 		typeof value === "object" &&
 		value !== null &&
-		("incomplete" in value || "unsupported" in value)
+		("incomplete" in value ||
+			"unsupported" in value ||
+			("type" in value &&
+				(value.type === "unsupported" || value.type === "incomplete")))
 	);
 }
 export function incompleteEnvelope(value: unknown) {
