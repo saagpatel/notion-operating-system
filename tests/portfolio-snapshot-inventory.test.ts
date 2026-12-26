@@ -67,13 +67,7 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 			direct(request, projectSchema),
 			projectSchema.id,
 			"Name",
-			{
-				...projectSchema,
-				properties: {
-					...projectSchema.properties,
-					"Current State": { id: "state", type: "select" },
-				},
-			},
+			projectSchema,
 			true,
 			mode,
 			buildLogId,
