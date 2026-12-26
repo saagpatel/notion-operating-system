@@ -160,7 +160,7 @@ test("reserves formula and multi-value claims without treating them as authority
 	}
 });
 
-test("reserves nested rollup options and incomplete rich-text prefixes in either order", async () => {
+test("rejects incompatible rollups and reserves incomplete text prefixes in either order", async () => {
 	const config = await loadLocalPortfolioControlTowerConfig(
 		"./config/local-portfolio-control-tower.json",
 	);
@@ -255,7 +255,7 @@ test("reserves nested rollup options and incomplete rich-text prefixes in either
 			});
 			expect(
 				snapshot.projects.map((row) => row.attention_authority.state),
-			).toEqual([null, null, "parked"]);
+			).toEqual([null, null, cell.type === "rollup" ? null : "parked"]);
 		}
 	}
 });
