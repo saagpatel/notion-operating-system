@@ -378,8 +378,8 @@ export async function fetchAllPages(
 					throw new Error("Invalid project page id");
 				const anonymousRow = options.exactProjectIdentity && !raw.id?.trim();
 				const rawCells = (bag: unknown) =>
-					["Project Key", "Local Path", titlePropertyName].map(
-						(name) => (bag as Record<string, unknown> | undefined)?.[name],
+					["Project Key", "Local Path"].map((name) =>
+						snapshotCell((bag as Record<string, unknown> | undefined)?.[name]),
 					);
 				const originalSelectors = options.snapshotOnly
 					? structuredClone(rawCells(raw.properties))
@@ -947,6 +947,38 @@ function colorize(
 
 function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
 	return item.href ?? null;
+}
+
+// Supported rich text and titles already have stable fragment evidence.
+// Preserve unsupported payloads too, excluding expiring hosted file links.
+function snapshotCell(cell: unknown): unknown {
+	if (!cell || typeof cell !== "object" || !("type" in cell)) return cell;
+	if (
+		cell.type === "rich_text" &&
+		"rich_text" in cell &&
+		Array.isArray(cell.rich_text)
+	)
+		return undefined;
+	if (cell.type !== "files" || !("files" in cell) || !Array.isArray(cell.files))
+		return cell;
+	return {
+		...cell,
+		files: cell.files.map((entry: unknown) => {
+			if (
+				!entry ||
+				typeof entry !== "object" ||
+				!("file" in entry) ||
+				!entry.file ||
+				typeof entry.file !== "object" ||
+				Array.isArray(entry.file)
+			)
+				return entry;
+			const file: Record<string, unknown> = { ...entry.file };
+			delete file.url;
+			delete file.expiry_time;
+			return { ...entry, file };
+		}),
+	};
 }
 
 function snapshotRevision(value: unknown): boolean {
