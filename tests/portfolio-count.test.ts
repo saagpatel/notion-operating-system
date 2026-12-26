@@ -69,3 +69,45 @@ test("count aggregates follow cursors and reject unfinished or mismatched respon
 		expect(requestJson).toHaveBeenCalledTimes(1);
 	}
 });
+
+test("schema preserves count ownership and pagination never discards a higher total", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const rollup = { relation_property_id: "sessions", function: "count" };
+	const id = "2".repeat(32);
+	requestJson.mockResolvedValueOnce({
+		id,
+		properties: {
+			Name: { type: "title", id: "title" },
+			Count: { type: "rollup", id: "count", rollup },
+		},
+	});
+	expect(
+		(await client.retrieveDataSource(id)).properties["Count"]?.rollup,
+	).toEqual(rollup);
+	function response(number: number, next: string | null) {
+		return {
+			results: [],
+			has_more: !!next,
+			next_cursor: next,
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number },
+			},
+		};
+	}
+	for (const next of [null, "another"]) {
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce(response(50, "more"))
+			.mockResolvedValueOnce(response(37, next));
+		await expect(client.retrieveRollupCount(id, "count")).rejects.toThrow(
+			/Decreasing rollup count/,
+		);
+		expect(requestJson).toHaveBeenCalledTimes(2);
+	}
+});
