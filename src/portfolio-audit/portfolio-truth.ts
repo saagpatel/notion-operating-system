@@ -32,7 +32,8 @@ export function projectPath(value: string): string {
 export function pageIdentity(page: DataSourcePageRef): Identity | undefined {
 	function value(name: string) {
 		const cell = page.properties[name];
-		if (!cell) return "";
+		if (!Object.hasOwn(page.properties, name)) return "";
+		if (!cell) return undefined;
 		if (
 			cell.type !== "rich_text" ||
 			cell.has_more ||
@@ -46,7 +47,7 @@ export function pageIdentity(page: DataSourcePageRef): Identity | undefined {
 		local = value("Local Path");
 	if (key === undefined || local === undefined || key !== key.trim())
 		return undefined;
-	return { title: page.title.trim(), key, path: local };
+	return { title: text(page.title), key, path: local };
 }
 
 function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
@@ -67,10 +68,13 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 	const byKey = groupBy(rows, (row) => identify(row).key);
 	const byPath = groupBy(rows, (row) => projectPath(identify(row).path ?? ""));
 	function lookup({ key, path, title }: Identity): Match<T> {
-		if (path && !projectPath(path)) return { state: "unknown" };
+		if (path) {
+			path = projectPath(path);
+			if (!path) return { state: "unknown" };
+		}
 		// Old field backfills appended sentence punctuation to paths. Only
 		// recover with independent evidence and no exact dotted path.
-		if (path?.endsWith(".") && !byPath.has(projectPath(path))) {
+		if (path?.endsWith(".") && !byPath.has(path)) {
 			const repaired = path.slice(0, -1);
 			const independent = key
 				? byKey.get(key)
@@ -87,7 +91,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		const candidates = key
 			? byKey.get(key)
 			: path
-				? byPath.get(projectPath(path))
+				? byPath.get(path)
 				: title
 					? byTitle.get(title)
 					: undefined;
@@ -96,7 +100,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		if (!candidates || !row) return { state: "unknown" };
 		const id = identify(row);
 		if (id.invalidKey) return { state: "unknown" };
-		if (!key && path && title && title !== id.title && byTitle.has(title))
+		if (title && title !== id.title && byTitle.has(title))
 			return { state: "unknown" };
 		const relative = projectPath(id.path ?? "");
 		if (
@@ -104,7 +108,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 			(relative && byPath.get(relative)!.length !== 1)
 		)
 			return { state: "ambiguous" };
-		if (!relative || !id.title || (path && relative !== projectPath(path)))
+		if (!relative || !id.title || (path && relative !== path))
 			return { state: "unknown" };
 		return { state: "matched", row, identity: id };
 	}
@@ -118,8 +122,13 @@ export function joinProjectPages<T>(
 	// Reserve both selectors even if the other one is stale or unreadable.
 	function claim(page: DataSourcePageRef, name: string) {
 		const cell = page.properties[name];
-		if (!Array.isArray(cell?.rich_text)) return cell?.select?.name ?? "";
-		return cell.rich_text.map((item) => item?.plain_text ?? "").join("");
+		if (!Array.isArray(cell?.rich_text))
+			return typeof cell?.select?.name === "string" ? cell.select.name : "";
+		return cell.rich_text
+			.map((item) =>
+				typeof item?.plain_text === "string" ? item.plain_text : "",
+			)
+			.join("");
 	}
 	const keys = groupBy(pages, (page) => claim(page, "Project Key").trim());
 	const paths = groupBy(pages, (page) =>
@@ -130,7 +139,7 @@ export function joinProjectPages<T>(
 	for (const page of pages) {
 		const path = projectPath(claim(page, "Local Path"));
 		if (!path.endsWith(".")) continue;
-		const candidate = lookup({ title: page.title.trim(), path });
+		const candidate = lookup({ title: text(page.title), path });
 		if (
 			candidate.state === "matched" &&
 			candidate.identity.path === path.slice(0, -1)
@@ -141,7 +150,7 @@ export function joinProjectPages<T>(
 			paths.set(key, bucket);
 		}
 	}
-	const titles = groupBy(pages, (page) => page.title.trim());
+	const titles = groupBy(pages, (page) => text(page.title));
 	const pageId = (page: DataSourcePageRef) =>
 		typeof page.id === "string"
 			? page.id.trim().replaceAll("-", "").toLowerCase()
@@ -165,7 +174,7 @@ export function joinProjectPages<T>(
 			ids.get(pageId(page))!.length !== 1 ||
 			(!selector.path &&
 				!selector.key &&
-				titles.get(page.title.trim())!.length !== 1) ||
+				titles.get(text(page.title))!.length !== 1) ||
 			(suppliedPath && paths.get(suppliedPath)!.length !== 1)
 		)
 			return { state: "ambiguous" };

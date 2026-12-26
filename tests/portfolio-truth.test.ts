@@ -282,3 +282,40 @@ test("reserves independently corroborated old paths even with a stale key", asyn
 			true,
 		);
 });
+
+test("disputed keys and malformed cells cannot gain authority by fallback", async () => {
+	const config = await loadLocalPortfolioControlTowerConfig(
+		"./config/local-portfolio-control-tower.json",
+	);
+	const truth = indexTruthProjects({
+		projects: [
+			project("a", "lab/alpha", "Alpha", "active-infra"),
+			project("b", "beta", "Beta", "parked"),
+			project("c", "gamma", "Gamma", "archived"),
+		],
+	});
+	const malformed = page("bad", "Beta");
+	Object.assign(malformed.properties, { "Local Path": null });
+	const snapshot = buildProjectSnapshot({
+		pages: [
+			page("conflict", "Beta", "", "a"),
+			malformed,
+			page("valid", "Gamma", "gamma", "c"),
+		],
+		config,
+		dataSourceId: "demo",
+		today: "2026-01-01",
+		attentionAuthority: {
+			generatedAt: "2026-01-01",
+			contentSha256: "demo",
+			truth,
+		},
+	});
+	expect(snapshot.projects.map((row) => row.attention_authority.state)).toEqual(
+		[null, null, "archived"],
+	);
+	expect(truth.lookup({ key: "a", title: "Novel" }).state).toBe("matched");
+	expect(truth.lookup({ title: "Alpha", path: "./lab/alpha./" }).state).toBe(
+		"matched",
+	);
+});
