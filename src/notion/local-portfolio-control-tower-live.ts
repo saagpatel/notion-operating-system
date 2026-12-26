@@ -284,10 +284,8 @@ export async function fetchAllPages(
 				if (!isDeepStrictEqual(identified.get(page.id), current)) return false;
 				identified.delete(page.id);
 			} else {
-				const i = anonymous.findIndex(
-					(row) =>
-						isDeepStrictEqual(row, page) &&
-						isDeepStrictEqual(evidence(row), current),
+				const i = anonymous.findIndex((row) =>
+					isDeepStrictEqual(evidence(row), current),
 				);
 				if (i < 0) return false;
 				anonymous.splice(i, 1);
@@ -386,7 +384,15 @@ export async function fetchAllPages(
 					: undefined;
 				const original =
 					options.snapshotOnly && anonymousRow
-						? structuredClone(raw)
+						? structuredClone({
+								...raw,
+								properties: Object.fromEntries(
+									Object.entries(raw.properties ?? {}).map(([name, cell]) => [
+										name,
+										snapshotCell(cell),
+									]),
+								),
+							})
 						: undefined;
 				const page = options.exactProjectIdentity
 					? structuredClone(raw)
@@ -949,16 +955,29 @@ function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
 	return item.href ?? null;
 }
 
-// Supported rich text and titles already have stable fragment evidence.
-// Preserve unsupported payloads too, excluding expiring hosted file links.
+// Preserve raw identity, including contradictory link fields. Only remove
+// volatile metadata with a stable reference or storage object behind it.
 function snapshotCell(cell: unknown): unknown {
 	if (!cell || typeof cell !== "object" || !("type" in cell)) return cell;
-	if (
-		cell.type === "rich_text" &&
-		"rich_text" in cell &&
-		Array.isArray(cell.rich_text)
-	)
-		return undefined;
+	if (cell.type === "rich_text" || cell.type === "title") {
+		const field = cell.type;
+		const input = (cell as Record<string, unknown>)[field];
+		if (!Array.isArray(input)) return cell;
+		return {
+			...cell,
+			[field]: input.map((item: IdentityFragment) => {
+				if (
+					!validReference(item) ||
+					item.mention?.type !== "custom_emoji" ||
+					!item.mention.custom_emoji?.id
+				)
+					return item;
+				const icon: Record<string, unknown> = { ...item.mention.custom_emoji };
+				delete icon.url;
+				return { ...item, mention: { ...item.mention, custom_emoji: icon } };
+			}),
+		};
+	}
 	if (cell.type !== "files" || !("files" in cell) || !Array.isArray(cell.files))
 		return cell;
 	return {
@@ -974,7 +993,18 @@ function snapshotCell(cell: unknown): unknown {
 			)
 				return entry;
 			const file: Record<string, unknown> = { ...entry.file };
-			delete file.url;
+			if (typeof file.url !== "string" || !URL.canParse(file.url)) return entry;
+			const url = new URL(file.url);
+			if (url.protocol !== "https:" || url.pathname === "/") return entry;
+			for (const key of [...url.searchParams.keys()]) {
+				if (
+					/^(?:X-Amz-(?:Algorithm|Credential|Date|Expires|Security-Token|Signature|SignedHeaders)|Signature|Expires|Key-Pair-Id|Policy)$/i.test(
+						key,
+					)
+				)
+					url.searchParams.delete(key);
+			}
+			file.url = url.href;
 			delete file.expiry_time;
 			return { ...entry, file };
 		}),

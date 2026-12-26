@@ -2301,3 +2301,74 @@ test("only snapshot reads issue receipts and refresh must agree on raw selectors
 		/changed during title hydration/,
 	);
 });
+
+test("snapshot identifies hosted objects across signature rotation and keeps malformed link evidence", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const file = (path: string, signature: string) => ({
+		type: "files",
+		files: [
+			{
+				name: "same",
+				file: {
+					url:
+						"https://example.invalid/" + path + "?X-Amz-Signature=" + signature,
+					expiry_time: signature,
+				},
+			},
+		],
+	});
+	const link = (target: string) => ({
+		type: "rich_text",
+		rich_text: [
+			{
+				type: "text",
+				plain_text: "same",
+				href: "https://example.invalid/",
+				text: {
+					content: "same",
+					link: { url: "https://example.invalid/" + target },
+				},
+			},
+		],
+	});
+	for (const id of [undefined, "a".repeat(32)]) {
+		const page = (cell: unknown) => ({
+			id,
+			parent: { data_source_id: projectSchema.id },
+			in_trash: false,
+			properties: {
+				Name: { id: "title", type: "title", title: [] },
+				"Project Key": cell,
+			},
+		});
+		const read = (a: unknown, b: unknown) => {
+			const request = vi
+				.fn()
+				.mockResolvedValueOnce({
+					results: [page(a)],
+					has_more: true,
+					next_cursor: "next",
+				})
+				.mockResolvedValueOnce({ results: [], has_more: false })
+				.mockResolvedValueOnce({ results: [page(b)], has_more: false });
+			return fetchProjectInventory(
+				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+				projectSchema.id,
+				"Name",
+				withColumns("Project Key"),
+				true,
+				"snapshot",
+			);
+		};
+		await expect(
+			read(file("one", "old"), file("one", "new")),
+		).resolves.toHaveLength(1);
+		await expect(read(file("one", "old"), file("two", "new"))).rejects.toThrow(
+			/changed during pagination/,
+		);
+		await expect(read(link("one"), link("two"))).rejects.toThrow(
+			/changed during pagination/,
+		);
+	}
+});
