@@ -9,6 +9,7 @@ vi.mock("../src/portfolio-audit/project-page-proof.js", () => ({
 import { expect, test } from "vitest";
 import {
 	indexTruthProjects,
+	withLocalOwners,
 	joinProjectPages,
 	selectorText,
 } from "../src/portfolio-audit/portfolio-truth.js";
@@ -222,6 +223,24 @@ test("a complete dotted path can only reserve its literal and corroborated repai
 	});
 	const exact = page("a", "Published", "repo"),
 		tools = page("b", "Tools", "repo.tools");
+	const local = { relativePath: "./repo/", projectName: "Local" };
+	const resolve = withLocalOwners(index, [
+		local,
+		{ relativePath: "repo.tools", projectName: "Tools" },
+	]);
+	expect(
+		withLocalOwners(index, [
+			local,
+			{ relativePath: "repo", projectName: "Other" },
+		])({ key: "repo" }).state,
+	).toBe("ambiguous");
+	Object.assign(exact.properties, {
+		"Project Key": { type: "rich_text", rich_text: [{ plain_text: "repo" }] },
+	});
+	expect(resolve({ key: "repo" })).toMatchObject({
+		state: "matched",
+		localTitle: "Local",
+	});
 	for (const prefix of ["Loc", "Local", "Other"])
 		for (const partial of [true, false]) {
 			const claim = page("c", prefix, "repo.", prefix !== "Local", partial);
@@ -229,15 +248,7 @@ test("a complete dotted path can only reserve its literal and corroborated repai
 				[claim, exact, tools],
 				[tools, exact, claim],
 			]) {
-				const result = joinProjectPages(pages, (selector) => {
-					const m = index.lookup(
-						selector,
-						selector.title === "Local" ? "repo" : undefined,
-					);
-					return m.row?.identity.path === "repo"
-						? { ...m, localTitle: "Local" }
-						: m;
-				});
+				const result = joinProjectPages(pages, resolve);
 				expect(result[pages.indexOf(claim)]?.state).toBe(
 					prefix === "Local" && !partial ? "ambiguous" : "unknown",
 				);
@@ -253,11 +264,11 @@ test("a complete dotted path can only reserve its literal and corroborated repai
 
 test("unresolved local aliases propagate through title-only claims in either order", () => {
 	const index = indexTruthProjects({
-		projects: ["Alpha", "Beta", "Delta"].map((name) => ({
+		projects: ["Alpha", "Beta", "Middle", "Delta"].map((name) => ({
 			identity: { path: name, display_name: name, project_key: name },
 		})),
 	});
-	const pages = ["Alpha", "Beta", "Gamma", "Delta"].map((title) => ({
+	const pages = ["Alpha", "Beta", "Middle", "Gamma", "Delta"].map((title) => ({
 		id: title,
 		url: "",
 		title,
@@ -279,11 +290,14 @@ test("unresolved local aliases propagate through title-only claims in either ord
 					m.identity.title === "Alpha"
 						? "Beta"
 						: m.identity.title === "Beta"
-							? "Gamma"
-							: "Delta",
+							? "Middle"
+							: m.identity.title === "Middle"
+								? "Gamma"
+								: "Delta",
 			};
 		});
 		expect(pages.map((p) => matches[order.indexOf(p)]?.state)).toEqual([
+			"ambiguous",
 			"ambiguous",
 			"ambiguous",
 			"unknown",
