@@ -61,16 +61,29 @@ export function parseRegistry(registryText: string) {
 	let header: string[] | undefined;
 	let malformed = 0;
 	const blocked = new Set<string>();
-	let boundary = true;
+	let fence = "";
 	let damaged = false;
 	let pending: string[] | undefined;
 	for (const raw of registryText.split("\n")) {
 		const line = raw.trim();
-		if (!line.includes("|")) {
+		// The producer emits top-level tables. Examples and headings cannot
+		// start or extend an authoritative project section.
+		if (fence) {
+			if (/^ {0,3}(?:~{3,}|`{3,})\s*$/.test(raw) && line.startsWith(fence))
+				fence = "";
+			continue;
+		}
+		const opening = /^ {0,3}(~{3,}|`{3,})/.exec(raw);
+		if (opening) fence = opening[1]!;
+		if (
+			fence ||
+			/^(?: {4}| {0,3}\t| {0,3}#{1,6}(?:\s|$))/.test(raw) ||
+			!line.includes("|")
+		) {
 			header = undefined;
 			damaged = false;
 			pending = undefined;
-			boundary = true;
+
 			continue;
 		}
 		const leading = line.startsWith("|");
@@ -89,8 +102,7 @@ export function parseRegistry(registryText: string) {
 			} else cell += ch;
 		}
 		if (!closed) cells.push(cell.trim());
-		if (boundary) {
-			boundary = false;
+		if (!header && !pending) {
 			if (cells.includes("Project") && cells.includes("Status"))
 				pending = cells;
 			continue;
@@ -121,10 +133,15 @@ export function parseRegistry(registryText: string) {
 			new Set(header).size !== header.length
 		) {
 			malformed++;
-			header.forEach((column, i) => {
-				const label = cells[i];
-				if (column === "Project" && label) blocked.add(label);
-			});
+			// A missing or extra delimiter can move the project cell.
+			// Reserve all candidate cells, even outside the expected column.
+			if (cells.length !== header.length) {
+				for (const label of cells) if (label) blocked.add(label);
+			} else
+				header.forEach((column, i) => {
+					const label = cells[i];
+					if (column === "Project" && label) blocked.add(label);
+				});
 			continue;
 		}
 		rows.push({

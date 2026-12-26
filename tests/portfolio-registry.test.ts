@@ -89,3 +89,28 @@ test("reserves damaged edge cells without losing the rest of the table", () => {
 	expect(escaped.get("A\\")).toBeUndefined();
 	expect(escaped.coverage.malformed).toBe(1);
 });
+test("withholds shifted labels and recognizes tables after headings containing pipes", () => {
+	const header = "| Notes | Project | Status |\n|---|---|---|\n";
+	const first = header + "| ok | A | active |\n";
+	expect(
+		parseRegistry(first + "| left | right | A | parked |").get("A"),
+	).toBeUndefined();
+	expect(
+		parseRegistry(
+			first + "## Active | Archived\n" + header + "| ok | A | parked |",
+		).get("A"),
+	).toBeUndefined();
+});
+test("ignores indented and fenced examples containing registry tables", () => {
+	const header = "| Project | Status |\n|---|---|\n";
+	const example = header + "| A | parked |\n| B | parked |";
+	for (const sample of [
+		example.replace(/^/gm, "    "),
+		"~~~md\n" + example + "\n~~~",
+		"\x60\x60\x60\n" + example + "\n\x60\x60\x60",
+	]) {
+		const rows = parseRegistry(header + "| A | active |\n\n" + sample);
+		expect(rows.get("A")?.status).toBe("active");
+		expect(rows.get("B")).toBeUndefined();
+	}
+});
