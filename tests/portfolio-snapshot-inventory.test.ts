@@ -591,3 +591,62 @@ test("unread selector status cannot authorize a match or hide a changed payload"
 		else await expect(read()).rejects.toThrow(/changed during pagination/);
 	}
 });
+
+test("matching session totals cannot override incomplete property status", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const request = vi.fn();
+	const warning = { request_status: { type: "incomplete" } };
+	const sessions = baseFields["Build Sessions"],
+		count = baseFields["Build Session Count"];
+	for (const fields of [
+		{ "Build Sessions": { ...sessions, ...warning } },
+		{ "Build Session Count": { ...count, ...warning } },
+		{
+			"Build Session Count": {
+				...count,
+				rollup: { ...count.rollup, ...warning },
+			},
+		},
+		{
+			"Build Sessions": {
+				...sessions,
+				relation: [{ id: "a".repeat(32), ...warning }],
+			},
+			"Build Session Count": {
+				...count,
+				rollup: { ...count.rollup, number: 1 },
+			},
+		},
+	]) {
+		request.mockResolvedValueOnce({
+			results: [
+				{
+					id: "a".repeat(32),
+					parent: { data_source_id: projectSchema.id },
+					in_trash: false,
+					properties: {
+						...baseFields,
+						...fields,
+						Name: {
+							type: "title",
+							id: "title",
+							title: [{ plain_text: "Unique" }],
+						},
+					},
+				},
+			],
+			has_more: false,
+		});
+		await expect(
+			fetchProjectInventory(
+				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+				projectSchema.id,
+				"Name",
+				projectSchema,
+				true,
+				"snapshot",
+			),
+		).rejects.toThrow(/snapshot count/);
+	}
+});
