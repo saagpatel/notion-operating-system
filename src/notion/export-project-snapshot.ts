@@ -186,10 +186,11 @@ export function buildProjectSnapshot(request: {
 	attentionAuthority?: PortfolioAttentionAuthority;
 }): ProjectSnapshot {
 	const dataSourceId = request.dataSourceId;
+	const receipt = snapshotPages(request.pages, dataSourceId);
 	const input = {
 		...request,
 		dataSourceId,
-		pages: snapshotPages(request.pages, dataSourceId),
+		pages: receipt.pages,
 	};
 	const generatedAt = input.generatedAt ?? new Date().toISOString();
 	const projects = input.pages.map((page) =>
@@ -219,7 +220,8 @@ export function buildProjectSnapshot(request: {
 	);
 	const watermark = input.pages.reduce<string | null>((latest, page) => {
 		if (!page.lastEditedTime) return latest;
-		return latest === null || page.lastEditedTime > latest
+		return latest === null ||
+			Date.parse(page.lastEditedTime) > Date.parse(latest)
 			? page.lastEditedTime
 			: latest;
 	}, null);
@@ -242,7 +244,7 @@ export function buildProjectSnapshot(request: {
 		},
 		live_read_receipt: {
 			state: "verified",
-			observed_at: generatedAt,
+			observed_at: receipt.observedAt,
 			page_count: input.pages.length,
 		},
 		attention_authority_receipt: {

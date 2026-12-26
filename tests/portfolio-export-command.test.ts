@@ -329,6 +329,18 @@ test("export preserves pages and withholds disputed attention even with incomple
 				).toEqual([null, null, key.type === "rollup" ? null : "parked"]);
 			}
 		}
+		for (const revision of ["invalid", "2026-01-01T01:00:00+02:00"]) {
+			query.mockResolvedValueOnce({
+				results: [{ ...a, last_edited_time: revision }, other],
+				has_more: false,
+			});
+			await run();
+			const data = JSON.parse(await readFile(output, "utf8"));
+			expect(data.projects[0].source_last_edited_at).toBe(
+				revision === "invalid" ? null : revision,
+			);
+			expect(data.source.watermark).toBe(other.last_edited_time);
+		}
 		const undated = { ...a, last_edited_time: undefined };
 		for (const results of [[undated], [undated, other]]) {
 			query.mockResolvedValueOnce({ results, has_more: false });
@@ -361,13 +373,20 @@ test("export preserves pages and withholds disputed attention even with incomple
 				true,
 				"snapshot",
 			);
-			const build = (dataSourceId: string) =>
+			const build = (dataSourceId: string, generatedAt?: string) =>
 				buildProjectSnapshot({
+					generatedAt,
 					pages,
 					dataSourceId,
 					today: "2026-01-01",
 					config,
 				});
+			const first = build(parentDataSourceId);
+			const again = build(parentDataSourceId, "2099-01-01T00:00:00Z");
+			expect(again.generated_at).not.toBe(first.generated_at);
+			expect(again.live_read_receipt.observed_at).toBe(
+				first.live_read_receipt.observed_at,
+			);
 			expect(build(parentDataSourceId).project_count).toBe(results.length);
 			expect(() => build("9".repeat(32))).toThrow(/requested source/);
 			if (pages.length) {

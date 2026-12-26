@@ -143,7 +143,7 @@ export function consumeProjectPage(page: DataSourcePageRef) {
 // private so replacing or removing a row cannot mint a live-read receipt.
 const issuedInventories = new WeakMap<
 	DataSourcePageRef[],
-	{ source: string; members: DataSourcePageRef[] }
+	{ observedAt: string; source: string; members: DataSourcePageRef[] }
 >();
 export function snapshotPages(pages: DataSourcePageRef[], source: string) {
 	const issued = issuedInventories.get(pages);
@@ -156,7 +156,7 @@ export function snapshotPages(pages: DataSourcePageRef[], source: string) {
 		throw new Error(
 			"Snapshot requires an unchanged inventory from the requested source",
 		);
-	return issued.members.slice();
+	return { pages: issued.members.slice(), observedAt: issued.observedAt };
 }
 // Entry point for exact portfolio joins. General-purpose fetchAllPages
 // calls can project or filter data and cannot establish uniqueness.
@@ -178,6 +178,7 @@ export async function fetchProjectInventory(
 		issuedInventories.set(pages, {
 			source: normalizeNotionId(dataSourceId),
 			members: pages.slice(),
+			observedAt: new Date().toISOString(),
 		});
 	return pages;
 }
@@ -630,7 +631,10 @@ export async function fetchAllPages(
 						options.snapshotOnly && !page.id ? "" : normalizeNotionId(page.id),
 					url: page.url,
 					createdTime: page.created_time,
-					lastEditedTime: page.last_edited_time,
+					lastEditedTime:
+						options.snapshotOnly && !snapshotRevision(page.last_edited_time)
+							? undefined
+							: page.last_edited_time,
 					title: options.exactProjectIdentity
 						? (title?.title?.map((item) => item.plain_text).join("") ?? "")
 						: titleFromProperty(title),

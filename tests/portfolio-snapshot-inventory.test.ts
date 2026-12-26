@@ -43,7 +43,7 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 	await expect(read()).rejects.toThrow(/Missing project page id/);
 	request.mockResolvedValueOnce({ results: [], has_more: false });
 	const empty = await read("snapshot");
-	expect(snapshotPages(empty, projectSchema.id)).toEqual([]);
+	expect(snapshotPages(empty, projectSchema.id).pages).toEqual([]);
 	expect(() => snapshotPages(empty, "1".repeat(32))).toThrow(
 		/requested source/,
 	);
@@ -83,7 +83,7 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 			continue;
 		}
 		const issued = await read("snapshot");
-		expect(snapshotPages(issued, projectSchema.id)).toHaveLength(2);
+		expect(snapshotPages(issued, projectSchema.id).pages).toHaveLength(2);
 		expect(() => snapshotPages(issued, "1".repeat(32))).toThrow(
 			/requested source/,
 		);
@@ -95,7 +95,9 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 		expect(Object.isFrozen(state.select)).toBe(true);
 		expect(Reflect.set(state.select, "name", "Changed")).toBe(false);
 		expect(
-			snapshotPages(issued, projectSchema.id)[0]?.properties["Current State"],
+			snapshotPages(issued, projectSchema.id).pages[0]?.properties[
+				"Current State"
+			],
 		).toMatchObject({ select: { name: "Active" } });
 
 		issued[0] = structuredClone(original);
@@ -350,9 +352,9 @@ test("only snapshot reads issue receipts and refresh must agree on raw selectors
 	);
 	expect(refresh).toHaveBeenCalledTimes(2);
 	revision = "2026-03-01T01:01:01Z";
-	expect(snapshotPages(await read("snapshot"), projectSchema.id)).toHaveLength(
-		1,
-	);
+	expect(
+		snapshotPages(await read("snapshot"), projectSchema.id).pages,
+	).toHaveLength(1);
 	value = "beta";
 	await expect(read("snapshot")).rejects.toThrow(
 		/changed during title hydration/,
