@@ -13,8 +13,11 @@ export interface Identity {
 	title?: string;
 }
 
+// Every resolver must report the single local title that can independently
+// corroborate this path, even for exact/keyed hits. Plain truth uses the
+// published title. Resolvers with multiple local owners must return ambiguous.
 export type Match<T> =
-	| { state: "matched"; row: T; identity: Identity; localTitle?: string }
+	| { state: "matched"; row: T; identity: Identity; localTitle: string }
 	| { state: "ambiguous" | "unknown"; row?: undefined };
 
 function pathRoot() {
@@ -195,13 +198,14 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		// recover with independent evidence and no exact dotted path.
 		if (path?.endsWith(".") && !byPath.has(path)) {
 			const repaired = path.slice(0, -1);
+			const localPath = projectPath(uniqueLocalPath ?? "");
 			const independent = key
 				? byKey.get(key)
 				: title
 					? byTitle.get(title)
 					: undefined;
 			if (
-				(!key && uniqueLocalPath === repaired) ||
+				(!key && localPath && localPath === repaired) ||
 				(independent?.length === 1 &&
 					projectPath(identify(independent[0]!).path ?? "") ===
 						projectPath(repaired))
@@ -231,7 +235,12 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 			return { state: "ambiguous" };
 		if (!relative || !exactTitle(id.title) || (path && relative !== path))
 			return { state: "unknown" };
-		return { state: "matched", row, identity: { ...id, path: relative } };
+		return {
+			state: "matched",
+			row,
+			localTitle: id.title!,
+			identity: { ...id, path: relative },
+		};
 	}
 	return { rows, byTitle, lookup };
 }
