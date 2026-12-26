@@ -148,7 +148,34 @@ test("session pages enforce membership and complete pagination", async () => {
 	expect(requestJson.mock.calls[1]![0]).toBe(
 		"/pages/page/properties/sessions?page_size=100&start_cursor=more%2B%26",
 	);
+	for (const path of [
+		"page/properties/other",
+		"other/properties/sessions",
+		"page/properties/sessions",
+	]) {
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce({
+				...page("1", "more"),
+				property_item: {
+					...prop,
+					next_url:
+						"https://api.notion.com/v1/pages/" + path + "?start_cursor=more",
+				},
+			})
+			.mockResolvedValueOnce(page("2", null));
+		if (path === "page/properties/sessions")
+			expect(await read()).toHaveLength(2);
+		else {
+			await expect(read()).rejects.toThrow(/session continuation/);
+			expect(requestJson).toHaveBeenCalledTimes(1);
+		}
+	}
 	for (const bad of [
+		{
+			...page("2", null),
+			results: [{ ...prop, id: "other", relation: { id: "2".repeat(32) } }],
+		},
 		page("1", null),
 		page("2", "more"),
 		{ ...page("2", null), next_cursor: "bad" },
