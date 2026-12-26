@@ -1,5 +1,5 @@
 import { test, expect, vi } from "vitest";
-import { fetchAllPages } from "../src/notion/local-portfolio-control-tower-live.js";
+import { fetchProjectInventory } from "../src/notion/local-portfolio-control-tower-live.js";
 import {
 	joinProjectPages,
 	pageIdentity,
@@ -20,11 +20,11 @@ test("only intact issued pages can establish a selector", async () => {
 	const request = vi
 		.fn()
 		.mockResolvedValue({ results: [row], has_more: false });
-	const [page] = await fetchAllPages(
-		{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+	const [page] = await fetchProjectInventory(
+		{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
 		id,
 		"Name",
-		{ exactProjectIdentity: true, projectSchema: { id, properties: { Name } } },
+		{ id, properties: { Name } },
 	);
 	const { lookup } = indexIdentities(
 		[{ title: "Alpha", key: "foreign", path: "demo" }],
@@ -62,11 +62,11 @@ test("only intact issued pages can establish a selector", async () => {
 		results: [row, { ...row, id: "2".repeat(32) }],
 		has_more: false,
 	});
-	const pair = await fetchAllPages(
-		{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+	const pair = await fetchProjectInventory(
+		{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
 		id,
 		"Name",
-		{ exactProjectIdentity: true, projectSchema: { id, properties: { Name } } },
+		{ id, properties: { Name } },
 	);
 	for (const selection of [
 		pair,
