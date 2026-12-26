@@ -176,6 +176,19 @@ function toSnapshotEntry(
 	};
 }
 
+// Compare timezone-aware whole seconds and all supplied fractional digits.
+// Equal instants use a stable spelling independent of enumeration order.
+function newerRevision(a: string, b: string) {
+	const seconds = (value: string) => Date.parse(value.replace(/\.\d+/, ""));
+	const delta = seconds(a) - seconds(b);
+	if (delta) return delta > 0;
+	const fraction = (value: string) =>
+		(/\.(\d+)/.exec(value)?.[1] ?? "").replace(/0+$/, "");
+	const x = fraction(a),
+		y = fraction(b);
+	return x === y ? a > b : x > y;
+}
+
 export function buildProjectSnapshot(request: {
 	pages: DataSourcePageRef[];
 	dataSourceId: string;
@@ -220,8 +233,7 @@ export function buildProjectSnapshot(request: {
 	);
 	const watermark = input.pages.reduce<string | null>((latest, page) => {
 		if (!page.lastEditedTime) return latest;
-		return latest === null ||
-			Date.parse(page.lastEditedTime) > Date.parse(latest)
+		return latest === null || newerRevision(page.lastEditedTime, latest)
 			? page.lastEditedTime
 			: latest;
 	}, null);

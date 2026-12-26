@@ -341,6 +341,40 @@ test("export preserves pages and withholds disputed attention even with incomple
 			);
 			expect(data.source.watermark).toBe(other.last_edited_time);
 		}
+		const earlier = { ...a, last_edited_time: "2026-01-01T00:00:00.000001Z" };
+		const later = { ...other, last_edited_time: "2026-01-01T00:00:00.000002Z" };
+		for (const results of [
+			[earlier, later],
+			[later, earlier],
+		]) {
+			query.mockResolvedValueOnce({ results, has_more: false });
+			await run();
+			expect(JSON.parse(await readFile(output, "utf8")).source.watermark).toBe(
+				later.last_edited_time,
+			);
+		}
+		const prior = await readFile(output);
+		const changed = (name: string) => ({
+			...a,
+			last_edited_time: undefined,
+			properties: {
+				...a.properties,
+				"Current State": { type: "select", select: { name } },
+			},
+		});
+		query
+			.mockResolvedValueOnce({
+				results: [changed("Paused")],
+				has_more: true,
+				next_cursor: "more",
+			})
+			.mockResolvedValueOnce({ results: [other], has_more: false })
+			.mockResolvedValueOnce({
+				results: [other, changed("Active")],
+				has_more: false,
+			});
+		await expect(run()).rejects.toThrow(/changed during pagination/);
+		expect(await readFile(output)).toEqual(prior);
 		const undated = { ...a, last_edited_time: undefined };
 		for (const results of [[undated], [undated, other]]) {
 			query.mockResolvedValueOnce({ results, has_more: false });

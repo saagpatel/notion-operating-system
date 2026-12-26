@@ -268,6 +268,9 @@ export async function fetchAllPages(
 		return {
 			title: page.title,
 			fragments: titles.get(page),
+			exported: options.snapshotOnly
+				? toControlTowerProjectRecord(page)
+				: undefined,
 			key: selectorEvidence(page, "Project Key"),
 			path: selectorEvidence(page, "Local Path"),
 			edited: page.lastEditedTime,
