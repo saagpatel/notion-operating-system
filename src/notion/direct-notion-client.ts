@@ -1,3 +1,4 @@
+import { RollupSource } from "./rollup-source.js";
 import {
 	exclusiveRollupPayload,
 	encodeNotionPathSegment,
@@ -895,14 +896,8 @@ export class PageIdentityReader {
 		propertyId: string,
 		expectedSourceId?: string,
 	): Promise<number> {
-		if (
-			expectedSourceId !== undefined &&
-			(typeof expectedSourceId !== "string" || !expectedSourceId.trim())
-		)
-			throw new Error("Invalid rollup source");
+		const source = new RollupSource(expectedSourceId);
 		let largest = 0;
-		let sourceId = propertyKey(expectedSourceId),
-			sourceType: string | undefined;
 		const seen = new Set<string>();
 		let cursor: string | undefined;
 		const path =
@@ -956,14 +951,8 @@ export class PageIdentityReader {
 						response.request_status.incomplete_reason != null))
 			)
 				throw new Error("Unverified rollup response");
-			for (const value of response.results) {
-				const row = value as { id?: string; type: string };
-				const key = propertyKey(row.id);
-				sourceId ??= key;
-				sourceType ??= row.type;
-				if ((key !== undefined && key !== sourceId) || sourceType !== row.type)
-					throw new Error("Conflicting rollup source");
-			}
+			for (const value of response.results)
+				source.check(value as { id?: unknown; type?: unknown });
 			if (rollup.type === "number" && typeof rollup.number === "number") {
 				if (rollup.number < largest) throw new Error("Decreasing rollup count");
 				largest = rollup.number;
