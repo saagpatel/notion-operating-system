@@ -55,7 +55,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		}
 		retrievePageState = revision;
 		retrieveFullTitle = hydrate;
-		retrieveFullRichText = hydrateBlocker;
+		retrieveRichTextIdentity = hydrateBlocker;
 		queryDataSourcePages = query;
 	},
 }));

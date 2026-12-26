@@ -652,7 +652,7 @@ export async function fetchAllPages(
 						? await client.retrieveFullTitle(page.id, title.id)
 						: undefined;
 					if (needsBlocker) {
-						fullBlocker = await client.retrieveFullRichText(
+						fullBlocker = await client.retrieveRichTextIdentity(
 							page.id,
 							blocker.id!,
 						);
