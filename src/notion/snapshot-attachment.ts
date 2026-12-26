@@ -75,8 +75,7 @@ export function stableAttachment(entry: unknown) {
 	if (
 		typeof file.url !== "string" ||
 		Object.keys(file).some((k) => k !== "url" && k !== "expiry_time") ||
-		("expiry_time" in file &&
-			(typeof file.expiry_time !== "string" || !file.expiry_time.trim()))
+		("expiry_time" in file && !validExpiry(file.expiry_time))
 	)
 		return entry;
 	const stable = stableObject(file.url);
@@ -84,6 +83,19 @@ export function stableAttachment(entry: unknown) {
 	file.url = stable;
 	delete file.expiry_time;
 	return { ...entry, file };
+}
+
+function validExpiry(value: unknown) {
+	if (
+		typeof value !== "string" ||
+		!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value) ||
+		!Number.isFinite(Date.parse(value))
+	)
+		return false;
+	return (
+		new Date(value).toISOString() ===
+		value.replace(/(T\d\d:\d\d:\d\d)Z$/, "$1.000Z")
+	);
 }
 
 // Recognize the virtual-hosted, host-only S3 form used by the snapshot.
@@ -108,7 +120,17 @@ function stableObject(raw: string) {
 		const n = pair.indexOf("=");
 		if (n <= 0) return;
 		const name = pair.slice(0, n);
-		if (name.includes("%")) return;
+		if (name.includes("%")) {
+			try {
+				if (/^x-amz-/i.test(decodeURIComponent(name))) return;
+			} catch {
+				return;
+			}
+		}
+		if (pair === "X-Amz-Content-Sha256=UNSIGNED-PAYLOAD") {
+			remaining.push(pair);
+			continue;
+		}
 		if (!name.startsWith("X-Amz-")) {
 			remaining.push(pair);
 			continue;

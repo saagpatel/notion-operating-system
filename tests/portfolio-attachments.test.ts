@@ -13,7 +13,8 @@ test("only signing metadata can vary on the same S3 key", () => {
 				"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AAAAAAAAAAAAAAAAAAAA%2F20260101%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20260101T000000Z&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=" +
 				signature.repeat(64) +
 				extra,
-			expiry_time: signature,
+			expiry_time:
+				signature === "a" ? "2026-01-01T00:01:00.000Z" : "2026-01-01T00:02:00Z",
 		},
 	});
 	const cells = (...files: unknown[]) => snapshotCell({ type: "files", files });
@@ -61,6 +62,21 @@ test("only signing metadata can vary on the same S3 key", () => {
 	expect(stableAttachment(hosted("one", "a", "&p=%2B+&v=1&v=2"))).toMatchObject(
 		{ file: { url: "https://fixture.s3.amazonaws.com/one?p=%2B+&v=1&v=2" } },
 	);
+	for (const expiry_time of [
+		"corrupt",
+		"2026-02-30T00:01:00Z",
+		"2026-01-01T24:00:00Z",
+	]) {
+		const invalid = { ...file, file: { ...file.file, expiry_time } };
+		expect(stableAttachment(invalid)).toStrictEqual(invalid);
+	}
+	const extra = "&tag%5B0%5D=alpha&X-Amz-Content-Sha256=UNSIGNED-PAYLOAD";
+	expect(cells(hosted("one", "a", extra))).toEqual(
+		cells(hosted("one", "b", extra)),
+	);
+	expect(stableAttachment(hosted("one", "a", extra))).toMatchObject({
+		file: { url: "https://fixture.s3.amazonaws.com/one?" + extra.slice(1) },
+	});
 	const mixed = { ...file, file_upload: { id: "upload" } };
 	expect(stableAttachment(mixed)).toStrictEqual(mixed);
 	const ordinary = {
