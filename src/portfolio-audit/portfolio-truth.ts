@@ -259,13 +259,21 @@ export function joinProjectPages<T>(
 		partialPaths: string[] = [];
 	const titleOnly = new Set<DataSourcePageRef>();
 	for (const page of pages) {
-		const keyClaims = claims(page.properties["Project Key"], partialKeys, true);
+		const keyPrefixes: string[] = [],
+			pathPrefixes: string[] = [];
+		const keyClaims = claims(page.properties["Project Key"], keyPrefixes, true);
 		const pathClaims = claims(
 			page.properties["Local Path"],
-			partialPaths,
+			pathPrefixes,
 			false,
 		);
-		if (!keyClaims.some((k) => k.trim()) && !pathClaims.some((p) => p.trim()))
+		for (const prefix of keyPrefixes) partialKeys.push(prefix);
+		for (const prefix of pathPrefixes) partialPaths.push(prefix);
+		if (
+			![...keyClaims, ...pathClaims, ...keyPrefixes, ...pathPrefixes].some(
+				(value) => value.trim(),
+			)
+		)
 			titleOnly.add(page);
 		for (const key of keyClaims) reserve(keys, key.trim(), page);
 		for (const raw of pathClaims) {
@@ -284,7 +292,7 @@ export function joinProjectPages<T>(
 		const owners = index.get(key);
 		return owners && (owners.size > 1 || !owners.has(page));
 	}
-	const titles = groupBy(pages, (page) => exactTitle(page.title));
+
 	const pageId = (page: DataSourcePageRef) =>
 		typeof page.id === "string"
 			? page.id.trim().replaceAll("-", "").toLowerCase()
@@ -319,9 +327,6 @@ export function joinProjectPages<T>(
 		if (
 			!pageId(page) ||
 			ids.get(pageId(page))!.length !== 1 ||
-			(!selector.path &&
-				!selector.key &&
-				titles.get(exactTitle(page.title))!.length !== 1) ||
 			(suppliedPath && disputed(paths, suppliedPath, page))
 		)
 			return { state: "ambiguous" };
@@ -344,10 +349,18 @@ export function joinProjectPages<T>(
 			partialPaths.some((prefix) => {
 				const root = pathRoot();
 				const variants = [path, "./" + path, root + path, root + "./" + path];
-				return variants.some((v) =>
-					[v, v + "/", v + ".", v + "./"].some((candidate) =>
-						candidate.startsWith(prefix),
-					),
+				if (
+					variants.some(
+						(v) => v.startsWith(prefix) || (v + "/").startsWith(prefix),
+					)
+				)
+					return true;
+				if (!variants.some((v) => (v + "./").startsWith(prefix))) return false;
+				// A literal dotted project takes precedence over legacy punctuation.
+				const dotted = lookup({ ...match.identity, path: path + "." });
+				return (
+					dotted.state === "matched" &&
+					projectPath(dotted.identity.path ?? "") === path
 				);
 			})
 		)

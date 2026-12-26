@@ -480,3 +480,30 @@ test("identity depends on canonical paths, not reference equality or row truthin
 			"ambiguous",
 		]);
 });
+test("partial selectors reserve only possible targets, with exact dotted paths first", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [
+			project("key-a", "repo", "Twin"),
+			project("key-b", "repo.", "Twin"),
+		],
+	});
+	const a = page("1", "Twin", "", "key-a"),
+		b = page("2", "Twin", "", "key-b");
+	const partialKey = page("3", "Twin", "", "key-b"),
+		partialPath = page("4", "Twin", "repo.");
+	Object.assign(partialKey.properties["Project Key"], { has_more: true });
+	Object.assign(partialPath.properties["Local Path"], { has_more: true });
+	for (const partial of [partialKey, partialPath]) {
+		for (const pages of [
+			[a, b, partial],
+			[partial, b, a],
+		]) {
+			const result = joinProjectPages(pages, truth.lookup);
+			expect(result[pages.indexOf(a)]?.state).toBe("matched");
+			expect(result[pages.indexOf(b)]?.state).toBe("ambiguous");
+			expect(result[pages.indexOf(partial)]?.state).toBe("unknown");
+		}
+	}
+});
