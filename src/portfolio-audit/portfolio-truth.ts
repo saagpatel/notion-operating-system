@@ -72,7 +72,8 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 	const byTitle = groupBy(rows, (row) => identify(row).title);
 	const byKey = groupBy(rows, (row) => identify(row).key);
 	const byPath = groupBy(rows, (row) => projectPath(identify(row).path ?? ""));
-	function lookup({ key, path, title }: Identity): Match<T> {
+	function lookup({ key, path, title, invalidKey }: Identity): Match<T> {
+		if (invalidKey) return { state: "unknown" };
 		if (path) {
 			path = projectPath(path);
 			if (!path) return { state: "unknown" };
@@ -115,7 +116,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 			return { state: "ambiguous" };
 		if (!relative || !id.title || (path && relative !== path))
 			return { state: "unknown" };
-		return { state: "matched", row, identity: id };
+		return { state: "matched", row, identity: { ...id, path: relative } };
 	}
 	return { rows, byTitle, lookup };
 }
@@ -218,7 +219,8 @@ export function joinProjectPages<T>(
 					) {
 						for (const entry of Array.isArray(nested) ? nested : [nested]) {
 							const name = object(entry).name;
-							if (typeof name === "string") result.push(name);
+							if (typeof name === "string" && name.trim()) result.push(name);
+							else prefixes.push("");
 						}
 					} else pending.push(nested);
 				} else if (
@@ -272,9 +274,9 @@ export function joinProjectPages<T>(
 			const candidate = lookup({ title: exactTitle(page.title), path });
 			if (
 				candidate.state === "matched" &&
-				candidate.identity.path === path.slice(0, -1)
+				projectPath(candidate.identity.path ?? "") === path.slice(0, -1)
 			)
-				reserve(paths, candidate.identity.path, page);
+				reserve(paths, path.slice(0, -1), page);
 		}
 	}
 	function disputed(index: typeof keys, key: string, page: DataSourcePageRef) {
@@ -316,7 +318,8 @@ export function joinProjectPages<T>(
 			(suppliedPath && disputed(paths, suppliedPath, page))
 		)
 			return { state: "ambiguous" };
-		const { key, path } = match.identity;
+		const { key } = match.identity;
+		const path = projectPath(match.identity.path ?? "");
 		if (
 			unresolvedTitles.has(exactTitle(page.title)) ||
 			(match.identity.title && unresolvedTitles.has(match.identity.title))

@@ -411,3 +411,38 @@ test("renamed titles, whitespace at truncation and unsupported selector values r
 		}
 	}
 });
+test("canonicalize indexed paths for claims and reject flagged keys before fallback", async () => {
+	const { joinProjectPages, indexIdentities } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const index = indexIdentities(
+		[{ key: "a", title: "Alpha", path: "./repo/" }],
+		(r) => r,
+	);
+	expect(index.lookup({ invalidKey: true, path: "repo" }).state).toBe(
+		"unknown",
+	);
+	expect(index.lookup({ invalidKey: true, title: "Alpha" }).state).toBe(
+		"unknown",
+	);
+	const one = page("1", "Renamed", "repo");
+	const partial = page("2", "Other", "rep");
+	Object.assign(partial.properties["Local Path"], { has_more: true });
+	const person = page("3", "Other");
+	Object.assign(person.properties, {
+		"Project Key": { type: "people", people: [{ object: "user", id: "123" }] },
+	});
+	for (const competing of [
+		partial,
+		person,
+		page("4", "Alpha", "repo.", "stale"),
+	]) {
+		for (const pair of [
+			[one, competing],
+			[competing, one],
+		]) {
+			expect(
+				joinProjectPages(pair, index.lookup)[pair.indexOf(one)]?.state,
+			).toBe("ambiguous");
+		}
+	}
+});
