@@ -437,6 +437,24 @@ export function joinProjectPages<T>(
 				: [],
 		),
 	);
+	// A newly disputed title-only page reserves its own title in turn.
+	// Traverse each alias edge once. Set iteration visits appended titles
+	// and deduplicates cycles regardless of the order of the input pages.
+	const dependents = new Map<string, string[]>();
+	checked.forEach((match, i) => {
+		const page = pages[i]!;
+		if (match.state !== "matched" || !titleOnly.has(page)) return;
+		for (const alias of [match.localTitle, match.identity.title]) {
+			if (!alias) continue;
+			const titles = dependents.get(alias) ?? [];
+			titles.push(exactTitle(page.title));
+			dependents.set(alias, titles);
+		}
+	});
+	for (const alias of unresolvedTitles) {
+		for (const title of dependents.get(alias) ?? [])
+			unresolvedTitles.add(title);
+	}
 	return checked.map((match, i): Match<T> => {
 		if (match.state !== "matched") return match;
 		const page = pages[i]!;
