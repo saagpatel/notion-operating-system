@@ -64,6 +64,8 @@ export function encodeNotionPathSegment(value: string): string {
 	}
 }
 
+export function propertyKey(value: string): string;
+export function propertyKey(value: unknown): string | undefined;
 export function propertyKey(value: unknown) {
 	return typeof value === "string" ? encodeNotionPathSegment(value) : undefined;
 }
