@@ -98,7 +98,7 @@ function validKey(key: unknown): key is string {
 // Keep all candidates. An exact title is a last resort only when no stable
 // selector was supplied. A stale path must never fall through to a namesake.
 export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
-	const byTitle = groupBy(rows, (row) => identify(row).title);
+	const byTitle = groupBy(rows, (row) => exactTitle(identify(row).title));
 	const byKey = groupBy(rows, (row) => {
 		const id = identify(row);
 		return !id.invalidKey && validKey(id.key) ? id.key : undefined;
@@ -152,7 +152,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 			(relative && byPath.get(relative)!.length !== 1)
 		)
 			return { state: "ambiguous" };
-		if (!relative || !id.title || (path && relative !== path))
+		if (!relative || !exactTitle(id.title) || (path && relative !== path))
 			return { state: "unknown" };
 		return { state: "matched", row, identity: { ...id, path: relative } };
 	}

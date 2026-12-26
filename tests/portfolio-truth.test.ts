@@ -643,3 +643,14 @@ test("invalid stored keys cannot alias a canonical one and present selectors are
 		expect(truth.lookup({ title: "Alpha" }).state).toBe("matched");
 	}
 });
+test("blank titles never grant matches in the direct index", async () => {
+	const { indexIdentities } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const index = indexIdentities([" ", "Alpha "], (title) => ({
+		title,
+		path: "repo-" + title,
+	}));
+	expect(index.lookup({ title: " " }).state).toBe("unknown");
+	expect(index.lookup({ title: "Alpha" }).state).toBe("unknown");
+	expect(index.lookup({ title: "Alpha " }).state).toBe("matched");
+});
