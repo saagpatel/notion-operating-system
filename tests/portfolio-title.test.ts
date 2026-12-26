@@ -223,6 +223,8 @@ test("property items reject missing destinations and invalid date ranges", async
 	});
 	for (const fragment of [
 		date("not-a-date"),
+		date("2026-03-08T02:30:00", undefined, "America/Los_Angeles"),
+		date("2026-11-01T01:30:00", undefined, "America/Los_Angeles"),
 		date("2026-01-01T00:00:00.000002Z", "2026-01-01T00:00:00.000001Z"),
 		...[
 			"ftp://www.notion.so/" + "1".repeat(32),
@@ -267,6 +269,21 @@ test("property items reject missing destinations and invalid date ranges", async
 		},
 	]) {
 		requestJson.mockResolvedValue(wrap(fragment));
-		expect(await read()).toHaveLength(1);
+		expect(await read()).toEqual([fragment]);
 	}
+	const emoji = (id: string) => ({
+		type: "mention",
+		plain_text: "same",
+		mention: { type: "custom_emoji", custom_emoji: { id } },
+	});
+	const compact = "0123456789ab4def8123456789abcdef";
+	requestJson
+		.mockResolvedValueOnce(wrap(emoji("01234567-89AB-4DEF-8123-456789ABCDEF")))
+		.mockResolvedValue(wrap(emoji(compact)));
+	const [item] = await read();
+	const href: string | undefined = item?.href;
+	expect(href).toBeUndefined();
+	expect(item).toEqual(emoji(compact));
+	requestJson.mockResolvedValueOnce(wrap(emoji("1".repeat(32))));
+	await expect(read()).rejects.toThrow(/changed during/);
 });
