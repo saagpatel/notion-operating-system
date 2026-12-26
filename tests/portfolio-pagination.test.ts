@@ -488,3 +488,91 @@ test("keeps date selectors and withholds capped reference claims without droppin
 	});
 	expect(pageIdentity(row!)).toBeUndefined();
 });
+test("rejects disagreement between inline and hydrated dates with identical labels", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const date = (start: string) => ({
+		type: "mention",
+		plain_text: "Monday",
+		mention: { type: "date", date: { start } },
+	});
+	const page = {
+		id: "1".repeat(32),
+		last_edited_time: "2026-01-01",
+		properties: {
+			Name: {
+				type: "title",
+				id: "title",
+				has_more: true,
+				title: [date("2026-01-05")],
+			},
+		},
+	};
+	Object.assign(client, {
+		queryDataSourcePages: async () => ({ results: [page], has_more: false }),
+		retrievePageState: async () => ({
+			id: page.id,
+			lastEditedTime: page.last_edited_time,
+			properties: page.properties,
+		}),
+		retrieveFullTitle: async () => [
+			date("2026-01-12"),
+			{ plain_text: " beta" },
+		],
+	});
+	await expect(
+		fetchAllPages(client, "source", "Name", {
+			exactProjectIdentity: true,
+			retainPartialSelectors: true,
+		}),
+	).rejects.toThrow(/Inconsistent/);
+});
+test("preserves preview selectors and neighboring pages while checking target URLs", async () => {
+	const request = vi.fn();
+	const read = () =>
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"source",
+			"Name",
+			{ exactProjectIdentity: true, retainPartialSelectors: true },
+		);
+	for (const url of ["a", "a", "a", "b"]) {
+		const Name = { type: "title", title: [{ plain_text: "Alpha" }] };
+		const preview = {
+			type: "mention",
+			mention: {
+				type: "link_preview",
+				link_preview: { url: "https://example.invalid/" + url },
+			},
+			plain_text: "same",
+		};
+		request
+			.mockResolvedValueOnce({
+				results: [
+					{
+						id: "1".repeat(32),
+						properties: {
+							Name,
+							"Local Path": { type: "rich_text", rich_text: [preview] },
+						},
+					},
+				],
+				has_more: true,
+				next_cursor: "next",
+			})
+			.mockResolvedValueOnce({
+				results: [
+					{
+						id: "2".repeat(32),
+						properties: {
+							Name: { type: "title", title: [{ plain_text: "Beta" }] },
+						},
+					},
+				],
+				has_more: false,
+			});
+	}
+	expect(await read()).toHaveLength(2);
+	await expect(read()).rejects.toThrow(/inventory changed/);
+});

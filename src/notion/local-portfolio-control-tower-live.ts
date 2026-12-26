@@ -27,6 +27,7 @@ export interface NotionPageProperty {
 			page?: { id?: string };
 			database?: { id?: string };
 			date?: unknown;
+			link_preview?: { url?: string };
 		};
 	}>;
 	rich_text?: Array<{
@@ -40,6 +41,7 @@ export interface NotionPageProperty {
 			page?: { id?: string };
 			database?: { id?: string };
 			date?: unknown;
+			link_preview?: { url?: string };
 		};
 	}>;
 	select?: { name?: string | null } | null;
@@ -310,6 +312,10 @@ export async function fetchAllPages(
 							resolved.type !== item.type ||
 							(item.href != null && item.href !== resolved.href) ||
 							resolved.mention?.type !== item.mention?.type ||
+							!isDeepStrictEqual(
+								mentionPayload(item),
+								mentionPayload(resolved),
+							) ||
 							(mentionTarget(item) !== undefined &&
 								mentionTarget(resolved) !== mentionTarget(item))
 						)
@@ -713,17 +719,6 @@ function selectorEvidence(
 	name: "Project Key" | "Local Path",
 ) {
 	const cell = page.properties[name];
-	let references = 0;
-	if (Array.isArray(cell?.rich_text))
-		for (const item of cell.rich_text) {
-			if (cappedReference(item) && ++references > 25) continue;
-			if (
-				item?.type === "mention" &&
-				item.mention?.type !== "date" &&
-				!mentionTarget(item)
-			)
-				throw new Error("Unverifiable selector reference");
-		}
 	return [
 		selectorText(page, name),
 		cell?.type,
@@ -735,7 +730,7 @@ function selectorEvidence(
 						item && [
 							item.type,
 							item.mention?.type,
-							item.mention?.date,
+							mentionPayload(item),
 							linkTarget(item),
 							mentionTarget(item),
 							item.plain_text,
@@ -763,12 +758,22 @@ function titleEvidence(input: unknown) {
 		cell.title.map((item) => [
 			item.type,
 			item.mention?.type,
-			item.mention?.date,
+			mentionPayload(item),
 			linkTarget(item),
 			mentionTarget(item),
 			item.plain_text,
 		]),
 	];
+}
+
+// ID references are projected to avoid comparing mutable display metadata.
+// Other reference kinds (including dates and previews) retain their full target.
+function mentionPayload(
+	item: NonNullable<NotionPageProperty["title"]>[number],
+) {
+	return cappedReference(item) || item.mention?.type === "database"
+		? undefined
+		: item.mention;
 }
 
 function mentionTarget(item: {
@@ -778,9 +783,11 @@ function mentionTarget(item: {
 		page?: { id?: string };
 		database?: { id?: string };
 		date?: unknown;
+		link_preview?: { url?: string };
 	};
 }) {
 	const m = item.mention;
+	if (m?.type === "link_preview") return m.link_preview?.url;
 	if (m?.type !== "user" && m?.type !== "page" && m?.type !== "database")
 		return undefined;
 	const id = m[m.type]?.id;
@@ -800,7 +807,7 @@ function verifiedTitle(fragments: NonNullable<NotionPageProperty["title"]>) {
 		return [
 			item.type,
 			item.mention?.type,
-			item.mention?.date,
+			mentionPayload(item),
 			target,
 			linkTarget(item),
 			item.plain_text,

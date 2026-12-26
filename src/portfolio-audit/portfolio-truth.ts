@@ -71,6 +71,20 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 		let mentions = 0;
 		for (const fragment of cell.title) {
 			if (cappedReference(fragment) && ++mentions > 25) return prefix;
+			if (fragment?.type === "mention") {
+				const m = fragment.mention;
+				if (!m?.type) return { complete: false, text };
+				if (m.type === "user" || m.type === "page" || m.type === "database") {
+					if (!m[m.type]?.id) return { complete: false, text };
+				} else if (m.type === "link_preview") {
+					if (
+						typeof m.link_preview?.url !== "string" ||
+						!m.link_preview.url.trim()
+					)
+						return { complete: false, text };
+				} else if (m.type !== "date" || !m.date)
+					return { complete: false, text };
+			}
 			if (typeof fragment?.plain_text !== "string") return prefix;
 			prefix += fragment.plain_text;
 		}
