@@ -711,3 +711,22 @@ test("absent columns allow remaining exact selectors and malformed fragments do 
 		expect(result[pages.indexOf(b)]?.state).toBe("matched");
 	}
 });
+
+test("a flattened title alone cannot prove a page match", async () => {
+	const { pageIdentity, joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("a", "one", "Alpha")],
+	});
+	const full = page("1", "Alpha");
+	for (const properties of [
+		{},
+		{ ...full.properties, Other: full.properties.Name },
+	]) {
+		const detached = { ...full, properties };
+		expect(pageIdentity(detached)).toBeUndefined();
+		expect(joinProjectPages([detached], truth.lookup)[0]?.state).not.toBe(
+			"matched",
+		);
+	}
+});
