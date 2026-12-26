@@ -44,8 +44,7 @@
 		"node": ">=26.11.1 <27"
 	},
 	"scripts": {
-		"check": "npm run check:source && npm run verify:package",
-		"check:source": "npm run lint && npm run format:check && npm run verify:tests",
+		"check": "npm run lint && npm run format:check && npm run verify",
 		"lint": "eslint src tests scripts *.ts *.mjs",
 		"format": "prettier --write \"{src,tests,scripts}/**/*.{ts,mjs}\" \"*.{ts,mjs,json}\"",
 		"format:check": "prettier --check \"{src,tests,scripts}/**/*.{ts,mjs}\" \"*.{ts,mjs,json}\"",
@@ -60,9 +59,7 @@
 		"pack:tarball": "node scripts/pack-release.mjs",
 		"smoke:packed-install": "node scripts/packed-install-smoke.mjs",
 		"mutation:check": "node scripts/mutation-check.mjs",
-		"verify": "npm run verify:tests && npm run verify:package",
-		"verify:tests": "npm run typecheck && npm test",
-		"verify:package": "npm run mutation:check && npm run build && npm run smoke:built-cli && npm run smoke:packed-install && npm run smoke:git-install",
+		"verify": "npm run typecheck && npm test && npm run mutation:check && npm run build && npm run smoke:built-cli && npm run smoke:packed-install && npm run smoke:git-install",
 		"verify:fresh-clone": "node scripts/fresh-clone-verify.mjs",
 		"release:prepare": "npm run check && npm run pack:tarball",
 		"hooks:install": "node scripts/install-git-hooks.mjs",
