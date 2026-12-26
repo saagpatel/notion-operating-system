@@ -7,6 +7,9 @@ export function marked(value: unknown) {
 }
 export function incompleteEnvelope(value: unknown) {
 	if (typeof value !== "object" || value === null || marked(value)) return true;
+	return incompleteStatus(value);
+}
+export function incompleteStatus(value: object) {
 	const status = (
 		value as { request_status?: { type?: string; incomplete_reason?: unknown } }
 	).request_status;

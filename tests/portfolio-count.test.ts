@@ -46,6 +46,16 @@ test("count aggregates follow cursors and reject unfinished or mismatched respon
 	await expect(read()).rejects.toThrow(/pagination/);
 	expect(requestJson).toHaveBeenCalledTimes(2);
 	for (const bad of [
+		{
+			...done,
+			property_item: {
+				...done.property_item,
+				rollup: {
+					...done.property_item.rollup,
+					request_status: { type: "incomplete" },
+				},
+			},
+		},
 		{ ...done, property_item: { ...done.property_item, id: "other" } },
 		{ ...done, property_item: more.property_item },
 		{
@@ -130,6 +140,14 @@ test("session pages enforce membership and complete pagination", async () => {
 		.mockResolvedValueOnce(page("2", "more"))
 		.mockResolvedValueOnce(page("1", null));
 	expect(await read()).toEqual(["1".repeat(32), "2".repeat(32)]);
+	requestJson
+		.mockReset()
+		.mockResolvedValueOnce({ ...page("1", "more+&"), results: [] })
+		.mockResolvedValueOnce(page("2", null));
+	expect(await read()).toEqual(["2".repeat(32)]);
+	expect(requestJson.mock.calls[1]![0]).toBe(
+		"/pages/page/properties/sessions?page_size=100&start_cursor=more%2B%26",
+	);
 	for (const bad of [
 		page("1", null),
 		page("2", "more"),
