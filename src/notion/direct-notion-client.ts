@@ -199,6 +199,166 @@ export class DirectNotionClient implements NotionApi {
 		};
 	}
 
+	public async retrieveFullTitle(
+		pageId: string,
+		propertyId: string,
+	): Promise<
+		Array<{
+			plain_text: string;
+			href?: string;
+			type?: string;
+			mention?: {
+				type?: string;
+				user?: { id?: string };
+				page?: { id?: string };
+				database?: { id?: string };
+			};
+		}>
+	> {
+		const first = await this.readTitleItems(pageId, propertyId);
+		if (
+			JSON.stringify(first) !==
+			JSON.stringify(await this.readTitleItems(pageId, propertyId))
+		)
+			throw new Error("Project changed during title hydration");
+		return first;
+	}
+	private async readTitleItems(pageId: string, propertyId: string) {
+		const seen = new Set<string>();
+		let cursor: string | undefined;
+		const title: Array<{
+			plain_text: string;
+			href?: string;
+			type?: string;
+			mention?: {
+				type?: string;
+				user?: { id?: string };
+				page?: { id?: string };
+				database?: { id?: string };
+			};
+		}> = [];
+		do {
+			const params = new URLSearchParams({ page_size: "100" });
+			if (cursor) params.set("start_cursor", cursor);
+			const response = await this.http.requestJson<{
+				property_item?: {
+					type?: string;
+					id?: string;
+					next_url?: string | null;
+				};
+				results?: Array<{
+					id?: string;
+					type?: string;
+					title?: {
+						plain_text?: string;
+						href?: string | null;
+						text?: { content?: string; link?: { url?: string } | null };
+						type?: string;
+						mention?: {
+							type?: string;
+							user?: { id?: string };
+							page?: { id?: string };
+							database?: { id?: string };
+						};
+					};
+				}>;
+				has_more?: boolean;
+				next_cursor?: string | null;
+				request_status?: { type?: string; incomplete_reason?: unknown };
+			}>(
+				"/pages/" +
+					encodeNotionPathSegment(pageId) +
+					"/properties/" +
+					encodeNotionPathSegment(propertyId) +
+					"?" +
+					params.toString(),
+			);
+			if (
+				!Array.isArray(response.results) ||
+				response.property_item?.type !== "title" ||
+				response.property_item.id !== propertyId ||
+				typeof response.has_more !== "boolean" ||
+				(response.request_status !== undefined &&
+					(response.request_status?.type !== "complete" ||
+						response.request_status.incomplete_reason != null))
+			)
+				throw new Error("Incomplete project title response");
+			for (const item of response.results) {
+				if (
+					item.id !== propertyId ||
+					item.type !== "title" ||
+					typeof item.title?.plain_text !== "string"
+				)
+					throw new Error("Invalid project title fragment");
+				const href = item.title.href;
+				if (href != null && (typeof href !== "string" || !href.trim()))
+					throw new Error("Invalid project title link");
+				const m = item.title.mention;
+				if (item.title.type === "text" && m === undefined) {
+					const text = item.title.text;
+					if (
+						!text ||
+						text.content !== item.title.plain_text ||
+						(text.link != null &&
+							(typeof text.link.url !== "string" || !text.link.url.trim())) ||
+						(text.link?.url ?? null) !== (href ?? null)
+					)
+						throw new Error("Invalid project title text");
+					title.push({
+						type: "text",
+						plain_text: item.title.plain_text,
+						...(href ? { href } : {}),
+					});
+					continue;
+				}
+				if (
+					item.title.type !== "mention" ||
+					!m ||
+					(m.type !== "user" && m.type !== "page" && m.type !== "database")
+				)
+					throw new Error("Unsupported project title fragment");
+				const id = m[m.type]?.id;
+				if (
+					typeof id !== "string" ||
+					!/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(
+						id,
+					)
+				)
+					throw new Error("Missing project title reference target");
+				title.push({
+					type: "mention",
+					...(href ? { href } : {}),
+					plain_text: item.title.plain_text,
+					mention: {
+						type: m.type,
+						[m.type]: { id: id.replaceAll("-", "").toLowerCase() },
+					},
+				});
+			}
+			if (!response.has_more) {
+				if (
+					response.next_cursor != null ||
+					response.property_item.next_url != null
+				)
+					throw new Error("Inconsistent project title pagination");
+				return title;
+			}
+			cursor = response.next_cursor ?? undefined;
+			if (typeof cursor !== "string" || !cursor.trim() || seen.has(cursor))
+				throw new Error("Incomplete project title pagination");
+			const next = response.property_item.next_url;
+			if (next !== undefined) {
+				if (typeof next !== "string" || !URL.canParse(next))
+					throw new Error("Invalid project title pagination");
+				const cursors = new URL(next).searchParams.getAll("start_cursor");
+				if (cursors.length !== 1 || cursors[0] !== cursor)
+					throw new Error("Inconsistent project title pagination");
+			}
+			seen.add(cursor);
+		} while (cursor);
+		throw new Error("Incomplete project title");
+	}
+
 	public async retrievePagePropertyItems(input: {
 		pageId: string;
 		propertyId: string;
@@ -414,6 +574,7 @@ export class DirectNotionClient implements NotionApi {
 			archived?: boolean;
 			properties?: Record<string, unknown>;
 		}>;
+		request_status?: { type?: string; incomplete_reason?: string | null };
 		has_more?: boolean;
 		next_cursor?: string | null;
 	}> {
