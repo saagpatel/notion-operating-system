@@ -73,18 +73,19 @@ test("requires complete project enumeration and preserves exact names", async ()
 		has_more: false,
 	});
 	await expect(read()).rejects.toThrow(/title schema/);
-	const { recordHydratedTitle } =
-		await import("../src/portfolio-audit/portfolio-truth.js");
+	const { registerProjectPage } =
+		await import("../src/portfolio-audit/project-page-proof.js");
 	const preview = {
 		...page.properties.Name,
 		has_more: false,
 		title: Array.from({ length: 25 }, () => ({ plain_text: "x" })),
 	};
 	await expect(
-		recordHydratedTitle(
-			{ ...page, title: "x".repeat(25), properties: { Name: preview } },
-			preview,
-		),
+		registerProjectPage({
+			...page,
+			title: "x".repeat(25),
+			properties: { Name: preview },
+		}),
 	).rejects.toThrow(/Unverified/);
 	const broken = {
 		...page,
@@ -217,6 +218,22 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		rich_text: [{ plain_text: "foreign" }],
 	};
 	expect(pageIdentity(cloned)).toBeUndefined();
+	const {
+		joinProjectPages,
+		indexIdentities,
+		selectorText: readSelector,
+	} = await import("../src/portfolio-audit/portfolio-truth.js");
+	const bag = structuredClone(hydrated.properties);
+	bag.Name = { type: "title", title: [{ plain_text: hydrated.title }] };
+	bag["Project Key"] = cloned.properties["Project Key"];
+	expect(readSelector({ properties: bag }, "Project Key").complete).toBe(false);
+	const { lookup } = indexIdentities(
+		[{ title: hydrated.title, path: "demo", key: "foreign" }],
+		(x) => x,
+	);
+	const matches = joinProjectPages([{ ...hydrated, properties: bag }], lookup);
+	expect(matches).toHaveLength(1);
+	expect(matches[0]?.state).not.toBe("matched");
 	const wrong = {
 		id: "other",
 		type: "rich_text",
@@ -834,7 +851,7 @@ test("only omitted post-cap references explain additional fragments", async () =
 	await expect(read()).rejects.toThrow(/length/);
 });
 test("incomplete preview and date references cannot authorize an identity", async () => {
-	const { selectorText } =
+	const { inlineSelector: selectorText } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	const client = Object.create(
 		DirectNotionClient.prototype,
@@ -1132,7 +1149,7 @@ test("the property endpoint and inventory share rich text validation", async () 
 	}
 });
 test("selector claims stop at contradictory links", async () => {
-	const { selectorText } =
+	const { inlineSelector: selectorText } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	const rich_text = [
 		{ plain_text: "team-" },
@@ -1188,7 +1205,7 @@ test("an equation with conflicting text in the refreshed preview is rejected", a
 	).rejects.toThrow(/Inconsistent/);
 });
 test("conflicting mention destinations never supply a selector or title", async () => {
-	const { selectorText } =
+	const { inlineSelector: selectorText } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	const request = vi.fn();
 	const dual = { template_mention_user: "me", template_mention_date: "today" };
@@ -1245,7 +1262,7 @@ test("conflicting mention destinations never supply a selector or title", async 
 	}
 });
 test("equations and Notion destinations agree with the asserted identity", async () => {
-	const { selectorText } =
+	const { inlineSelector: selectorText } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	const request = vi.fn();
 	const id = "01234567-89ab-4def-8123-456789abcdef";
