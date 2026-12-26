@@ -60,6 +60,32 @@ test("requires complete project enumeration and preserves exact names", async ()
 		.mockResolvedValueOnce({ results: [page], has_more: false });
 	request.mockResolvedValueOnce({ results: [page], has_more: false });
 	expect((await read())[0]?.title).toBe("Alpha ");
+	request.mockResolvedValueOnce({
+		results: [
+			{
+				...page,
+				properties: {
+					...page.properties,
+					Other: { ...page.properties.Name, id: "other" },
+				},
+			},
+		],
+		has_more: false,
+	});
+	await expect(read()).rejects.toThrow(/title schema/);
+	const { recordHydratedTitle } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const preview = {
+		...page.properties.Name,
+		has_more: false,
+		title: Array.from({ length: 25 }, () => ({ plain_text: "x" })),
+	};
+	await expect(
+		recordHydratedTitle(
+			{ ...page, title: "x".repeat(25), properties: { Name: preview } },
+			preview,
+		),
+	).rejects.toThrow(/Unverified/);
 	const broken = {
 		...page,
 		properties: {
@@ -163,6 +189,17 @@ test("an explicit continuation requires additional fragments and stable sibling 
 	hydrate.mockResolvedValue([{ plain_text: "Alpha" }, { plain_text: " beta" }]);
 	const { pageIdentity } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
+	revision.mockResolvedValueOnce({
+		id: page.id,
+		parentDataSourceId: projectSchema.id,
+		inTrash: false,
+		lastEditedTime: page.last_edited_time,
+		properties: {
+			...page.properties,
+			Other: { ...page.properties.Name, id: "different" },
+		},
+	});
+	await expect(read()).rejects.toThrow(/changed during/);
 	const hydrated = (await read())[0]!;
 	expect(pageIdentity(hydrated)?.title).toBe("Alpha beta");
 	const cloned = structuredClone(hydrated);

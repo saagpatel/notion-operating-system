@@ -126,6 +126,23 @@ function projectParent(value: unknown, source: string) {
 	);
 }
 
+const pendingTitles = new WeakMap<DataSourcePageRef, NotionPageProperty>();
+export function consumeCompletedTitle(
+	page: DataSourcePageRef,
+	cell: NotionPageProperty,
+) {
+	return pendingTitles.get(page) === cell && pendingTitles.delete(page);
+}
+function singleTitle(
+	properties: Record<string, unknown> | undefined,
+	name: string,
+) {
+	const titles = Object.entries(properties ?? {}).filter(
+		([, value]) => (value as { type?: unknown } | null)?.type === "title",
+	);
+	return titles.length === 1 && titles[0]?.[0] === name;
+}
+
 export async function fetchAllPages(
 	client: Client | DirectNotionClient,
 	dataSourceId: string,
@@ -338,7 +355,8 @@ export async function fetchAllPages(
 				)?.[titlePropertyName];
 				if (
 					options.exactProjectIdentity &&
-					!matchesColumn(page.properties, titlePropertyName, title) &&
+					(!singleTitle(page.properties, titlePropertyName) ||
+						!matchesColumn(page.properties, titlePropertyName, title)) &&
 					title?.type === "title"
 				)
 					throw new Error("Project title schema mismatch");
@@ -361,6 +379,7 @@ export async function fetchAllPages(
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
 					if (
+						!singleTitle(refreshed.properties, titlePropertyName) ||
 						!uniqueCellId(refreshed.properties, title.id) ||
 						(["Local Path", "Project Key"] as const).some((name) => {
 							const id = schema?.properties[name]?.id;
@@ -525,8 +544,10 @@ export async function fetchAllPages(
 				}
 			}
 		}
-		for (const [index, cell] of completed)
-			recordHydratedTitle(pages[index]!, cell);
+		for (const [index, cell] of completed) {
+			pendingTitles.set(pages[index]!, cell);
+			await recordHydratedTitle(pages[index]!, cell);
+		}
 		return { pages, multiple: hydrated || seenCursors.size > 0 };
 	}
 }

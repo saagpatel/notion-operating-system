@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect, vi } from "vitest";
 import {
 	joinProjectPages,
 	selectorText,
@@ -6,6 +6,10 @@ import {
 	pageIdentity,
 	recordHydratedTitle,
 } from "../src/portfolio-audit/portfolio-truth.js";
+// These unit tests isolate the consumer. Pagination tests use the real issuer.
+vi.mock("../src/notion/local-portfolio-control-tower-live.js", () => ({
+	consumeCompletedTitle: () => true,
+}));
 function fixture() {
 	const cell = {
 		type: "title",
@@ -21,10 +25,10 @@ function fixture() {
 	};
 	return { cell, page };
 }
-test("hydration stays bound to the same page and property", () => {
+test("hydration stays bound to the same page and property", async () => {
 	const { cell, page } = fixture();
 	expect(pageIdentity(page)).toBeUndefined();
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	expect(
 		pageIdentity({ ...page, id: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA" })
 			?.title,
@@ -39,42 +43,42 @@ test("hydration stays bound to the same page and property", () => {
 			properties: { Name: cell, Other: { type: "rich_text", id: "title" } },
 		}),
 	).toBeUndefined();
-	expect(() =>
+	await expect(
 		recordHydratedTitle({ ...page, id: "b".repeat(32) }, cell),
-	).toThrow();
+	).rejects.toThrow();
 	page.id = "b".repeat(32);
 	expect(pageIdentity(page)).toBeUndefined();
 	page.id = "a".repeat(32);
 	cell.title.pop();
 	page.title = page.title.slice(1);
 	expect(pageIdentity(page)).toBeUndefined();
-	expect(() => recordHydratedTitle(page, cell)).toThrow();
+	await expect(recordHydratedTitle(page, cell)).rejects.toThrow();
 });
-test("incomplete and disputed titles cannot be recorded", () => {
+test("incomplete and disputed titles cannot be recorded", async () => {
 	const { cell, page } = fixture();
 	cell.has_more = true;
-	expect(() => recordHydratedTitle(page, cell)).toThrow();
+	await expect(recordHydratedTitle(page, cell)).rejects.toThrow();
 	cell.has_more = false;
 	page.title = "other";
-	expect(() => recordHydratedTitle(page, cell)).toThrow();
+	await expect(recordHydratedTitle(page, cell)).rejects.toThrow();
 });
 
-test("a failed clone or missing entry cannot publish a partial registration", () => {
+test("a failed clone or missing entry cannot publish a partial registration", async () => {
 	const { page, cell } = fixture();
 	delete cell.title[1];
 	page.title = "a".repeat(24);
-	expect(() => recordHydratedTitle(page, cell)).toThrow();
+	await expect(recordHydratedTitle(page, cell)).rejects.toThrow();
 	cell.title[1] = { plain_text: "a" };
 	page.title += "a";
 	Object.assign(cell, { bad: () => 0 });
-	expect(() => recordHydratedTitle(page, cell)).toThrow();
+	await expect(recordHydratedTitle(page, cell)).rejects.toThrow();
 	Reflect.deleteProperty(cell, "bad");
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	expect(pageIdentity(page)?.title).toBe(page.title);
 });
-test("a competing title disputes the keyed match in both property orders", () => {
+test("a competing title disputes the keyed match in both property orders", async () => {
 	const { page, cell } = fixture();
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	const extra = {
 		type: "title",
 		has_more: true,
@@ -104,20 +108,20 @@ test("a competing title disputes the keyed match in both property orders", () =>
 	}
 });
 
-test("shallow copies cannot reuse a removed title", () => {
+test("shallow copies cannot reuse a removed title", async () => {
 	const { page, cell } = fixture();
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	const copy = { ...page };
 	Reflect.deleteProperty(page.properties, "Name");
 	expect(pageIdentity(page)).toBeUndefined();
 	expect(pageIdentity(copy)).toBeUndefined();
 });
-test("an unrelated registered cell cannot supply a key in either order", () => {
+test("an unrelated registered cell cannot supply a key in either order", async () => {
 	const { page, cell } = fixture();
 	const other = fixture();
 	other.page.id = "b".repeat(32);
-	recordHydratedTitle(page, cell);
-	recordHydratedTitle(other.page, other.cell);
+	await recordHydratedTitle(page, cell);
+	await recordHydratedTitle(other.page, other.cell);
 	const key = Object.assign(other.cell, {
 		id: "key",
 		type: "rich_text",
@@ -151,18 +155,18 @@ test("an unrelated registered cell cannot supply a key in either order", () => {
 	}
 });
 
-test("accepted copies stay bound after replacing the properties object", () => {
+test("accepted copies stay bound after replacing the properties object", async () => {
 	const { page, cell } = fixture();
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	const copy = { ...page };
 	expect(pageIdentity(copy)?.title).toBe(page.title);
 	Object.assign(copy, { properties: {} });
 	expect(pageIdentity(copy)).toBeUndefined();
 });
 
-test("a title ID under either selector cannot disambiguate a namesake", () => {
+test("a title ID under either selector cannot disambiguate a namesake", async () => {
 	const { page, cell } = fixture();
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	const { lookup } = indexIdentities(
 		[{ key: "other", title: page.title, path: "demo" }],
 		(x) => x,
@@ -198,9 +202,9 @@ test("a title ID under either selector cannot disambiguate a namesake", () => {
 	}
 });
 
-test("the first lookup of a detached spread copy cannot use stale text", () => {
+test("the first lookup of a detached spread copy cannot use stale text", async () => {
 	const { page, cell } = fixture();
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	const copy = { ...page, properties: {} };
 	const { lookup } = indexIdentities(
 		[{ key: "real", title: page.title, path: "demo" }],
@@ -225,9 +229,9 @@ test("the first lookup of a detached spread copy cannot use stale text", () => {
 	}
 });
 
-test("a reused wrapper must carry the requirement through its first spread", () => {
+test("a reused wrapper must carry the requirement through its first spread", async () => {
 	const { page, cell } = fixture();
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	const { id, url, title, properties } = page;
 	const wrapper = { id, url, title, properties };
 	expect(pageIdentity(Object.freeze({ ...wrapper }))).toBeUndefined();
@@ -237,9 +241,9 @@ test("a reused wrapper must carry the requirement through its first spread", () 
 	const { lookup } = indexIdentities([{ path: "demo", title }], (x) => x);
 	expect(joinProjectPages([detached], lookup)[0]?.state).not.toBe("matched");
 });
-test("selector-only views cannot establish title ownership", () => {
+test("selector-only views cannot establish title ownership", async () => {
 	const { page, cell } = fixture();
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	for (const name of ["Project Key", "Local Path"] as const) {
 		const properties = {
 			Name: cell,
@@ -264,7 +268,7 @@ test("selector-only views cannot establish title ownership", () => {
 	}
 });
 
-test("verified selector views carry the same requirement on spread", () => {
+test("verified selector views carry the same requirement on spread", async () => {
 	const { page, cell } = fixture();
 	const rich = {
 		id: "key",
@@ -275,7 +279,7 @@ test("verified selector views carry the same requirement on spread", () => {
 		"Project Key": rich,
 		"Local Path": { ...rich, id: "path" },
 	});
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	for (const name of ["Project Key", "Local Path"] as const) {
 		const view = { properties: page.properties };
 		expect(selectorText(Object.freeze({ ...view }), name).complete).toBe(false);
@@ -288,9 +292,9 @@ test("verified selector views carry the same requirement on spread", () => {
 	}
 });
 
-test("rejecting a wrapper cannot make its next read or spread ordinary", () => {
+test("rejecting a wrapper cannot make its next read or spread ordinary", async () => {
 	const { page, cell } = fixture();
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	const wrong = {
 		id: "b".repeat(32),
 		url: "",
@@ -322,14 +326,14 @@ test("rejecting a wrapper cannot make its next read or spread ordinary", () => {
 	}
 });
 
-test("detached title and selector copies cannot establish identity", () => {
+test("detached title and selector copies cannot establish identity", async () => {
 	const { page, cell } = fixture();
 	const rich = { type: "rich_text", rich_text: [{ plain_text: "alpha" }] };
 	Object.assign(page.properties, {
 		"Project Key": { ...rich, id: "key" },
 		"Local Path": { ...rich, id: "path" },
 	});
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	const frozen = Object.freeze({
 		id: page.id,
 		title: page.title,
@@ -353,7 +357,7 @@ test("detached title and selector copies cannot establish identity", () => {
 		});
 });
 
-test("mixed ownership cannot transplant either selector", () => {
+test("mixed ownership cannot transplant either selector", async () => {
 	const a = fixture(),
 		b = fixture();
 	b.page.id = "b".repeat(32);
@@ -365,7 +369,7 @@ test("mixed ownership cannot transplant either selector", () => {
 			Object.assign(page.properties, {
 				[name]: { type: "rich_text", rich_text: [{ plain_text: key }] },
 			});
-		recordHydratedTitle(page, cell);
+		await recordHydratedTitle(page, cell);
 	}
 	const mixed = {
 		...b.page,
@@ -378,9 +382,9 @@ test("mixed ownership cannot transplant either selector", () => {
 	}
 });
 
-test("rejection leaves ordinary properties independent", () => {
+test("rejection leaves ordinary properties independent", async () => {
 	const { page, cell } = fixture();
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	const ordinary = {
 		...fixture().page,
 		properties: {
@@ -393,15 +397,17 @@ test("rejection leaves ordinary properties independent", () => {
 	expect(pageIdentity(ordinary)?.title).toBe(page.title);
 });
 
-test("a frozen registration can retry with its original properties", () => {
+test("a frozen registration can retry with its original properties", async () => {
 	const { page, cell } = fixture();
-	expect(() => recordHydratedTitle(Object.freeze(page), cell)).toThrow();
+	await expect(
+		recordHydratedTitle(Object.freeze(page), cell),
+	).rejects.toThrow();
 	const retry = { ...page };
-	recordHydratedTitle(retry, cell);
+	await recordHydratedTitle(retry, cell);
 	expect(pageIdentity(retry)?.title).toBe(page.title);
 });
 
-test("a winning title marker cannot acquire a missing selector from another page", () => {
+test("a winning title marker cannot acquire a missing selector from another page", async () => {
 	for (const name of ["Project Key", "Local Path"] as const) {
 		const a = fixture(),
 			b = fixture();
@@ -409,8 +415,8 @@ test("a winning title marker cannot acquire a missing selector from another page
 		Object.assign(a.page.properties, {
 			[name]: { type: "rich_text", rich_text: [{ plain_text: "foreign" }] },
 		});
-		recordHydratedTitle(a.page, a.cell);
-		recordHydratedTitle(b.page, b.cell);
+		await recordHydratedTitle(a.page, a.cell);
+		await recordHydratedTitle(b.page, b.cell);
 		const mixed = {
 			...b.page,
 			properties: { ...a.page.properties, ...b.page.properties },
@@ -426,7 +432,7 @@ test("a winning title marker cannot acquire a missing selector from another page
 	}
 });
 
-test("an ordinary page cannot borrow a verified selector", () => {
+test("an ordinary page cannot borrow a verified selector", async () => {
 	for (const name of ["Project Key", "Local Path"] as const) {
 		const { page, cell } = fixture();
 		const foreign = {
@@ -434,7 +440,7 @@ test("an ordinary page cannot borrow a verified selector", () => {
 			rich_text: [{ plain_text: "foreign" }],
 		};
 		Object.assign(page.properties, { [name]: foreign });
-		recordHydratedTitle(page, cell);
+		await recordHydratedTitle(page, cell);
 		const target = {
 			id: "b".repeat(32),
 			url: "",
@@ -449,11 +455,11 @@ test("an ordinary page cannot borrow a verified selector", () => {
 	}
 });
 
-test("equal replacement cells do not inherit or transfer proof", () => {
+test("equal replacement cells do not inherit or transfer proof", async () => {
 	const { page, cell } = fixture();
 	const key = { type: "rich_text", rich_text: [{ plain_text: "alpha" }] };
 	Object.assign(page.properties, { "Project Key": key });
-	recordHydratedTitle(page, cell);
+	await recordHydratedTitle(page, cell);
 	expect(pageIdentity(page)?.key).toBe("alpha");
 	const replacement = structuredClone(key);
 	Object.assign(page.properties, { "Project Key": replacement });

@@ -192,7 +192,14 @@ function uniqueTitle(page: PageView, cell: TitleCell, name: string) {
 	);
 }
 // Called after the property reader verifies the complete fragment sequence.
-export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
+export async function recordHydratedTitle(
+	page: DataSourcePageRef,
+	cell: TitleCell,
+) {
+	const { consumeCompletedTitle } =
+		await import("../notion/local-portfolio-control-tower-live.js");
+	if (!consumeCompletedTitle(page, cell))
+		throw new Error("Unverified portfolio title");
 	const owner = normalizedReferenceId(page.id);
 	const name = Object.keys(page.properties).find(
 		(key) => page.properties[key] === cell,
