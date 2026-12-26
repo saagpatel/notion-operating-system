@@ -8,6 +8,7 @@ import {
 } from "../src/notion/export-project-snapshot.js";
 const schemaDrift = vi.hoisted(() => ({ omit: false }));
 const revision = vi.hoisted(() => vi.fn());
+const aggregate = vi.hoisted(() => vi.fn());
 const hydrateBlocker = vi.hoisted(() =>
 	vi.fn().mockRejectedValue(new Error("Unverified snapshot blocker")),
 );
@@ -31,6 +32,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			return {
 				id,
 				properties: {
+					"Build Sessions": { id: "sessions", type: "relation" },
 					"Current State": { id: "state", type: "select" },
 					...(schemaDrift.omit
 						? {}
@@ -53,6 +55,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				titlePropertyName: "Name",
 			};
 		}
+		retrieveRollupCount = aggregate;
 		retrievePageState = revision;
 		retrieveFullTitle = hydrate;
 		retrieveRichTextIdentity = hydrateBlocker;
@@ -98,6 +101,14 @@ test("export preserves pages and withholds disputed attention even with incomple
 		await expect(run()).rejects.toThrow(/Incomplete project inventory/);
 		await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
 		const parentDataSourceId = query.mock.calls[0]![0].dataSourceId;
+		const sessions = (n: number, has_more = false) => ({
+			type: "relation",
+			id: "sessions",
+			has_more,
+			relation: Array.from({ length: n }, (_, i) => ({
+				id: (i + 1).toString(16).padStart(32, "0"),
+			})),
+		});
 		function page(n: number, name: string, fields: Record<string, unknown>) {
 			return {
 				parent: { data_source_id: parentDataSourceId },
@@ -106,6 +117,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 				last_edited_time: "2026-01-01T00:00:00Z",
 				url: "",
 				properties: {
+					"Build Sessions": sessions(0),
 					...{
 						"Needs Review": {
 							type: "checkbox",
@@ -268,8 +280,14 @@ test("export preserves pages and withholds disputed attention even with incomple
 					type: "rollup",
 					rollup: { function: "count", type: "number", number },
 				});
-				Object.assign(capped.properties, { "Build Session Count": count(1) });
-				Object.assign(current.properties, { "Build Session Count": count(1) });
+				Object.assign(capped.properties, {
+					"Build Sessions": sessions(1),
+					"Build Session Count": count(1),
+				});
+				Object.assign(current.properties, {
+					"Build Sessions": sessions(1),
+					"Build Session Count": count(1),
+				});
 				revision.mockResolvedValueOnce(current).mockResolvedValueOnce({
 					...current,
 					properties: {
@@ -484,6 +502,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 			...a,
 			properties: {
 				...a.properties,
+				"Build Sessions": sessions((rollup as { number?: number }).number ?? 0),
 				"Build Session Count": { id: "count", type: "rollup", rollup },
 			},
 		});
@@ -559,6 +578,38 @@ test("export preserves pages and withholds disputed attention even with incomple
 		}
 		expect(query).toHaveBeenCalledTimes(calls);
 		expect(await readFile(output)).toEqual(nonzero);
+		const many = counted({ type: "number", number: 25, function: "count" });
+		many.properties["Build Sessions"] = sessions(25, true);
+		for (let i = 0; i < 2; i++) {
+			query.mockResolvedValueOnce({ results: [many], has_more: false });
+			aggregate.mockResolvedValueOnce(37);
+			revision.mockResolvedValueOnce({
+				id: many.id,
+				parentDataSourceId,
+				inTrash: false,
+				lastEditedTime: many.last_edited_time,
+				properties: many.properties,
+			});
+		}
+		await run();
+		expect(
+			JSON.parse(await readFile(output, "utf8")).projects[0]
+				.build_session_count,
+		).toBe(37);
+		expect(aggregate).toHaveBeenCalledWith(many.id, "count");
+		const previousCount = await readFile(output);
+		const empty = page(1, "team-alpha", {
+			"Biggest Blocker": {
+				type: "rich_text",
+				id: "block",
+				has_more: true,
+				rich_text: [],
+			},
+		});
+		query.mockResolvedValueOnce({ results: [empty], has_more: false });
+		hydrateBlocker.mockResolvedValueOnce([]);
+		await expect(run()).rejects.toThrow(/blocker length/);
+		expect(await readFile(output)).toEqual(previousCount);
 		const mentions = Array.from({ length: 25 }, () => ({
 			type: "mention",
 			plain_text: "A",

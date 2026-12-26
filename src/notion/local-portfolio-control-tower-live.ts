@@ -630,6 +630,35 @@ export async function fetchAllPages(
 							"Biggest Blocker"
 						]
 					: undefined;
+				const fields = page.properties as DataSourcePageRef["properties"];
+				const rollup = options.snapshotOnly
+					? fields["Build Session Count"]
+					: undefined;
+				const sessions = options.snapshotOnly
+					? fields["Build Sessions"]
+					: undefined;
+				const ids = sessions?.relation?.map?.((r) =>
+					normalizedReferenceId(r?.id),
+				);
+				const needsCount =
+					rollup &&
+					!(
+						sessions?.type === "relation" &&
+						matchesColumn(fields, "Build Sessions", sessions) &&
+						sessions.has_more === false &&
+						Array.isArray(ids) &&
+						ids.length <= 25 &&
+						ids.every(Boolean) &&
+						new Set(ids).size === ids.length &&
+						ids.length === rollup.rollup?.number &&
+						!("unsupported" in sessions) &&
+						!("incomplete" in sessions)
+					);
+				if (
+					needsCount &&
+					(!page.id || !snapshotRevision(page.last_edited_time))
+				)
+					throw new Error("Unverified snapshot count revision");
 				const needsBlocker =
 					blocker &&
 					(blocker.has_more ||
@@ -647,11 +676,14 @@ export async function fetchAllPages(
 					title?.type === "title" &&
 					title.id &&
 					Array.isArray(title.title) &&
-					(needsTitle || needsBlocker)
+					(needsTitle || needsBlocker || needsCount)
 				) {
 					hydrated = true;
 					hydratedCell = needsTitle;
 					const client = reader();
+					const aggregate = needsCount
+						? await client.retrieveRollupCount(page.id, rollup.id!)
+						: undefined;
 					const complete = needsTitle
 						? await client.retrieveFullTitle(page.id, title.id)
 						: undefined;
@@ -660,6 +692,11 @@ export async function fetchAllPages(
 							page.id,
 							blocker.id!,
 						);
+						if (
+							blocker.has_more &&
+							fullBlocker.length <= blocker.rich_text!.length
+						)
+							throw new Error("Unverified snapshot blocker length");
 						if (!fullBlocker.every((item) => validReference(item)))
 							throw new Error("Unverified snapshot blocker reference");
 						if (
@@ -672,7 +709,16 @@ export async function fetchAllPages(
 					verifySnapshotFields(refreshed.properties);
 					if (
 						options.snapshotOnly &&
-						!isDeepStrictEqual(blocker, refreshed.properties["Biggest Blocker"])
+						(!isDeepStrictEqual(
+							blockerEvidence(blocker),
+							blockerEvidence(
+								refreshed.properties["Biggest Blocker"] as NotionPageProperty,
+							),
+						) ||
+							!isDeepStrictEqual(
+								sessions,
+								refreshed.properties["Build Sessions"],
+							))
 					)
 						throw new Error("Project changed during blocker hydration");
 					const projected = (properties: unknown) =>
@@ -752,6 +798,14 @@ export async function fetchAllPages(
 						)
 					)
 						throw new Error("Project changed during title hydration");
+					if (aggregate !== undefined)
+						page.properties = {
+							...page.properties,
+							"Build Session Count": {
+								...rollup!,
+								rollup: { ...rollup!.rollup!, number: aggregate },
+							},
+						};
 					if (fullBlocker)
 						page.properties = {
 							...page.properties,
@@ -840,7 +894,10 @@ export async function fetchAllPages(
 					titles.set(pages[pages.length - 1]!, [
 						original,
 						originalSelectors,
-						fullBlocker,
+						sessions,
+						rollup,
+						blockerEvidence(blocker),
+						fullBlocker && verifiedTitle(fullBlocker),
 						options.snapshotOnly
 							? [
 									Object.hasOwn(raw, "last_edited_time"),
@@ -1222,6 +1279,11 @@ function selectorEvidence(
 				)
 			: undefined,
 	];
+}
+
+function blockerEvidence(cell?: NotionPageProperty) {
+	if (!cell) return undefined;
+	return titleEvidence({ ...cell, type: "title", title: cell.rich_text });
 }
 
 function titleEvidence(input: unknown) {

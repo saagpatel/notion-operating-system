@@ -1,6 +1,12 @@
 import { DirectNotionClient } from "../src/notion/direct-notion-client.js";
 import { expect, test, vi } from "vitest";
 const baseFields = {
+	"Build Sessions": {
+		id: "sessions",
+		type: "relation",
+		relation: [],
+		has_more: false,
+	},
 	"Build Session Count": {
 		type: "rollup",
 		id: "field-0",
