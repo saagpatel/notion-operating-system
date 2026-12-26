@@ -2,7 +2,10 @@ import { losAngelesToday } from "../utils/date.js";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import type { DataSourcePageRef } from "../notion/local-portfolio-control-tower-live.js";
+import type {
+	DataSourcePageRef,
+	NotionPageProperty,
+} from "../notion/local-portfolio-control-tower-live.js";
 
 export interface Identity {
 	invalidKey?: boolean;
@@ -57,6 +60,35 @@ export function cappedReference(item?: {
 		(item.mention?.type === "user" || item.mention?.type === "page")
 	);
 }
+export function validReference(
+	fragment: NonNullable<NotionPageProperty["title"]>[number],
+) {
+	const m = fragment.mention;
+	if (fragment.type !== "mention") return m === undefined;
+	if (!m?.type) return false;
+	switch (m.type) {
+		case "user":
+		case "page":
+		case "database": {
+			const id = m[m.type]?.id;
+			return (
+				typeof id === "string" &&
+				/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(
+					id,
+				)
+			);
+		}
+		case "link_preview":
+			return (
+				typeof m.link_preview?.url === "string" &&
+				Boolean(m.link_preview.url.trim())
+			);
+		case "date":
+			return typeof m.date?.start === "string" && Boolean(m.date.start.trim());
+		default:
+			return false;
+	}
+}
 function partialTitle(page: DataSourcePageRef): string | undefined {
 	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title") continue;
@@ -102,19 +134,7 @@ export function selectorText(
 	for (const fragment of cell.rich_text) {
 		if (cappedReference(fragment) && ++mentions > 25)
 			return { complete: false, text };
-		if (fragment?.type === "mention") {
-			const m = fragment.mention;
-			if (!m?.type) return { complete: false, text };
-			if (m.type === "user" || m.type === "page" || m.type === "database") {
-				if (!m[m.type]?.id) return { complete: false, text };
-			} else if (m.type === "link_preview") {
-				if (
-					typeof m.link_preview?.url !== "string" ||
-					!m.link_preview.url.trim()
-				)
-					return { complete: false, text };
-			} else if (m.type !== "date" || !m.date) return { complete: false, text };
-		}
+		if (fragment && !validReference(fragment)) return { complete: false, text };
 		if (typeof fragment?.plain_text !== "string")
 			return { complete: false, text };
 		text += fragment.plain_text;

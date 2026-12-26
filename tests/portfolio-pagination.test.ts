@@ -177,6 +177,7 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		type: "mention",
 		mention: {
 			type: i === 25 ? "user" : "date",
+			...(i === 25 ? {} : { date: { start: "2026-01-01" } }),
 			...(i === 25 ? { user: { id: "4".repeat(32) } } : {}),
 		},
 		plain_text: i === 25 ? "Anonymous" : "date",
@@ -575,4 +576,131 @@ test("preserves preview selectors and neighboring pages while checking target UR
 	}
 	expect(await read()).toHaveLength(2);
 	await expect(read()).rejects.toThrow(/inventory changed/);
+});
+test("only omitted post-cap references explain additional fragments", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const ref = {
+		type: "mention",
+		plain_text: "A",
+		mention: { type: "page", page: { id: "1".repeat(32) } },
+	};
+	const refs = Array.from({ length: 25 }, () => ref);
+	const page = {
+		id: "1".repeat(32),
+		last_edited_time: "2026-01-01",
+		properties: {
+			Name: {
+				type: "title",
+				id: "title",
+				title: [...refs, { plain_text: "!" }],
+			},
+		},
+	};
+	const hydrate = vi
+		.fn()
+		.mockResolvedValue([...refs, ref, { plain_text: "!" }]);
+	Object.assign(client, {
+		queryDataSourcePages: async () => ({ results: [page], has_more: false }),
+		retrievePageState: async () => ({
+			id: page.id,
+			lastEditedTime: page.last_edited_time,
+			properties: page.properties,
+		}),
+		retrieveFullTitle: hydrate,
+	});
+	const read = () =>
+		fetchAllPages(client, "source", "Name", {
+			exactProjectIdentity: true,
+			retainPartialSelectors: true,
+		});
+	expect((await read())[0]?.title).toBe("A".repeat(26) + "!");
+	expect(hydrate).toHaveBeenCalledTimes(2);
+	hydrate.mockResolvedValueOnce([
+		...refs,
+		ref,
+		{ plain_text: "!" },
+		{ plain_text: "suffix" },
+	]);
+	await expect(read()).rejects.toThrow(/length/);
+});
+test("incomplete preview and date references cannot authorize an identity", async () => {
+	const { selectorText } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	for (const mention of [
+		{ type: "date", date: {} },
+		{ type: "link_preview", link_preview: {} },
+	]) {
+		const fragment = { type: "mention", mention, plain_text: "Alpha" };
+		const properties = {
+			"Local Path": { type: "rich_text", rich_text: [fragment] },
+		};
+		expect(selectorText({ properties }, "Local Path").complete).toBe(false);
+		for (const hydrated of [true, false]) {
+			const page = {
+				id: "1".repeat(32),
+				last_edited_time: "2026-01-01",
+				properties: {
+					Name: {
+						type: "title",
+						id: "title",
+						title: hydrated ? [] : [fragment],
+						has_more: hydrated,
+					},
+				},
+			};
+			Object.assign(client, {
+				queryDataSourcePages: async () => ({
+					results: [page],
+					has_more: false,
+				}),
+				retrievePageState: async () => ({
+					id: page.id,
+					lastEditedTime: page.last_edited_time,
+					properties: page.properties,
+				}),
+				retrieveFullTitle: async () => [fragment],
+			});
+			await expect(
+				fetchAllPages(client, "source", "Name", {
+					exactProjectIdentity: true,
+					retainPartialSelectors: true,
+				}),
+			).rejects.toThrow(/target/);
+		}
+	}
+});
+test("contradictory link metadata cannot agree across scans", async () => {
+	const request = vi.fn();
+	const href = "https://example.invalid/";
+	for (const link of [null, { url: href }]) {
+		const page = {
+			id: "3".repeat(32),
+			properties: {
+				Name: {
+					type: "title",
+					title: [{ type: "text", plain_text: "same", href, text: { link } }],
+				},
+			},
+		};
+		request
+			.mockResolvedValueOnce({
+				results: [],
+				has_more: true,
+				next_cursor: "next",
+			})
+			.mockResolvedValueOnce({ results: [page], has_more: false });
+	}
+	await expect(
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"source",
+			"Name",
+			{ exactProjectIdentity: true },
+		),
+	).rejects.toThrow(/link/);
 });

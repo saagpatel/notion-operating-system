@@ -1,5 +1,6 @@
 import {
 	cappedReference,
+	validReference,
 	selectorText,
 } from "../portfolio-audit/portfolio-truth.js";
 import { isDeepStrictEqual } from "node:util";
@@ -26,7 +27,7 @@ export interface NotionPageProperty {
 			user?: { id?: string };
 			page?: { id?: string };
 			database?: { id?: string };
-			date?: unknown;
+			date?: { start?: string };
 			link_preview?: { url?: string };
 		};
 	}>;
@@ -40,7 +41,7 @@ export interface NotionPageProperty {
 			user?: { id?: string };
 			page?: { id?: string };
 			database?: { id?: string };
-			date?: unknown;
+			date?: { start?: string };
 			link_preview?: { url?: string };
 		};
 	}>;
@@ -301,12 +302,25 @@ export async function fetchAllPages(
 						throw new Error("Project changed during title hydration");
 					if (title.has_more && complete.length <= title.title.length)
 						throw new Error("Incomplete project title hydration");
-					if (!title.has_more && complete.length !== title.title.length)
-						throw new Error("Inconsistent project title length");
+					let visible = complete;
+					if (!title.has_more && complete.length !== title.title.length) {
+						// Only omitted page/user references can explain this difference.
+						let count = 0;
+						if (
+							title.has_more === undefined &&
+							complete.length > title.title.length
+						) {
+							visible = complete.filter(
+								(fragment) => !cappedReference(fragment) || ++count <= 25,
+							);
+						}
+						if (visible.length !== title.title.length)
+							throw new Error("Inconsistent project title length");
+					}
 					verified = verifiedTitle(complete);
 					let mentions = 0;
 					for (const [i, item] of title.title.entries()) {
-						const resolved = complete[i];
+						const resolved = visible[i];
 						if (
 							!resolved ||
 							resolved.type !== item.type ||
@@ -709,7 +723,12 @@ function colorize(
 
 function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
 	const link = item.text?.link;
-	if (link != null && (!link.url || link.url !== item.href))
+	if (
+		(item.text &&
+			Object.hasOwn(item.text, "link") &&
+			(link?.url ?? null) !== (item.href ?? null)) ||
+		(link != null && (!link.url || link.url !== item.href))
+	)
 		throw new Error("Inconsistent project link");
 	return item.href ?? null;
 }
@@ -782,7 +801,7 @@ function mentionTarget(item: {
 		user?: { id?: string };
 		page?: { id?: string };
 		database?: { id?: string };
-		date?: unknown;
+		date?: { start?: string };
 		link_preview?: { url?: string };
 	};
 }) {
@@ -791,7 +810,9 @@ function mentionTarget(item: {
 	if (m?.type !== "user" && m?.type !== "page" && m?.type !== "database")
 		return undefined;
 	const id = m[m.type]?.id;
-	return id === undefined ? undefined : normalizeNotionId(id);
+	return id === undefined
+		? undefined
+		: normalizeNotionId(id.replaceAll("-", ""));
 }
 
 function verifiedTitle(fragments: NonNullable<NotionPageProperty["title"]>) {
@@ -802,7 +823,7 @@ function verifiedTitle(fragments: NonNullable<NotionPageProperty["title"]>) {
 		)
 			throw new Error("Invalid project title fragment");
 		const target = mentionTarget(item);
-		if ((cappedReference(item) || item.mention?.type === "database") && !target)
+		if (!validReference(item))
 			throw new Error("Missing project title reference target");
 		return [
 			item.type,
