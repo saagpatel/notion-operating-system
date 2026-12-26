@@ -144,22 +144,26 @@ export function joinProjectPages<T>(
 			if (!value || typeof value !== "object" || seen.has(value)) continue;
 			seen.add(value);
 			if (Array.isArray(value)) {
-				// Text arrays are handled as a single concatenated value below. For
-				// all other lists a capped response can hide any additional claim.
-				if (value.length >= 25) prefixes.push("");
 				for (const item of value) pending.push(item);
 				continue;
 			}
 			const cell = object(value);
 			// Formula and rollup values can veto a claim, never grant one.
 			if (typeof cell.number === "number" && Number.isFinite(cell.number))
-				result.push(String(cell.number));
+				result.push(
+					typeof cell.prefix === "string" && cell.prefix
+						? cell.prefix + "-" + String(cell.number)
+						: String(cell.number),
+				);
 			for (const flag of [cell.boolean, cell.checkbox])
 				if (typeof flag === "boolean") result.push(String(flag));
 			if (typeof cell.start === "string") result.push(cell.start);
-			if (typeof cell.number === "number" && typeof cell.prefix === "string")
-				result.push(cell.prefix + "-" + String(cell.number));
-
+			// Inline people, relation and rollup lists can omit additional
+			// references. Complete multi-select options are not paginated.
+			for (const field of ["people", "relation", "array"]) {
+				const list = cell[field];
+				if (Array.isArray(list) && list.length >= 25) prefixes.push("");
+			}
 			if (cell.type === "incomplete" || cell.incomplete !== undefined)
 				prefixes.push("");
 			if (
@@ -170,36 +174,49 @@ export function joinProjectPages<T>(
 				prefixes.push("");
 			for (const key of ["rich_text", "title"]) {
 				const fragments = cell[key];
-				if (
-					Array.isArray(fragments) &&
-					(cell.has_more || fragments.length >= 25)
-				) {
-					const prefix = fragments.every(
-						(item) => typeof object(item).plain_text === "string",
-					)
-						? fragments.map((item) => object(item).plain_text).join("")
-						: "";
-					prefixes.push(keyColumn ? prefix.trimStart() : prefix);
+				if (!Array.isArray(fragments)) {
+					if (cell.type === key) prefixes.push("");
+					continue;
 				}
-				if (Array.isArray(fragments))
-					result.push(
-						fragments
-							.map((item) => {
-								const part = object(item);
-								return (
-									exactFragment(part.plain_text) ||
-									exactFragment(object(part.text).content)
-								);
-							})
-							.join(""),
-					);
+				let prefix = "";
+				let partial = Boolean(cell.has_more) || fragments.length >= 25;
+				for (const item of fragments) {
+					const part = object(item);
+					const content =
+						typeof part.plain_text === "string"
+							? part.plain_text
+							: object(part.text).content;
+					if (typeof content !== "string") {
+						partial = true;
+						break;
+					}
+					prefix += content;
+				}
+				if (partial) prefixes.push(keyColumn ? prefix.trimStart() : prefix);
+				else result.push(prefix);
 			}
 			// Walk nested containers (including files, people and rollups)
 			// without treating schema metadata as displayed selector text.
 			for (const [field, nested] of Object.entries(cell)) {
 				if (field === "rich_text" || field === "title") continue;
-				if (nested && typeof nested === "object") pending.push(nested);
-				else if (
+				if (nested && typeof nested === "object") {
+					if (
+						[
+							"people",
+							"files",
+							"created_by",
+							"last_edited_by",
+							"select",
+							"multi_select",
+							"status",
+						].includes(field)
+					) {
+						for (const entry of Array.isArray(nested) ? nested : [nested]) {
+							const name = object(entry).name;
+							if (typeof name === "string") result.push(name);
+						}
+					} else pending.push(nested);
+				} else if (
 					typeof nested === "string" &&
 					[
 						"name",
@@ -221,9 +238,6 @@ export function joinProjectPages<T>(
 			}
 		}
 		return result;
-	}
-	function exactFragment(value: unknown) {
-		return typeof value === "string" ? value : "";
 	}
 	const keys = new Map<string, Set<DataSourcePageRef>>();
 	const paths = new Map<string, Set<DataSourcePageRef>>();

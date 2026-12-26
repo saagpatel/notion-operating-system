@@ -359,6 +359,7 @@ test("reserves nested rollup options and incomplete rich-text prefixes in either
 				array: [{ type: "files", files: [{ name: "team-alpha" }] }],
 			},
 		},
+		{ type: "rich_text", rich_text: [{ plain_text: "team-" }, {}] },
 		{ type: "path" },
 	]) {
 		const incomplete = page("1", "Unclear");
@@ -533,6 +534,47 @@ test("capped nested lists and people cannot rule out a competing selector", asyn
 				expect(joinProjectPages(pair, truth.lookup).every((m) => !m.row)).toBe(
 					true,
 				);
+		}
+	}
+});
+test("reserve displayed unique IDs and individual complete multi-select options", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("OPS-42", "one", "Alpha"), project("42", "two", "Beta")],
+	});
+	const a = page("1", "Alpha", "one"),
+		b = page("2", "Beta", "two"),
+		other = page("3", "Old");
+	for (const [field, expected] of [
+		[
+			{ type: "unique_id", unique_id: { prefix: "OPS", number: 42 } },
+			["ambiguous", "matched"],
+		],
+		[
+			{ type: "unique_id", unique_id: { prefix: null, number: 42 } },
+			["matched", "ambiguous"],
+		],
+		[
+			{
+				type: "multi_select",
+				multi_select: Array.from({ length: 25 }, (_, i) => ({
+					name: i === 0 ? "OPS-42" : "other-" + i,
+				})),
+			},
+			["ambiguous", "matched"],
+		],
+	] as const) {
+		Object.assign(other.properties, { "Project Key": field });
+		for (const pages of [
+			[a, b, other],
+			[other, a, b],
+		]) {
+			const matches = joinProjectPages(pages, truth.lookup);
+			expect([
+				matches[pages.indexOf(a)]?.state,
+				matches[pages.indexOf(b)]?.state,
+			]).toEqual(expected);
 		}
 	}
 });
