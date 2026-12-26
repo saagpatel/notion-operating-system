@@ -173,7 +173,7 @@ function toSnapshotEntry(
 	};
 }
 
-export function buildProjectSnapshot(input: {
+export function buildProjectSnapshot(request: {
 	pages: DataSourcePageRef[];
 	dataSourceId: string;
 	today: string;
@@ -182,10 +182,14 @@ export function buildProjectSnapshot(input: {
 	config: Awaited<ReturnType<typeof loadLocalPortfolioControlTowerConfig>>;
 	attentionAuthority?: PortfolioAttentionAuthority;
 }): ProjectSnapshot {
-	const dataSourceId = input.dataSourceId;
-	const pages = snapshotPages(input.pages, dataSourceId);
+	const dataSourceId = request.dataSourceId;
+	const input = {
+		...request,
+		dataSourceId,
+		pages: snapshotPages(request.pages, dataSourceId),
+	};
 	const generatedAt = input.generatedAt ?? new Date().toISOString();
-	const projects = pages.map((page) =>
+	const projects = input.pages.map((page) =>
 		applyDerivedSignals(
 			toControlTowerProjectRecord(page),
 			input.config,
@@ -195,19 +199,19 @@ export function buildProjectSnapshot(input: {
 	const authority = input.attentionAuthority;
 	const matches =
 		authority &&
-		joinProjectPages(pages, (selector) =>
+		joinProjectPages(input.pages, (selector) =>
 			resolveTruthProject(authority.truth, selector),
 		);
 	const entries = projects.map((project, index) =>
 		toSnapshotEntry(
 			project,
 			input.today,
-			pages[index]?.id ?? null,
-			pages[index]?.lastEditedTime ?? null,
+			input.pages[index]?.id ?? null,
+			input.pages[index]?.lastEditedTime ?? null,
 			matches?.[index]?.row?.derived.attention_state || null,
 		),
 	);
-	const watermark = pages.reduce<string | null>((latest, page) => {
+	const watermark = input.pages.reduce<string | null>((latest, page) => {
 		if (!page.lastEditedTime) return latest;
 		return latest === null || page.lastEditedTime > latest
 			? page.lastEditedTime
@@ -233,7 +237,7 @@ export function buildProjectSnapshot(input: {
 		live_read_receipt: {
 			state: "verified",
 			observed_at: generatedAt,
-			page_count: pages.length,
+			page_count: input.pages.length,
 		},
 		attention_authority_receipt: {
 			source: "GithubRepoAuditor",

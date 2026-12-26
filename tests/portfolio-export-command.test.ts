@@ -328,7 +328,9 @@ test("export preserves pages and withholds disputed attention even with incomple
 			await import("../src/notion/local-portfolio-control-tower-live.js");
 		const { loadLocalPortfolioControlTowerConfig } =
 			await import("../src/notion/local-portfolio-control-tower.js");
-		const config = await loadLocalPortfolioControlTowerConfig();
+		const config = await loadLocalPortfolioControlTowerConfig(
+			"./config/local-portfolio-control-tower.json",
+		);
 		const { DirectNotionClient } =
 			await import("../src/notion/direct-notion-client.js");
 		const client = new DirectNotionClient("fixture");
