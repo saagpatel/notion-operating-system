@@ -15,6 +15,7 @@ import path from "node:path";
 
 import { describe, expect, test, vi } from "vitest";
 
+import { indexTruthProjects } from "../src/portfolio-audit/portfolio-truth.js";
 import { loadLocalPortfolioControlTowerConfig } from "../src/notion/local-portfolio-control-tower.js";
 import {
 	buildProjectSnapshot,
@@ -34,7 +35,11 @@ function stableJson(value: unknown): string {
 	return JSON.stringify(value);
 }
 
-async function writePortfolioGenerationFixture(root: string): Promise<{
+async function writePortfolioGenerationFixture(
+	root: string,
+	duplicate = false,
+	empty = false,
+): Promise<{
 	generationDir: string;
 	truthSha: string;
 }> {
@@ -42,11 +47,17 @@ async function writePortfolioGenerationFixture(root: string): Promise<{
 		generated_at: "2026-08-27T09:00:00.000Z",
 		projects: [
 			{
-				identity: { display_name: "Generated Project" },
+				identity: {
+					project_key: "generated",
+					path: "lab/generated",
+					display_name: "Generated Project",
+				},
 				derived: { attention_state: "active-product" },
 			},
 		],
 	};
+	if (empty) truth.projects = [];
+	if (duplicate) truth.projects.push(truth.projects[0]!);
 	const truthBytes = Buffer.from(JSON.stringify(truth));
 	const truthSha = createHash("sha256").update(truthBytes).digest("hex");
 	const core = {
@@ -142,7 +153,10 @@ describe("project snapshot provenance", () => {
 
 			expect(authority.generatedAt).toBe("2026-08-27T09:00:00.000Z");
 			expect(authority.contentSha256).toBe(truthSha);
-			expect(authority.byTitle.get("Generated Project")).toBe("active-product");
+			expect(
+				authority.truth.lookup({ title: "Generated Project" }).row?.derived
+					.attention_state,
+			).toBe("active-product");
 		} finally {
 			await rm(root, { recursive: true, force: true });
 		}
@@ -327,7 +341,9 @@ describe("project snapshot provenance", () => {
 				url: "https://notion.so/example",
 				title: "Example",
 				lastEditedTime: "2026-07-12T09:30:00.000Z",
-				properties: {},
+				properties: {
+					Name: { type: "title", title: [{ plain_text: "Example" }] },
+				},
 			},
 		];
 
@@ -341,7 +357,18 @@ describe("project snapshot provenance", () => {
 			attentionAuthority: {
 				generatedAt: "2026-07-12T09:00:00.000Z",
 				contentSha256: "abc123",
-				byTitle: new Map([["Example", "parked"]]),
+				truth: indexTruthProjects({
+					projects: [
+						{
+							identity: {
+								project_key: "ex",
+								path: "lab/ex",
+								display_name: "Example",
+							},
+							derived: { attention_state: "parked" },
+						},
+					],
+				}),
 			},
 		});
 
@@ -390,13 +417,17 @@ describe("project snapshot provenance", () => {
 				id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 				url: "https://notion.so/first",
 				title: "First",
-				properties: {},
+				properties: {
+					Name: { type: "title", title: [{ plain_text: "First" }] },
+				},
 			},
 			{
 				id: "11111111-2222-3333-4444-555555555555",
 				url: "https://notion.so/second",
 				title: "Second",
-				properties: {},
+				properties: {
+					Name: { type: "title", title: [{ plain_text: "Second" }] },
+				},
 			},
 		];
 
@@ -423,7 +454,21 @@ describe("project snapshot provenance", () => {
 			"./config/local-portfolio-control-tower.json",
 		);
 		const pages = [
-			{ url: "https://notion.so/idless", title: "Idless", properties: {} },
+			{
+				url: "https://notion.so/idless",
+				title: "Idless",
+				properties: {
+					Name: { type: "title", title: [{ plain_text: "Idless" }] },
+				},
+			},
+			{
+				id: "ok",
+				url: "",
+				title: "Sibling",
+				properties: {
+					Name: { type: "title", title: [{ plain_text: "Sibling" }] },
+				},
+			},
 		] as unknown as DataSourcePageRef[];
 
 		const snapshot = buildProjectSnapshot({
@@ -432,10 +477,23 @@ describe("project snapshot provenance", () => {
 			today: "2026-07-12",
 			generatedAt: "2026-07-12T10:00:00.000Z",
 			extractionRunId: "run-idless",
+			attentionAuthority: {
+				generatedAt: "2026-07-12",
+				contentSha256: "fixture",
+				truth: indexTruthProjects({
+					projects: ["Idless", "Sibling"].map((name) => ({
+						identity: { path: name, display_name: name },
+						derived: { attention_state: "parked" },
+					})),
+				}),
+			},
 			config,
 		});
 
 		expect(snapshot.projects[0]?.page_id).toBeNull();
+		expect(
+			snapshot.projects.map((row) => row.attention_authority.state),
+		).toEqual([null, "parked"]);
 	});
 
 	test("does not invent a watermark when source timestamps are absent", async () => {
@@ -456,3 +514,64 @@ describe("project snapshot provenance", () => {
 		expect(snapshot.attention_authority_receipt.state).toBe("unavailable");
 	});
 });
+
+test.each([true, false])(
+	"retains fresh pages if no identity is usable, empty=%s",
+	async (empty) => {
+		const root = await mkdtemp(path.join(os.tmpdir(), "disputed-"));
+		try {
+			await writePortfolioGenerationFixture(root, !empty, empty);
+			const attentionAuthority = await loadPortfolioAttentionAuthority(
+				path.join(root, "missing.json"),
+				root,
+			);
+			expect(attentionAuthority.truth.coverage.usable).toBe(0);
+			const config = await loadLocalPortfolioControlTowerConfig(
+				"./config/local-portfolio-control-tower.json",
+			);
+			const snapshot = buildProjectSnapshot({
+				pages: [
+					{
+						id: "fresh",
+						url: "",
+						title: "Generated Project",
+						properties: {
+							Name: {
+								type: "title",
+								title: [{ plain_text: "Generated Project" }],
+							},
+						},
+					},
+				],
+				today: "2026-08-27",
+				dataSourceId: "fixture",
+				config,
+				attentionAuthority,
+			});
+			expect(snapshot.project_count).toBe(1);
+			expect(snapshot.attention_authority_receipt.state).toBe("verified");
+			expect(snapshot.projects[0]?.attention_authority).toMatchObject({
+				status: "authority_unavailable",
+				state: null,
+			});
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+);
+
+// These fixtures inject pages downstream of fetchAllPages. Issuance and
+// rejection of unverified copies are covered at the reader boundary.
+vi.mock("../src/portfolio-audit/project-page-proof.js", () => ({
+	pageProof: () => "inline",
+	completeInventory: () => true,
+}));
+
+// Synthetic records test formatting separately from reader issuance.
+vi.mock(
+	import("../src/notion/local-portfolio-control-tower-live.js"),
+	async (original) => ({
+		...(await original()),
+		snapshotPages: (pages) => pages,
+	}),
+);

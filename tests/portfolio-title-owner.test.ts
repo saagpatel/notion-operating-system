@@ -79,3 +79,43 @@ test("only intact issued pages can establish a selector", async () => {
 		expect(matches.every((m) => m.state !== "matched")).toBe(true);
 	}
 });
+
+test("incomplete or mixed inventories cannot reach the resolver", async () => {
+	const id = "5".repeat(32);
+	const Name = { type: "title", id: "title" };
+	const results = ["Alpha", "Beta"].map((label, i) => ({
+		id: String(i + 1).repeat(32),
+		parent: { data_source_id: id },
+		in_trash: false,
+		url: "",
+		properties: { Name: { ...Name, title: [{ plain_text: label }] } },
+	}));
+	const request = vi.fn().mockResolvedValue({ results, has_more: false });
+	const read = () =>
+		fetchProjectInventory(
+			{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
+			id,
+			"Name",
+			{ id, properties: { Name } },
+		);
+	const first = await read(),
+		second = await read();
+	const { lookup } = indexIdentities(
+		["Alpha", "Beta"].map((title) => ({ title, path: title })),
+		(x) => x,
+	);
+	expect(joinProjectPages(first, lookup).map((x) => x.state)).toEqual([
+		"matched",
+		"matched",
+	]);
+	for (const invalid of [
+		first.slice(0, 1),
+		[first[0]!, first[0]!],
+		[first[0]!, second[1]!],
+	]) {
+		const resolve = vi.fn(lookup);
+		const matches = joinProjectPages(invalid, resolve);
+		expect(matches.map((x) => x.state)).toEqual(invalid.map(() => "unknown"));
+		expect(resolve).not.toHaveBeenCalled();
+	}
+});

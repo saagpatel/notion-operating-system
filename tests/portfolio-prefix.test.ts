@@ -41,14 +41,14 @@ test("literals after the reference cap cannot exclude an omitted competitor", ()
 					type: i % 2 ? "user" : "page",
 					[i % 2 ? "user" : "page"]: { id: "1".repeat(32) },
 				},
-				plain_text: i === 0 ? "team-" : "",
+				plain_text: i === 0 ? "team-" : i === 24 ? "a" : "",
 			})),
 			{ type: "text", plain_text: "!" },
 		];
 		const title = name === "Name";
 		const b = {
 			id: "2",
-			title: title ? "team-!" : "Old",
+			title: title ? "team-a!" : "Old",
 			url: "",
 			properties: {
 				[name]: title
@@ -57,7 +57,10 @@ test("literals after the reference cap cannot exclude an omitted competitor", ()
 			},
 		};
 		if (name === "Local Path" || name === "Project Key")
-			expect(selectorText(b, name)).toEqual({ complete: false, text: "team-" });
+			expect(selectorText(b, name)).toEqual({
+				complete: false,
+				text: "team-a",
+			});
 		for (const pages of [
 			[a, b],
 			[b, a],
@@ -65,6 +68,11 @@ test("literals after the reference cap cannot exclude an omitted competitor", ()
 			expect(
 				joinProjectPages(pages, truth.lookup)[pages.indexOf(a)]?.state,
 			).toBe("ambiguous");
+		if (title) {
+			fragments[24]!.plain_text = "b";
+			b.title = "team-b!";
+			expect(joinProjectPages([a, b], truth.lookup)[0]?.state).toBe("matched");
+		}
 	}
 });
 
