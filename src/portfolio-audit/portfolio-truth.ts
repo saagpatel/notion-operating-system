@@ -202,7 +202,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 					? byTitle.get(title)
 					: undefined;
 			if (
-				(!key && !independent && uniqueLocalPath === repaired) ||
+				(!key && uniqueLocalPath === repaired) ||
 				(independent?.length === 1 &&
 					projectPath(identify(independent[0]!).path ?? "") ===
 						projectPath(repaired))
