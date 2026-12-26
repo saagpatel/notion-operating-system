@@ -1,13 +1,23 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import { main } from "../src/internal/notion-maintenance/create-local-project-rows-from-truth.js";
 import {
 	activityDate,
 	indexTruthProjects,
 	joinProjectPages,
 } from "../src/portfolio-audit/portfolio-truth.js";
+let home: string;
+beforeEach(async () => {
+	home = await mkdtemp(join(tmpdir(), "create-home-"));
+	vi.stubEnv("HOME", home);
+});
+afterEach(async () => {
+	vi.unstubAllEnvs();
+	await rm(home, { recursive: true, force: true });
+});
+const inventory = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 const { request, installed } = vi.hoisted(() => ({
 	request: vi.fn(),
 	installed: vi.fn(),
@@ -33,7 +43,7 @@ vi.mock(
 		...(await importOriginal<
 			typeof import("../src/notion/local-portfolio-control-tower-live.js")
 		>()),
-		fetchAllPages: async () => [],
+		fetchAllPages: inventory,
 	}),
 );
 function row(project_key: string, path: string, display_name = "Alpha") {
@@ -214,5 +224,55 @@ test("preserves the exact requested title through selection and creation", async
 	} finally {
 		log.mockRestore();
 		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("serializes overlapping creation by key and path", async () => {
+	const file = join(home, "truth.json");
+	await writeFile(file, JSON.stringify({ projects: [row("a", "demo")] }));
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	let exists = false;
+	inventory.mockImplementation(async () =>
+		exists
+			? [
+					{
+						id: "existing",
+						title: "Alpha",
+						properties: {
+							"Project Key": {
+								type: "rich_text",
+								rich_text: [{ plain_text: "a" }],
+							},
+						},
+					},
+				]
+			: [],
+	);
+	request
+		.mockReset()
+		.mockResolvedValueOnce({
+			properties: { "Project Key": { type: "rich_text" } },
+		})
+		.mockImplementationOnce(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			exists = true;
+			return { id: "existing", url: "" };
+		});
+	try {
+		const args = ["--live", "--truth-path", file];
+		await Promise.all([
+			main([...args, "--project-key", "a"]),
+			main([...args, "--project-path", "demo"]),
+		]);
+		expect(request.mock.calls.map(([op]) => op.method)).toEqual([
+			"get",
+			"post",
+		]);
+		expect(
+			log.mock.calls.filter(([output]) => output.includes("skip-existing")),
+		).toHaveLength(1);
+	} finally {
+		log.mockRestore();
+		inventory.mockResolvedValue([]);
 	}
 });

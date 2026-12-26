@@ -1,3 +1,4 @@
+import { DirectNotionClient } from "../src/notion/direct-notion-client.js";
 import { expect, test, vi } from "vitest";
 import { fetchAllPages } from "../src/notion/local-portfolio-control-tower-live.js";
 test("requires complete project enumeration and preserves exact names", async () => {
@@ -70,4 +71,34 @@ test("requires complete project enumeration and preserves exact names", async ()
 		})
 		.mockResolvedValueOnce({ results: [], has_more: false });
 	await expect(read()).rejects.toThrow(/repeated project page/);
+});
+
+test("reads every title fragment and rejects stalled property pagination", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const part = (plain_text: string) => ({
+		type: "title",
+		title: { plain_text },
+	});
+	const first = {
+		results: [part("team-")],
+		has_more: true,
+		next_cursor: "cursor",
+	};
+	requestJson
+		.mockResolvedValueOnce(first)
+		.mockResolvedValueOnce({
+			results: [part("alpha")],
+			has_more: false,
+			next_cursor: null,
+		});
+	expect(await client.retrieveFullTitle("page", "title")).toBe("team-alpha");
+	expect(requestJson.mock.calls[1]![0]).toContain("start_cursor=cursor");
+	requestJson.mockResolvedValue(first);
+	await expect(client.retrieveFullTitle("page", "title")).rejects.toThrow(
+		/pagination/,
+	);
 });

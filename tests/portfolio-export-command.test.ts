@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test, vi, expect } from "vitest";
 import { runExportProjectSnapshotCommand } from "../src/notion/export-project-snapshot.js";
+const hydrate = vi.hoisted(() => vi.fn());
 const query = vi.hoisted(() => vi.fn());
 vi.mock("../src/cli/command-summary.js", () => ({
 	recordCommandOutputSummary: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		async retrieveDataSource() {
 			return { titlePropertyName: "Name" };
 		}
+		retrieveFullTitle = hydrate;
 		queryDataSourcePages = query;
 	},
 }));
@@ -72,6 +74,29 @@ test("export preserves pages and withholds disputed attention even with incomple
 		});
 		const a = page(1, "team-alpha", { "Local Path": rich("team-alpha") });
 		const other = page(2, "other", { "Local Path": rich("other") });
+		for (const full of ["team-alpha", "team-alpha-long"]) {
+			hydrate.mockResolvedValueOnce(full);
+			const capped = page(4, "", {
+				Name: {
+					type: "title",
+					id: "title",
+					title: Array.from({ length: 25 }, (_, i) => ({
+						plain_text: i === 0 ? "team-alpha" : "",
+					})),
+				},
+			});
+			query.mockResolvedValueOnce({
+				results: [capped, other],
+				has_more: false,
+			});
+			await run();
+			const data = JSON.parse(await readFile(output, "utf8"));
+			expect(data.project_count).toBe(2);
+			expect(data.projects.map((r: { title: string }) => r.title)).toEqual([
+				full,
+				"other",
+			]);
+		}
 		for (const key of [
 			{ ...rich(" team-"), has_more: true },
 			{ type: "rollup", rollup: { type: "incomplete", incomplete: {} } },

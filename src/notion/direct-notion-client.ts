@@ -199,6 +199,54 @@ export class DirectNotionClient implements NotionApi {
 		};
 	}
 
+	public async retrieveFullTitle(
+		pageId: string,
+		propertyId: string,
+	): Promise<string> {
+		const seen = new Set<string>();
+		let cursor: string | undefined;
+		let title = "";
+		do {
+			const params = new URLSearchParams({ page_size: "100" });
+			if (cursor) params.set("start_cursor", cursor);
+			const response = await this.http.requestJson<{
+				results?: Array<{ type?: string; title?: { plain_text?: string } }>;
+				has_more?: boolean;
+				next_cursor?: string | null;
+				request_status?: { type?: string };
+			}>(
+				"/pages/" +
+					encodeNotionPathSegment(pageId) +
+					"/properties/" +
+					encodeNotionPathSegment(propertyId) +
+					"?" +
+					params.toString(),
+			);
+			if (
+				!Array.isArray(response.results) ||
+				typeof response.has_more !== "boolean" ||
+				(response.request_status !== undefined &&
+					response.request_status?.type !== "complete")
+			)
+				throw new Error("Incomplete project title response");
+			for (const item of response.results) {
+				if (item.type !== "title" || typeof item.title?.plain_text !== "string")
+					throw new Error("Invalid project title fragment");
+				title += item.title.plain_text;
+			}
+			if (!response.has_more) {
+				if (response.next_cursor != null)
+					throw new Error("Inconsistent project title pagination");
+				return title;
+			}
+			cursor = response.next_cursor ?? undefined;
+			if (typeof cursor !== "string" || !cursor.trim() || seen.has(cursor))
+				throw new Error("Incomplete project title pagination");
+			seen.add(cursor);
+		} while (cursor);
+		throw new Error("Incomplete project title");
+	}
+
 	public async retrievePagePropertyItems(input: {
 		pageId: string;
 		propertyId: string;

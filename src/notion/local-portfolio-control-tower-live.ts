@@ -178,9 +178,33 @@ export async function fetchAllPages(
 			if (page.in_trash || page.archived) {
 				continue;
 			}
-			const title = (
+			let title = (
 				page.properties as Record<string, NotionPageProperty> | undefined
 			)?.[titlePropertyName];
+			if (
+				options.exactProjectIdentity &&
+				options.retainPartialSelectors &&
+				client instanceof DirectNotionClient &&
+				title?.type === "title" &&
+				title.id &&
+				Array.isArray(title.title) &&
+				(title.has_more || title.title.length >= 25)
+			) {
+				const complete = await client.retrieveFullTitle(page.id, title.id);
+				if (
+					!title.title.every((item) => typeof item?.plain_text === "string") ||
+					!complete.startsWith(
+						title.title.map((item) => item.plain_text).join(""),
+					)
+				)
+					throw new Error("Inconsistent project title");
+				title = {
+					...title,
+					has_more: false,
+					title: [{ plain_text: complete }],
+				};
+				page.properties = { ...page.properties, [titlePropertyName]: title };
+			}
 			if (
 				options.exactProjectIdentity &&
 				(!page.id?.trim() ||

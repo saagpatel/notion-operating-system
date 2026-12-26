@@ -4,6 +4,9 @@ import {
 	readExplicitPortfolioTruth,
 	readPortfolioTruth,
 } from "../../portfolio-generation-reader.js";
+import { mkdir, rmdir } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
+import { normalizeNotionId } from "../../utils/notion-id.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -213,6 +216,32 @@ function buildMarkdown(project: TruthProject, today: string): string {
 	].join("\n");
 }
 
+// Serialize this CLI across checkouts for the current local account. Never
+// reclaim a lock left by an interrupted write without reconciliation.
+async function lockInventory(id: string) {
+	const root = join(
+		homedir(),
+		".local",
+		"state",
+		"notion-os",
+		"creation-locks",
+	);
+	await mkdir(root, { recursive: true, mode: 0o700 });
+	const lock = join(root, normalizeNotionId(id));
+	for (let retry = 0; ; retry++) {
+		try {
+			await mkdir(lock, { mode: 0o700 });
+			return lock;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			if (retry >= 300)
+				throw new AppError(
+					"Project creation is busy. Check for an interrupted write before clearing the destination lock.",
+				);
+			await sleep(100);
+		}
+	}
+}
 export async function main(argv = process.argv.slice(2)): Promise<void> {
 	if (shouldShowHelp(argv)) {
 		console.log(
@@ -273,102 +302,117 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	);
 	const config = await loadLocalPortfolioControlTowerConfig(flags.config);
 	const sdk = createNotionSdkClient(token);
-	const existingPages = await fetchAllPages(
-		sdk,
-		config.database.dataSourceId,
-		"Name",
-		{ exactProjectIdentity: true },
-	);
-	const plans = planTruthRows(
-		truthProjects,
-		flags.selectors,
-		existingPages,
-		flags.live,
-	);
+	const lock = flags.live
+		? await lockInventory(config.database.dataSourceId)
+		: undefined;
+	try {
+		const existingPages = await fetchAllPages(
+			sdk,
+			config.database.dataSourceId,
+			"Name",
+			{ exactProjectIdentity: true },
+		);
+		const plans = planTruthRows(
+			truthProjects,
+			flags.selectors,
+			existingPages,
+			flags.live,
+		);
 
-	const created: Array<{ title: string; id: string; url: string }> = [];
-	if (flags.live) {
-		if (plans.some((plan) => !plan.existingId && plan.key)) {
-			const schema = (await sdk.request({
-				path: `data_sources/${config.database.dataSourceId}`,
-				method: "get",
-			})) as { properties?: Record<string, { type?: string }> };
-			if (schema.properties?.["Project Key"]?.type !== "rich_text")
-				throw new AppError(
-					"Creation requires a rich-text Project Key property",
-				);
-		}
-		for (const plan of plans) {
-			if (plan.existingId) {
-				continue;
+		const created: Array<{ title: string; id: string; url: string }> = [];
+		if (flags.live) {
+			if (plans.some((plan) => !plan.existingId && plan.key)) {
+				const schema = (await sdk.request({
+					path: `data_sources/${config.database.dataSourceId}`,
+					method: "get",
+				})) as { properties?: Record<string, { type?: string }> };
+				if (schema.properties?.["Project Key"]?.type !== "rich_text")
+					throw new AppError(
+						"Creation requires a rich-text Project Key property",
+					);
 			}
-			const project = plan.project;
-			const purpose = collapseWhitespace(project.declared?.purpose);
-			const createdPage = (await sdk.request({
-				path: "pages",
-				method: "post",
-				body: {
-					parent: { data_source_id: config.database.dataSourceId },
-					properties: {
-						Name: titleValue(plan.title),
-						...(["active-product", "active-infra"].includes(
-							project.derived.attention_state,
-						)
-							? {
-									"Current State": selectPropertyValue("Active Build"),
-									"Portfolio Call": selectPropertyValue("Build Now"),
-								}
-							: {}),
-						"One-Line Pitch": richTextValue(purpose),
-						"Value / Outcome": richTextValue(purpose),
-						"Next Move": richTextValue(
-							"Confirm the Local Portfolio coverage row, then link supporting evidence and external signals in the normal portfolio maintenance lane.",
-						),
-						"Biggest Blocker": richTextValue(
-							"New row created from GithubRepoAuditor truth to close Notion projection drift; support links and derived fields still need normal sync coverage.",
-						),
-						"Start Here": richTextValue(localPath(project)),
-						"Local Path": richTextValue(localPath(project)),
-						...(plan.key ? { "Project Key": richTextValue(plan.key) } : {}),
-						...activityProperties(project, observed),
+			for (const plan of plans) {
+				if (plan.existingId) {
+					continue;
+				}
+				const project = plan.project;
+				const purpose = collapseWhitespace(project.declared?.purpose);
+				const createdPage = (await sdk.request({
+					path: "pages",
+					method: "post",
+					body: {
+						parent: { data_source_id: config.database.dataSourceId },
+						properties: {
+							Name: titleValue(plan.title),
+							...(["active-product", "active-infra"].includes(
+								project.derived.attention_state,
+							)
+								? {
+										"Current State": selectPropertyValue("Active Build"),
+										"Portfolio Call": selectPropertyValue("Build Now"),
+									}
+								: {}),
+							"One-Line Pitch": richTextValue(purpose),
+							"Value / Outcome": richTextValue(purpose),
+							"Next Move": richTextValue(
+								"Confirm the Local Portfolio coverage row, then link supporting evidence and external signals in the normal portfolio maintenance lane.",
+							),
+							"Biggest Blocker": richTextValue(
+								"New row created from GithubRepoAuditor truth to close Notion projection drift; support links and derived fields still need normal sync coverage.",
+							),
+							"Start Here": richTextValue(localPath(project)),
+							"Local Path": richTextValue(localPath(project)),
+							...(plan.key ? { "Project Key": richTextValue(plan.key) } : {}),
+							...activityProperties(project, observed),
+						},
+						children: markdownToBlocks(buildMarkdown(project, flags.today)),
 					},
-					children: markdownToBlocks(buildMarkdown(project, flags.today)),
-				},
-			})) as { id: string; url: string };
-			created.push({
-				title: plan.title,
-				id: createdPage.id,
-				url: createdPage.url,
-			});
+				})) as { id: string; url: string };
+				created.push({
+					title: plan.title,
+					id: createdPage.id,
+					url: createdPage.url,
+				});
+			}
 		}
-	}
 
-	const output = {
-		ok: true,
-		live: flags.live,
-		today: flags.today,
-		dataSourceId: config.database.dataSourceId,
-		truthSource: flags.truthPath
-			? "explicit"
-			: readback.authoritative
-				? "generation"
-				: "legacy",
-		truthCoverage: truthProjects.coverage,
-		plans: plans.map(
-			({ title, path, key, action, existingId, existingUrl, lastActive }) => ({
-				title,
-				path,
-				key,
-				action,
-				existingId,
-				existingUrl,
-				lastActive,
-			}),
-		),
-		created,
-	};
-	recordCommandOutputSummary(output);
-	console.log(JSON.stringify(output, null, 2));
+		const output = {
+			ok: true,
+			live: flags.live,
+			today: flags.today,
+			dataSourceId: config.database.dataSourceId,
+			truthSource: flags.truthPath
+				? "explicit"
+				: readback.authoritative
+					? "generation"
+					: "legacy",
+			truthCoverage: truthProjects.coverage,
+			plans: plans.map(
+				({
+					title,
+					path,
+					key,
+					action,
+					existingId,
+					existingUrl,
+					lastActive,
+				}) => ({
+					title,
+					path,
+					key,
+					action,
+					existingId,
+					existingUrl,
+					lastActive,
+				}),
+			),
+			created,
+		};
+		recordCommandOutputSummary(output);
+		console.log(JSON.stringify(output, null, 2));
+	} finally {
+		if (lock) await rmdir(lock);
+	}
 }
 
 function markdownToBlocks(markdown: string): Array<Record<string, unknown>> {

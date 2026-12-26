@@ -127,7 +127,11 @@ export function joinProjectPages<T>(
 	// Reserve both selectors even if the other one is stale or unreadable.
 	// The set of readable claims is deliberately wider than the set of
 	// writable rich-text identities. A formula result may veto, never grant.
-	function claims(root: unknown): string[] {
+	function claims(
+		root: unknown,
+		prefixes: string[],
+		keyColumn: boolean,
+	): string[] {
 		const pending = [root],
 			seen = new Set<unknown>(),
 			result: string[] = [];
@@ -144,8 +148,27 @@ export function joinProjectPages<T>(
 				continue;
 			}
 			const cell = object(value);
+			if (cell.type === "incomplete" || cell.incomplete !== undefined)
+				prefixes.push("");
+			if (
+				cell.has_more &&
+				!Array.isArray(cell.rich_text) &&
+				!Array.isArray(cell.title)
+			)
+				prefixes.push("");
 			for (const key of ["rich_text", "title"]) {
 				const fragments = cell[key];
+				if (
+					Array.isArray(fragments) &&
+					(cell.has_more || fragments.length >= 25)
+				) {
+					const prefix = fragments.every(
+						(item) => typeof object(item).plain_text === "string",
+					)
+						? fragments.map((item) => object(item).plain_text).join("")
+						: "";
+					prefixes.push(keyColumn ? prefix.trimStart() : prefix);
+				}
 				if (Array.isArray(fragments))
 					result.push(
 						fragments
@@ -192,31 +215,13 @@ export function joinProjectPages<T>(
 	const partialKeys: string[] = [],
 		partialPaths: string[] = [];
 	for (const page of pages) {
-		for (const [column, prefixes] of [
-			["Project Key", partialKeys],
-			["Local Path", partialPaths],
-		] as const) {
-			const cell = page.properties[column];
-			if (!cell) continue;
-			if (cell.type === "rollup" && cell.rollup?.type === "incomplete") {
-				prefixes.push("");
-				continue;
-			}
-			if (!cell.has_more && (cell.rich_text?.length ?? 0) < 25) continue;
-			// A truncated list can contain entirely unseen choices. Rich text
-			// provides a usable prefix only if every visible fragment is readable.
-			const fragments = cell.rich_text;
-			const prefix =
-				cell.type === "rich_text" &&
-				Array.isArray(fragments) &&
-				fragments.every((item) => typeof item?.plain_text === "string")
-					? fragments.map((item) => item.plain_text).join("")
-					: "";
-			prefixes.push(column === "Project Key" ? prefix.trimStart() : prefix);
-		}
-		for (const key of claims(page.properties["Project Key"]))
+		for (const key of claims(page.properties["Project Key"], partialKeys, true))
 			reserve(keys, key.trim(), page);
-		for (const raw of claims(page.properties["Local Path"])) {
+		for (const raw of claims(
+			page.properties["Local Path"],
+			partialPaths,
+			false,
+		)) {
 			const path = projectPath(raw);
 			reserve(paths, path, page);
 			if (!path.endsWith(".")) continue;
