@@ -144,11 +144,9 @@ These scripts are intentionally left outside the shared CLI in Phase 6. They may
 - `validate-local-portfolio-github-views`
 - `validate-local-portfolio-native-dashboards`
 - `webhook-shadow-server`
-- `portfolio-audit:generate`
 
 The clearest internal-only legacy utilities are now quarantined under:
 
-- `src/internal/portfolio-audit/`
 - `src/internal/notion-maintenance/`
 
 They still have compatibility scripts where needed, but they are not part of the recommended operator surface.
