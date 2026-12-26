@@ -18,7 +18,14 @@ export function planRegistryBackfill(
 	},
 ) {
 	const lookupLocal: TruthIndex["lookup"] = (selector) => {
-		const resolved = dataset.lookupTruth(selector);
+		if (!selector.key && !selector.path) return { state: "unknown" };
+		const names = dataset.projects.filter(
+			(p) => p.projectName === selector.title,
+		);
+		const resolved = dataset.lookupTruth(
+			selector,
+			names.length === 1 ? names[0]!.relativePath : undefined,
+		);
 		if (resolved.state !== "matched") return resolved;
 		const path = resolved.row.identity.path;
 		const supplied = projectPath(selector.path ?? "");

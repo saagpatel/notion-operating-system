@@ -180,7 +180,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		return !id.invalidKey && validKey(id.key) ? id.key : undefined;
 	});
 	const byPath = groupBy(rows, (row) => projectPath(identify(row).path ?? ""));
-	function lookup(selector: Identity): Match<T> {
+	function lookup(selector: Identity, uniqueLocalPath?: string): Match<T> {
 		const { key, title, invalidKey } = selector;
 		let { path } = selector;
 		if (invalidKey) return { state: "unknown" };
@@ -201,9 +201,10 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 					? byTitle.get(title)
 					: undefined;
 			if (
-				independent?.length === 1 &&
-				projectPath(identify(independent[0]!).path ?? "") ===
-					projectPath(repaired)
+				(!key && !independent && uniqueLocalPath === repaired) ||
+				(independent?.length === 1 &&
+					projectPath(identify(independent[0]!).path ?? "") ===
+						projectPath(repaired))
 			)
 				path = repaired;
 		}

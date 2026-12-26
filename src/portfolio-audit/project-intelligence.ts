@@ -831,22 +831,17 @@ async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
 		return new Map();
 	}
 
-	const headerValues = (
-		(worksheet.getRow(1).values as ExcelJS.CellValue[]) ?? []
-	)
-		.slice(1)
-		.map((value) => String(value ?? ""));
 	const headerIndex = new Map<string, number>();
-	headerValues.forEach((header, index) => headerIndex.set(header, index + 1));
-
+	let duplicate = false;
+	worksheet.getRow(1).eachCell((cell: ExcelJS.Cell, index: number) => {
+		const header = cell.text;
+		if (!header.trim()) return;
+		if (headerIndex.has(header)) duplicate = true;
+		headerIndex.set(header, index);
+	});
 	const rows = new Map<string, WorkbookRow>();
 	const nameColumn = headerIndex.get("Project Name");
-	if (
-		!nameColumn ||
-		new Set(headerValues.filter(Boolean)).size !==
-			headerValues.filter(Boolean).length
-	)
-		return rows;
+	if (!nameColumn || duplicate) return rows;
 	const seen = new Set<string>();
 	for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
 		const row = worksheet.getRow(rowIndex);

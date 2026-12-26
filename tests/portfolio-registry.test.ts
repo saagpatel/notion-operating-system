@@ -253,6 +253,36 @@ test("dataset publishes separate registry values for namesakes in both input ord
 						lookupTruth: alias.lookup,
 					}),
 				).toEqual([undefined, undefined]);
+			const oneOwner = {
+				projects: dataset.projects.filter((x) => x.relativePath === left),
+				lookupTruth: alias.lookup,
+			};
+			const punctuated = page("c", left + ".");
+			expect(
+				planRegistryBackfill(await read([punctuated]), oneOwner)[0]?.row
+					.relativePath,
+			).toBe(left);
+			const both = await read([renamed, punctuated]);
+			for (const group of [both, [...both].reverse()])
+				expect(planRegistryBackfill(group, oneOwner)).toEqual([
+					undefined,
+					undefined,
+				]);
+			const competing = indexTruthProjects({
+				projects: [
+					row(left, "Twin Service", "active"),
+					row(right, "Twin", "active"),
+				],
+			});
+			for (const group of [aliases, [...aliases].reverse()])
+				expect(
+					planRegistryBackfill(group, {
+						projects: dataset.projects.map((x) =>
+							x.relativePath === right ? { ...x, projectName: "Other" } : x,
+						),
+						lookupTruth: competing.lookup,
+					}),
+				).toEqual([undefined, undefined]);
 			const disputed = await read([page("a", left), page("b", left + ".")]);
 			for (const group of [disputed, [...disputed].reverse()])
 				expect(
@@ -371,6 +401,33 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			const exact = header === "Project Name" && name === "A+B";
 			expect(result.canonicalStatus === "Foreign").toBe(exact);
 			expect(result.canonicalNotes.includes("sample evidence")).toBe(exact);
+		}
+		const columns = [
+			["Project Name", "A+B"],
+			[
+				{
+					richText: [
+						{ text: "Project " },
+						{ text: "Name", font: { bold: true } },
+					],
+				},
+				"Other",
+			],
+		] as const;
+		for (const order of [columns, [...columns].reverse()]) {
+			const duplicate = createWorkbook();
+			duplicate.addWorksheet("Projects").addRows([
+				[...order.map((x) => x[0]), "Notes"],
+				[...order.map((x) => x[1]), "unsafe column"],
+			]);
+			await writeWorkbookFile(
+				duplicate,
+				join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+			);
+			const found = (await buildProjectIntelligenceDataset()).projects.find(
+				(x) => x.relativePath === "A+B",
+			)!;
+			expect(found.canonicalNotes).not.toContain("unsafe column");
 		}
 		const formatted = createWorkbook();
 		formatted.addWorksheet("Projects").addRows([
