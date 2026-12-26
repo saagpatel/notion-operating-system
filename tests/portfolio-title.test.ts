@@ -417,3 +417,45 @@ test("open dates compare equally across omitted and null fields but preserve end
 		/changed during/,
 	);
 });
+
+test("rich text reads verify the property, every cursor and the complete second pass", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const item = (text: string) => ({
+		type: "rich_text",
+		id: "block",
+		rich_text: {
+			type: "text",
+			text: { content: text, link: null },
+			plain_text: text,
+		},
+	});
+	const response = (text: string, more = false) => ({
+		property_item: { id: "block", type: "rich_text" },
+		results: [item(text)],
+		has_more: more,
+		next_cursor: more ? "next" : null,
+	});
+	const read = () => client.retrieveFullRichText("page", "block");
+	for (let i = 0; i < 2; i++)
+		requestJson
+			.mockResolvedValueOnce(response("a", true))
+			.mockResolvedValueOnce(response("b"));
+	expect((await read()).map((x) => x.plain_text)).toEqual(["a", "b"]);
+	expect(requestJson.mock.calls[1]![0]).toContain("start_cursor=next");
+	requestJson
+		.mockResolvedValueOnce(response("a"))
+		.mockResolvedValueOnce(response("b"));
+	await expect(read()).rejects.toThrow(/changed/);
+	for (const bad of [
+		{ ...response("a"), property_item: { type: "title", id: "block" } },
+		{ ...response("a"), results: [{ ...item("a"), id: "other" }] },
+		{ ...response("a"), results: [{ ...item("a"), title: {} }] },
+	]) {
+		requestJson.mockResolvedValueOnce(bad);
+		await expect(read()).rejects.toThrow();
+	}
+});
