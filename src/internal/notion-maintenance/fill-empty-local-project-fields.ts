@@ -1,6 +1,9 @@
 import "../../config/load-default-env.js";
 
-import { pageIdentity } from "../../portfolio-audit/portfolio-truth.js";
+import {
+	activityDate,
+	pageIdentity,
+} from "../../portfolio-audit/portfolio-truth.js";
 import { isDirectExecution } from "../../cli/legacy.js";
 import { createNotionSdkClient } from "../../notion/notion-sdk.js";
 
@@ -187,7 +190,7 @@ async function main(): Promise<void> {
 	const workspaceIds = await WorkspaceIds.load();
 
 	const [
-		{ projects: intelligenceProjects, scope },
+		{ projects: intelligenceProjects, scope, lookupTruth },
 		pages,
 		buildPages,
 		researchPages,
@@ -224,7 +227,11 @@ async function main(): Promise<void> {
 			: Promise.resolve([]),
 	]);
 
-	const matches = joinIntelligencePages(pages, intelligenceProjects);
+	const matches = joinIntelligencePages(
+		pages,
+		intelligenceProjects,
+		lookupTruth,
+	);
 	const buildSessions = buildPages.map((page) => toBuildSessionRecord(page));
 	const research = researchPages.map((page) => toResearchLibraryRecord(page));
 	const skills = skillPages.map((page) => toSkillLibraryRecord(page));
@@ -356,6 +363,27 @@ export function identityBackfill(
 	return values;
 }
 
+export function backfillActivity(
+	live: Pick<LiveProjectSnapshot, "lastActive" | "currentState">,
+	intelligence:
+		Pick<ProjectIntelligenceRow, "lastActive" | "currentState"> | undefined,
+	today: string,
+) {
+	const observed = today < TODAY ? today : TODAY;
+	const lastActive = activityDate(intelligence?.lastActive, observed) ?? "";
+	const anchor = activityDate(live.lastActive, observed) || lastActive;
+	const state = (
+		live.currentState ||
+		intelligence?.currentState ||
+		"Active Build"
+	).toLowerCase();
+	return {
+		lastActive,
+		lastMeaningfulWork: anchor
+			? `The latest meaningful work was captured around ${anchor}, and the project is currently in a ${state} posture.`
+			: "",
+	};
+}
 function buildFieldPlan(
 	page: DataSourcePageRef,
 	live: LiveProjectSnapshot,
@@ -367,6 +395,7 @@ function buildFieldPlan(
 ): FieldPlan | null {
 	const properties: Record<string, unknown> = {};
 	const updatedFields: string[] = [];
+	const activity = backfillActivity(live, intelligence, today);
 
 	fillRichText(
 		properties,
@@ -425,7 +454,7 @@ function buildFieldPlan(
 		updatedFields,
 		"Last Meaningful Work",
 		live.lastMeaningfulWork,
-		deriveLastMeaningfulWork(live, intelligence),
+		activity.lastMeaningfulWork,
 	);
 	fillRichText(
 		properties,
@@ -719,7 +748,7 @@ function buildFieldPlan(
 		updatedFields,
 		"Last Active",
 		live.lastActive,
-		intelligence?.lastActive || "",
+		activity.lastActive,
 	);
 	fillDate(
 		properties,
@@ -1001,20 +1030,6 @@ function derivePrimaryUser(
 		return "The solo builder and other technical power users running the workflow directly.";
 	}
 	return "The solo builder and internal power users who need this workflow to work reliably.";
-}
-
-function deriveLastMeaningfulWork(
-	live: LiveProjectSnapshot,
-	intelligence: ProjectIntelligenceRow | undefined,
-): string {
-	const anchor = live.lastActive || intelligence?.lastActive;
-	if (!anchor) return "";
-	const state = (
-		live.currentState ||
-		intelligence?.currentState ||
-		"Active Build"
-	).toLowerCase();
-	return `The latest meaningful work was captured around ${anchor}, and the project is currently in a ${state} posture.`;
 }
 
 function deriveKnownRisks(

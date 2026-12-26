@@ -190,7 +190,11 @@ export async function runActivityRefreshCommand(
 				)
 			: [];
 
-	const matches = joinIntelligencePages(projectPages, dataset.projects);
+	const matches = joinIntelligencePages(
+		projectPages,
+		dataset.projects,
+		dataset.lookupTruth,
+	);
 	const buildPagesByProjectId = buildPages.reduce<
 		Map<string, BuildSessionEvidence[]>
 	>((map, page) => {

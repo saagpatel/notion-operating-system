@@ -467,3 +467,51 @@ test("backfill binds the key and path together and refuses unreadable selectors"
 		vi.unstubAllEnvs();
 	}
 });
+
+test("retains competing titles, invalid keys, and stable registry column positions", () => {
+	const invalid = {
+		identity: { project_key: 42, path: "bad", display_name: "Bad" },
+	};
+	const truth = indexTruthProjects({
+		projects: [
+			invalid,
+			project("a", "new", "Alpha"),
+			project("b", "old", "Beta"),
+		],
+	});
+	expect(truth.lookup({ path: "bad" }).state).toBe("unknown");
+	expect(truth.lookup({ title: "Alpha", path: "old" }).state).toBe("unknown");
+	expect(
+		truth.lookup({ title: "Renamed", path: "old" }).row?.identity.project_key,
+	).toBe("b");
+	expect(
+		indexTruthProjects({
+			projects: [invalid, project("z", "bad", "Other")],
+		}).lookup({ key: "z" }).state,
+	).toBe("ambiguous");
+	const registry = parseRegistry(
+		"| Project | Status | Tool | Notes |\n|---|---|---|---|\n| A | active | Project | Status |\n| B | parked | C | ok |",
+	);
+	expect(registry.get("B")?.status).toBe("parked");
+	expect(registry.get("C")).toBeUndefined();
+	expect(
+		parseRegistry("| Project | Status |\n| A | active |\n| B | parked |").get(
+			"B",
+		),
+	).toBeUndefined();
+});
+
+test("backdated field plans withhold future activity and its description", async () => {
+	const { backfillActivity } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const empty = { lastActive: "", currentState: "" };
+	const later = { ...empty, lastActive: "2024-12-20" };
+	for (const live of [empty, later])
+		expect(backfillActivity(live, later, "2024-12-01")).toEqual({
+			lastActive: "",
+			lastMeaningfulWork: "",
+		});
+	expect(
+		backfillActivity(empty, later, "2024-12-20").lastMeaningfulWork,
+	).toContain("2024-12-20");
+});

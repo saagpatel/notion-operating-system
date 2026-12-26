@@ -101,7 +101,20 @@ test("creates from the explicit file and preserves the key if another project re
 				[{ ...page, properties: { "Local Path": read("Local Path") } }],
 				next.lookup,
 			)[0]?.row?.identity.project_key,
-		).toBe("b");
+		).toBeUndefined();
+		const count = request.mock.calls.length;
+		await writeFile(
+			file,
+			JSON.stringify({
+				projects: [
+					{
+						identity: { project_key: 42, path: "demo ", display_name: "Alpha" },
+					},
+				],
+			}),
+		);
+		await expect(main(args)).rejects.toThrow(/unknown/);
+		expect(request).toHaveBeenCalledTimes(count);
 	} finally {
 		log.mockRestore();
 		await rm(root, { recursive: true, force: true });

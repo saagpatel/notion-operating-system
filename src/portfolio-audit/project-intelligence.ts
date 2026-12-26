@@ -232,6 +232,7 @@ interface ProjectSignals {
 export function joinIntelligencePages(
 	pages: DataSourcePageRef[],
 	projects: ProjectIntelligenceRow[],
+	lookupTruth?: TruthIndex["lookup"],
 ) {
 	const index = indexIdentities(projects, (row) => ({
 		key: row.projectKey,
@@ -239,6 +240,12 @@ export function joinIntelligencePages(
 		title: row.truthTitle || row.projectName,
 	}));
 	return joinProjectPages(pages, (selector) => {
+		// Include truth identities outside the discovered inventory when checking title conflicts.
+		if (lookupTruth) {
+			const authoritative = lookupTruth(selector);
+			if (authoritative.state !== "matched")
+				return { state: authoritative.state };
+		}
 		const match = index.lookup(selector);
 		if (match.row?.duplicateTitle && !selector.key && !selector.path)
 			return { state: "ambiguous" };
@@ -249,6 +256,7 @@ export function joinIntelligencePages(
 }
 
 export async function buildProjectIntelligenceDataset(): Promise<{
+	lookupTruth: TruthIndex["lookup"];
 	projects: ProjectIntelligenceRow[];
 	scope: ScopeReconciliation;
 }> {
@@ -325,6 +333,7 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 	});
 
 	return {
+		lookupTruth: sources.truth.lookup,
 		projects: projects.sort((left, right) =>
 			left.projectName.localeCompare(right.projectName),
 		),

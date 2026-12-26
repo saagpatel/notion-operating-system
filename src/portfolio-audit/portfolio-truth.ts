@@ -5,6 +5,7 @@ import path from "node:path";
 import type { DataSourcePageRef } from "../notion/local-portfolio-control-tower-live.js";
 
 export interface Identity {
+	invalidKey?: boolean;
 	key?: string;
 	path?: string;
 	title?: string;
@@ -77,6 +78,9 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		const row = candidates?.[0];
 		if (!candidates || !row) return { state: "unknown" };
 		const id = identify(row);
+		if (id.invalidKey) return { state: "unknown" };
+		if (!key && path && title && title !== id.title && byTitle.has(title))
+			return { state: "unknown" };
 		const relative = projectPath(id.path ?? "");
 		if (
 			candidates.length !== 1 ||
@@ -118,6 +122,7 @@ export function joinProjectPages<T>(
 export interface TruthProject {
 	identity: {
 		project_key: string;
+		invalidKey?: boolean;
 		path: string;
 		display_name: string;
 		repo_full_name: string;
@@ -185,6 +190,9 @@ function parseProject(value: unknown, observed: string): TruthProject {
 	return {
 		identity: {
 			project_key: text(id.project_key),
+			invalidKey:
+				Object.hasOwn(id, "project_key") &&
+				(!text(id.project_key) || text(id.project_key) !== id.project_key),
 			display_name: text(id.display_name),
 			path: projectPath(typeof id.path === "string" ? id.path : ""),
 			repo_full_name: text(id.repo_full_name),
@@ -211,6 +219,7 @@ function parseProject(value: unknown, observed: string): TruthProject {
 function truthIdentity({ identity }: TruthProject): Identity {
 	return {
 		key: identity.project_key,
+		invalidKey: identity.invalidKey ?? false,
 		path: identity.path,
 		title: identity.display_name,
 	};
@@ -291,10 +300,14 @@ export function parseRegistry(registryText: string) {
 	let header: string[] | undefined;
 	let malformed = 0;
 	const blocked = new Set<string>();
+	let boundary = true;
+	let pending: string[] | undefined;
 	for (const raw of registryText.split("\n")) {
 		const line = raw.trim();
 		if (!line.startsWith("|")) {
 			header = undefined;
+			pending = undefined;
+			boundary = true;
 			continue;
 		}
 		const cells = line
@@ -302,9 +315,19 @@ export function parseRegistry(registryText: string) {
 			.replace(/\|$/, "")
 			.split(/(?<!\\)\|/)
 			.map((cell) => cell.trim().replace(/\\\|/g, "|"));
-		if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue;
-		if (cells.includes("Project") && cells.includes("Status")) {
-			header = cells;
+		if (boundary) {
+			boundary = false;
+			if (cells.includes("Project") && cells.includes("Status"))
+				pending = cells;
+			continue;
+		}
+		if (pending) {
+			if (
+				cells.length === pending.length &&
+				cells.every((cell) => /^:?-+:?$/.test(cell))
+			)
+				header = pending;
+			pending = undefined;
 			continue;
 		}
 		if (!header) continue;
