@@ -1,6 +1,7 @@
 import {
 	marked,
 	incompleteEnvelope,
+	incompleteStatus,
 	markers,
 	markedPayload,
 } from "./property-evidence.js";
@@ -741,12 +742,7 @@ export class PageIdentityReader {
 					throw new Error("Incomplete session relation");
 				return [...ids].sort();
 			}
-			if (
-				!page.results.length ||
-				typeof next !== "string" ||
-				!next.trim() ||
-				seen.has(next)
-			)
+			if (typeof next !== "string" || !next.trim() || seen.has(next))
 				throw new Error("Invalid session cursor");
 			if (prop.next_url !== undefined) {
 				if (typeof prop.next_url !== "string" || !URL.canParse(prop.next_url))
@@ -807,6 +803,8 @@ export class PageIdentityReader {
 				item.id !== propertyId ||
 				rollup?.function !== "count" ||
 				"unsupported" in rollup ||
+				incompleteStatus(rollup) ||
+				markedPayload(response.results) ||
 				(response.request_status !== undefined &&
 					(response.request_status?.type !== "complete" ||
 						response.request_status.incomplete_reason != null))
