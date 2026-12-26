@@ -1873,7 +1873,7 @@ test("property IDs must be unique in each response as well as in the schema", as
 				retainPartialSelectors,
 			},
 		);
-	await expect(read(false)).rejects.toThrow(/schema/);
+	await expect(read(false)).rejects.toThrow(/Unreadable project identity/);
 	expect((await read(true))[0]?.properties["Project Key"]?.type).toBe(
 		"missing",
 	);
