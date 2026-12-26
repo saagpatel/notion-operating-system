@@ -88,13 +88,29 @@ test("reads every title fragment and rejects stalled property pagination", async
 		has_more: true,
 		next_cursor: "cursor",
 	};
-	requestJson.mockResolvedValueOnce(first).mockResolvedValueOnce({
-		results: [part("alpha")],
-		has_more: false,
-		next_cursor: null,
-	});
+	for (let i = 0; i < 2; i++)
+		requestJson.mockResolvedValueOnce(first).mockResolvedValueOnce({
+			results: [part("alpha")],
+			has_more: false,
+			next_cursor: null,
+		});
 	expect(await client.retrieveFullTitle("page", "title")).toBe("team-alpha");
 	expect(requestJson.mock.calls[1]![0]).toContain("start_cursor=cursor");
+	for (const suffix of ["alpha", "beta"])
+		requestJson
+			.mockResolvedValueOnce(first)
+			.mockResolvedValueOnce({ results: [part(suffix)], has_more: false });
+	await expect(client.retrieveFullTitle("page", "title")).rejects.toThrow(
+		/changed during/,
+	);
+	requestJson.mockResolvedValueOnce({
+		results: [part("alpha")],
+		has_more: false,
+		request_status: { type: "complete", incomplete_reason: "limit" },
+	});
+	await expect(client.retrieveFullTitle("page", "title")).rejects.toThrow(
+		/Incomplete/,
+	);
 	requestJson.mockResolvedValue(first);
 	await expect(client.retrieveFullTitle("page", "title")).rejects.toThrow(
 		/pagination/,

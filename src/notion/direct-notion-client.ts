@@ -203,6 +203,12 @@ export class DirectNotionClient implements NotionApi {
 		pageId: string,
 		propertyId: string,
 	): Promise<string> {
+		const first = await this.readTitleItems(pageId, propertyId);
+		if (first !== (await this.readTitleItems(pageId, propertyId)))
+			throw new Error("Project changed during title hydration");
+		return first;
+	}
+	private async readTitleItems(pageId: string, propertyId: string) {
 		const seen = new Set<string>();
 		let cursor: string | undefined;
 		let title = "";
@@ -213,7 +219,7 @@ export class DirectNotionClient implements NotionApi {
 				results?: Array<{ type?: string; title?: { plain_text?: string } }>;
 				has_more?: boolean;
 				next_cursor?: string | null;
-				request_status?: { type?: string };
+				request_status?: { type?: string; incomplete_reason?: unknown };
 			}>(
 				"/pages/" +
 					encodeNotionPathSegment(pageId) +
@@ -226,7 +232,8 @@ export class DirectNotionClient implements NotionApi {
 				!Array.isArray(response.results) ||
 				typeof response.has_more !== "boolean" ||
 				(response.request_status !== undefined &&
-					response.request_status?.type !== "complete")
+					(response.request_status?.type !== "complete" ||
+						response.request_status.incomplete_reason != null))
 			)
 				throw new Error("Incomplete project title response");
 			for (const item of response.results) {

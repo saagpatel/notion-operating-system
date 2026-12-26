@@ -70,8 +70,8 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 }
 // Portfolio writers support rich text only. A schema mismatch is
 // unavailable evidence for the entire affected column, not an empty value.
-function selectorText(
-	page: DataSourcePageRef,
+export function selectorText(
+	page: Pick<DataSourcePageRef, "properties">,
 	name: "Local Path" | "Project Key",
 ) {
 	if (!Object.hasOwn(page.properties, name))

@@ -109,6 +109,15 @@ test("export preserves pages and withholds disputed attention even with incomple
 				});
 				hydrate.mockResolvedValueOnce(full);
 			}
+			if (full === "team-alpha-long") {
+				const file = (url: string) => ({
+					type: "files",
+					files: [{ name: "file", file: { url } }],
+				});
+				current.properties = { ...capped.properties };
+				Object.assign(capped.properties, { "Local Path": file("old") });
+				Object.assign(current.properties, { "Local Path": file("new") });
+			}
 			revision.mockResolvedValueOnce(current);
 			query.mockResolvedValueOnce({
 				results: [capped, other],
@@ -117,6 +126,13 @@ test("export preserves pages and withholds disputed attention even with incomple
 			await run();
 			const data = JSON.parse(await readFile(output, "utf8"));
 			expect(data.project_count).toBe(2);
+			if (full === "team-alpha-long")
+				expect(
+					data.projects.every(
+						(row: { attention_authority: { state: string | null } }) =>
+							row.attention_authority.state === null,
+					),
+				).toBe(true);
 			expect(data.projects.map((r: { title: string }) => r.title)).toEqual([
 				full,
 				"other",

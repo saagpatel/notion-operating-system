@@ -1,3 +1,4 @@
+import { selectorText } from "../portfolio-audit/portfolio-truth.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Client } from "@notionhq/client";
 import { normalizeNotionId } from "../utils/notion-id.js";
@@ -197,11 +198,31 @@ export async function fetchAllPages(
 					!page.last_edited_time ||
 					refreshed.lastEditedTime !== page.last_edited_time ||
 					normalizeNotionId(refreshed.id) !== normalizeNotionId(page.id) ||
-					[titlePropertyName, "Project Key", "Local Path"].some(
+					!isDeepStrictEqual(
+						titleEvidence(refreshed.properties[titlePropertyName]),
+						titleEvidence(title),
+					) ||
+					(["Project Key", "Local Path"] as const).some(
 						(name) =>
 							!isDeepStrictEqual(
-								refreshed.properties[name],
-								(page.properties as Record<string, unknown>)[name],
+								selectorText(
+									{
+										properties: refreshed.properties as Record<
+											string,
+											NotionPageProperty
+										>,
+									},
+									name,
+								),
+								selectorText(
+									{
+										properties: page.properties as Record<
+											string,
+											NotionPageProperty
+										>,
+									},
+									name,
+								),
 							),
 					)
 				)
@@ -562,4 +583,22 @@ function colorize(
 	entries: Array<[string, string]>,
 ): Array<{ name: string; color: string }> {
 	return entries.map(([name, color]) => ({ name, color }));
+}
+
+function titleEvidence(input: unknown) {
+	const cell = input as NotionPageProperty | undefined;
+	if (
+		!cell ||
+		cell.type !== "title" ||
+		!Array.isArray(cell.title) ||
+		"unsupported" in cell ||
+		"incomplete" in cell ||
+		cell.title.some((item) => typeof item?.plain_text !== "string")
+	)
+		throw new Error("Invalid inline project title");
+	return [
+		cell.id,
+		cell.has_more ?? false,
+		cell.title.map((item) => item.plain_text).join(""),
+	];
 }
