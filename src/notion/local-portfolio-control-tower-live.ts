@@ -440,13 +440,41 @@ export async function fetchAllPages(
 					},
 				});
 	const titles = new WeakMap<DataSourcePageRef, unknown>();
+	let initialSchema: unknown;
+	function schemaEvidence(
+		value: NonNullable<FetchAllPagesOptions["projectSchema"]>,
+	) {
+		const properties = Object.fromEntries(
+			Object.entries(value.properties).map(([name, column]) => [
+				name,
+				{
+					id: column.id,
+					type: column.type,
+					relation: normalizedReferenceId(column.relation?.data_source_id),
+					rollup: column.rollup?.relation_property_id,
+					operation: column.rollup?.function,
+					warning: markedPayload(column),
+				},
+			]),
+		);
+		return { source: normalizedReferenceId(value.id), properties };
+	}
 	async function checkSchema() {
 		if (!options.snapshotOnly) return;
 		if (!(client instanceof DirectNotionClient))
 			throw new Error("Snapshot needs a direct schema reader");
 		const current = await client.retrieveDataSource(dataSourceId);
-		if (!isDeepStrictEqual(schema, current))
+		if (
+			!schema ||
+			incompleteEnvelope(current) ||
+			(current.titlePropertyName !== undefined &&
+				current.titlePropertyName !== titlePropertyName) ||
+			!isDeepStrictEqual(schemaEvidence(schema), schemaEvidence(current)) ||
+			(initialSchema !== undefined &&
+				!isDeepStrictEqual(initialSchema, current))
+		)
 			throw new Error("Project schema changed during snapshot");
+		initialSchema = structuredClone(current);
 	}
 	await checkSchema();
 	const first = await enumerate();
@@ -1151,7 +1179,10 @@ export function snapshotRecord(page: DataSourcePageRef) {
 			Object.hasOwn(snapshotColumns, name),
 		),
 	);
-	return toControlTowerProjectRecord({ ...page, properties });
+	return {
+		...toControlTowerProjectRecord({ ...page, properties }),
+		titleComplete: !page.titlePartial,
+	};
 }
 export function toControlTowerProjectRecord(
 	page: DataSourcePageRef,

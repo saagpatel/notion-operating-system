@@ -218,6 +218,8 @@ test("snapshot pagination compares original selector cells even when both cells 
 test("unversioned title previews can reserve but cannot identify a project", async () => {
 	const { fetchProjectInventory } =
 		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const { snapshotRecord } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
 	const { pageIdentity, joinProjectPages, indexTruthProjects } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	for (const [id, last_edited_time] of [
@@ -271,6 +273,10 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 		expect(request).toHaveBeenCalledTimes(1);
 		expect(preview).toMatchObject({ title: "Alpha", titlePartial: true });
 		expect(pageIdentity(preview!)).toBeUndefined();
+		expect(snapshotRecord(preview!)).toMatchObject({
+			title: "Alpha",
+			titleComplete: false,
+		});
 		const index = indexTruthProjects({
 			projects: ["Alpha", "Beta"].map((name) => ({
 				identity: { path: name, display_name: name, project_key: name },
@@ -773,6 +779,18 @@ test("receipt binds the build log and verifies the full session set and blocker"
 		.mockResolvedValueOnce(projectSchema)
 		.mockResolvedValueOnce(redirected);
 	await expect(read()).rejects.toThrow(/schema changed/);
+	const live = {
+		...projectSchema,
+		title: "Projects",
+		titlePropertyName: "Name",
+		properties: Object.fromEntries(
+			Object.entries(projectSchema.properties).map(([name, col]) => [
+				name,
+				{ ...col, name, writable: col.type !== "rollup" },
+			]),
+		),
+	};
+	retrieveDataSource.mockResolvedValue(live);
 	const empty = await read();
 	expect(() => snapshotPages(empty, projectSchema.id, wrong)).toThrow(
 		/requested source/,
