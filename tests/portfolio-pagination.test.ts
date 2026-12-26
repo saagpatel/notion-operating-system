@@ -1521,7 +1521,13 @@ test("schema distinguishes omitted selectors and rejects unknown lifecycle", asy
 	client.queryDataSourcePages
 		.mockResolvedValueOnce({ results: [page], has_more: false })
 		.mockResolvedValue({
-			results: [{ ...page, archived: false }],
+			results: [
+				{
+					...page,
+					parent: { data_source_id: projectSchema.id },
+					archived: false,
+				},
+			],
 			has_more: false,
 		});
 	await expect(run()).rejects.toThrow(/lifecycle/);
