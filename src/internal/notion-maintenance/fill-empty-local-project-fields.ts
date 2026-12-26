@@ -74,12 +74,6 @@ interface FieldPlan {
 	updatedFields: string[];
 }
 
-interface LatestBuildEvidence {
-	date: string;
-	label: string;
-	source: "build_session" | "workflow_run" | "fallback";
-}
-
 interface LiveProjectSnapshot {
 	title: string;
 	status: string;
@@ -280,10 +274,14 @@ async function main(): Promise<void> {
 			}),
 			summary,
 		);
-		const latestBuild = deriveLatestBuildEvidence({
-			buildSessions: buildSessionsByProjectId.get(page.id) ?? [],
-			workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
-		});
+		const buildProperties = buildDateProperties(
+			live.lastBuildSessionDate,
+			flags.today,
+			{
+				buildSessions: buildSessionsByProjectId.get(page.id) ?? [],
+				workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
+			},
+		);
 		const plan = buildFieldPlan(
 			page,
 			live,
@@ -291,7 +289,7 @@ async function main(): Promise<void> {
 			flags.today,
 			recommendation,
 			summary,
-			latestBuild,
+			buildProperties,
 		);
 		if (!plan) {
 			continue;
@@ -358,7 +356,10 @@ export function identityBackfill(
 		if (page.properties["Project Key"]?.type !== "rich_text") return {};
 		values["Project Key"] = richTextValue(project.projectKey);
 	}
-	if (!id.path && page.properties["Local Path"]?.type === "rich_text")
+	if (
+		(!id.path || id.path === project.relativePath + ".") &&
+		page.properties["Local Path"]?.type === "rich_text"
+	)
 		values["Local Path"] = richTextValue(project.relativePath);
 	return values;
 }
@@ -391,7 +392,7 @@ function buildFieldPlan(
 	today: string,
 	recommendation: ProjectRecommendation,
 	summary: ExternalSignalSummary,
-	latestBuild: LatestBuildEvidence,
+	buildProperties: Record<string, unknown>,
 ): FieldPlan | null {
 	const properties: Record<string, unknown> = {};
 	const updatedFields: string[] = [];
@@ -771,13 +772,8 @@ function buildFieldPlan(
 		live.latestExternalActivity,
 		summary.latestExternalActivity || "",
 	);
-	fillDate(
-		properties,
-		updatedFields,
-		"Last Build Session Date",
-		live.lastBuildSessionDate,
-		latestBuild.date,
-	);
+	Object.assign(properties, buildProperties);
+	updatedFields.push(...Object.keys(buildProperties));
 
 	fillNumber(
 		properties,
@@ -1387,42 +1383,26 @@ function groupWorkflowRunsByProjectId(
 		}, new Map());
 }
 
-function deriveLatestBuildEvidence(input: {
-	buildSessions: ControlTowerBuildSessionRecord[];
-	workflowRuns: ExternalSignalEventRecord[];
-}): LatestBuildEvidence {
-	const latestBuildSession = input.buildSessions
-		.map((session) => ({
-			date: session.sessionDate,
-			label: session.title || "Build session",
-		}))
-		.filter((entry) => entry.date)
-		.sort((left, right) => right.date.localeCompare(left.date))[0];
-	const latestWorkflowRun = input.workflowRuns
-		.map((event) => ({
-			date: event.occurredAt,
-			label: event.summary || "GitHub workflow run",
-		}))
-		.filter((entry) => entry.date)
-		.sort((left, right) => right.date.localeCompare(left.date))[0];
-
-	if (latestBuildSession && latestWorkflowRun) {
-		return latestWorkflowRun.date > latestBuildSession.date
-			? { ...latestWorkflowRun, source: "workflow_run" }
-			: { ...latestBuildSession, source: "build_session" };
-	}
-	if (latestBuildSession) {
-		return { ...latestBuildSession, source: "build_session" };
-	}
-	if (latestWorkflowRun) {
-		return { ...latestWorkflowRun, source: "workflow_run" };
-	}
-
-	return {
-		date: "",
-		label: "No recorded build session yet",
-		source: "fallback",
-	};
+export function buildDateProperties(
+	current: string,
+	today: string,
+	input: {
+		buildSessions: Pick<ControlTowerBuildSessionRecord, "sessionDate">[];
+		workflowRuns: Pick<ExternalSignalEventRecord, "occurredAt">[];
+	},
+): Record<string, unknown> {
+	const observed = today < TODAY ? today : TODAY;
+	const dates = [
+		...input.buildSessions.map((session) => session.sessionDate),
+		...input.workflowRuns.map((run) => run.occurredAt),
+	];
+	const latest = dates.reduce<string>((best, value) => {
+		const day = activityDate(value, observed);
+		return day && day > best ? day : best;
+	}, "");
+	return !current.trim() && latest
+		? { "Last Build Session Date": datePropertyValue(latest) }
+		: {};
 }
 
 function firstNonEmpty(...values: Array<string | undefined>): string {

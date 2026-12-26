@@ -268,6 +268,7 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 
 	let registryMatches = 0;
 	let workbookMatches = 0;
+	const inventoryNames = indexLabels(inventory, (entry) => entry.projectName);
 	const labels = indexLabels(sources.truth.rows, (row) =>
 		registryLabel(sources.truth, row),
 	);
@@ -279,7 +280,18 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 			const row = match.row;
 			const label = row && registryLabel(sources.truth, row);
 			const unique = label !== undefined && labels.get(label) === row;
-			const workbookRow = unique ? sources.workbookRows.get(label) : undefined;
+			// The unversioned workbook used inventory names, not registry labels.
+			const name = project.projectName;
+			const owners = sources.truth.byTitle.get(name);
+			const conflict =
+				owners?.some((owner) => owner !== row) ||
+				(row &&
+					row.identity.display_name !== name &&
+					inventoryNames.get(row.identity.display_name) !== undefined);
+			const workbookRow =
+				row && inventoryNames.get(name) === project && !conflict
+					? sources.workbookRows.get(name)
+					: undefined;
 			const registry = unique ? sources.registryEntries.get(label) : undefined;
 			if (registry) registryMatches++;
 			if (workbookRow) workbookMatches++;

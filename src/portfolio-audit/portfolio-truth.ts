@@ -12,7 +12,7 @@ export interface Identity {
 }
 
 export type Match<T> =
-	| { state: "matched"; row: T }
+	| { state: "matched"; row: T; identity: Identity }
 	| { state: "ambiguous" | "unknown"; row?: undefined };
 
 export function projectPath(value: string): string {
@@ -68,6 +68,22 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 	const byPath = groupBy(rows, (row) => projectPath(identify(row).path ?? ""));
 	function lookup({ key, path, title }: Identity): Match<T> {
 		if (path && !projectPath(path)) return { state: "unknown" };
+		// Old field backfills appended sentence punctuation to paths. Only
+		// recover with independent evidence and no exact dotted path.
+		if (path?.endsWith(".") && !byPath.has(projectPath(path))) {
+			const repaired = path.slice(0, -1);
+			const independent = key
+				? byKey.get(key)
+				: title
+					? byTitle.get(title)
+					: undefined;
+			if (
+				independent?.length === 1 &&
+				projectPath(identify(independent[0]!).path ?? "") ===
+					projectPath(repaired)
+			)
+				path = repaired;
+		}
 		const candidates = key
 			? byKey.get(key)
 			: path
@@ -75,6 +91,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 				: title
 					? byTitle.get(title)
 					: undefined;
+		if (candidates && candidates.length > 1) return { state: "ambiguous" };
 		const row = candidates?.[0];
 		if (!candidates || !row) return { state: "unknown" };
 		const id = identify(row);
@@ -83,14 +100,13 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 			return { state: "unknown" };
 		const relative = projectPath(id.path ?? "");
 		if (
-			candidates.length !== 1 ||
 			(id.key && byKey.get(id.key)!.length !== 1) ||
 			(relative && byPath.get(relative)!.length !== 1)
 		)
 			return { state: "ambiguous" };
 		if (!relative || !id.title || (path && relative !== projectPath(path)))
 			return { state: "unknown" };
-		return { state: "matched", row };
+		return { state: "matched", row, identity: id };
 	}
 	return { rows, byTitle, lookup };
 }
@@ -99,6 +115,16 @@ export function joinProjectPages<T>(
 	pages: DataSourcePageRef[],
 	lookup: (identity: Identity) => Match<T>,
 ): Match<T>[] {
+	// Reserve both selectors even if the other one is stale or unreadable.
+	function claim(page: DataSourcePageRef, name: string) {
+		const cell = page.properties[name];
+		if (!Array.isArray(cell?.rich_text)) return cell?.select?.name ?? "";
+		return cell.rich_text.map((item) => item?.plain_text ?? "").join("");
+	}
+	const keys = groupBy(pages, (page) => claim(page, "Project Key").trim());
+	const paths = groupBy(pages, (page) =>
+		projectPath(claim(page, "Local Path")),
+	);
 	const titles = groupBy(pages, (page) => page.title.trim());
 	const matches = pages.map((page): Match<T> => {
 		const selector = pageIdentity(page);
@@ -109,7 +135,15 @@ export function joinProjectPages<T>(
 			titles.get(page.title.trim())!.length !== 1
 		)
 			return { state: "ambiguous" };
-		return lookup(selector);
+		const match = lookup(selector);
+		if (match.state !== "matched") return match;
+		const { key, path } = match.identity;
+		if (
+			(key && keys.get(key)?.some((other) => other !== page)) ||
+			(path && paths.get(projectPath(path))?.some((other) => other !== page))
+		)
+			return { state: "ambiguous" };
+		return match;
 	});
 	const targets = groupBy(matches, (match) => match.row);
 	return matches.map((match) =>

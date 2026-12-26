@@ -206,13 +206,11 @@ describe("portfolio identity", () => {
 		expect(snapshot.project_count).toBe(pages.length);
 		expect(
 			snapshot.projects.map((row) => row.attention_authority.state),
-		).toEqual(["active-infra", "evidence-history", null, null, null, null]);
+		).toEqual([null, null, null, null, null, null]);
 		expect(
-			snapshot.projects
-				.slice(2)
-				.every(
-					(row) => row.attention_authority.status === "authority_unavailable",
-				),
+			snapshot.projects.every(
+				(row) => row.attention_authority.status === "authority_unavailable",
+			),
 		).toBe(true);
 	});
 });
@@ -240,12 +238,7 @@ test("joins structured truth to the inventory by path, without a report or synth
 			const book = createWorkbook();
 			book
 				.addWorksheet(sheet)
-				.addRows([
-					headers,
-					["Twin [A-B]", "Running"],
-					["Twin [AB]", "Hold"],
-					["", "x"],
-				]);
+				.addRows([headers, ["A-B", "Running"], ["AB", "Hold"], ["", "x"]]);
 			await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
 		}
 		await workbook(["Project Name", "Status"]);
@@ -289,6 +282,29 @@ test("joins structured truth to the inventory by path, without a report or synth
 				(m) => m.state,
 			),
 		).toEqual(["ambiguous", "ambiguous"]);
+		await writeFile(
+			legacyPath,
+			JSON.stringify({
+				projects: [project("x", "A-B", "AB"), project("y", "AB", "A-B")],
+			}),
+		);
+		const swappedBook = createWorkbook();
+		swappedBook.addWorksheet("Projects").addRows([
+			["Project Name", "Status", "Notes"],
+			["AB", "Hold", "private-a"],
+			["A-B", "Running", "private-b"],
+		]);
+		await writeWorkbookFile(
+			swappedBook,
+			join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+		);
+		const swapped = await buildProjectIntelligenceDataset();
+		expect(swapped.scope.sourceCoverage.workbook.matched).toBe(0);
+		expect(
+			swapped.projects.every(
+				(row) => !row.canonicalNotes && !row.canonicalStatus,
+			),
+		).toBe(true);
 		await workbook(["Name", "Status"]);
 		await expect(buildProjectIntelligenceDataset()).rejects.toThrow(
 			/lacks Project Name/,
@@ -363,7 +379,7 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			],
 			["Beta", "unsafe"],
 			[{ formula: '"Beta"', result: "Beta" }, "unsafe"],
-			[{ richText: [{ text: "Gamma", font: { bold: true } }] }, "safe"],
+			[{ richText: [{ text: "other", font: { bold: true } }] }, "safe"],
 		]);
 		await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
 		const { projects, scope } = await buildProjectIntelligenceDataset();
@@ -514,4 +530,70 @@ test("backdated field plans withhold future activity and its description", async
 	expect(
 		backfillActivity(empty, later, "2024-12-20").lastMeaningfulWork,
 	).toContain("2024-12-20");
+});
+
+test("reserves identity claims even when the claiming page is stale", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const moved = indexTruthProjects({
+		projects: [project("a", "new", "Alpha")],
+	});
+	const stale = page("a", "Alpha", "old", "a"),
+		newcomer = page("b", "Beta", "new");
+	for (const pages of [
+		[stale, newcomer],
+		[newcomer, stale],
+	])
+		expect(joinProjectPages(pages, moved.lookup).every((m) => !m.row)).toBe(
+			true,
+		);
+	const twins = [
+		project(" a ", "wrong", "Wrong"),
+		project("a", "new", "Alpha"),
+	];
+	for (const projects of [twins, twins.toReversed()])
+		expect(indexTruthProjects({ projects }).coverage).toMatchObject({
+			ambiguous: 2,
+			usable: 0,
+		});
+});
+
+test("repairs a legacy sentence path only with corroboration and no exact match", async () => {
+	const { identityBackfill, buildDateProperties } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const old = page("p", "Alpha", "lab/demo.");
+	const original = project("a", "lab/demo", "Alpha");
+	const truth = indexTruthProjects({ projects: [original] });
+	const match = joinProjectPages([old], truth.lookup)[0]!;
+	expect(match.state).toBe("matched");
+	const patch = identityBackfill(old, {
+		relativePath: match.row!.identity.path,
+		projectKey: match.row!.identity.project_key,
+	});
+	const renewed = page(
+		"p",
+		"Alpha",
+		patch["Local Path"]!.rich_text[0]!.text.content,
+		patch["Project Key"]!.rich_text[0]!.text.content,
+	);
+	expect(joinProjectPages([renewed], truth.lookup)[0]?.state).toBe("matched");
+	expect(truth.lookup({ path: "lab/demo." }).state).toBe("unknown");
+	const dotted = indexTruthProjects({
+		projects: [original, project("b", "lab/demo.", "Beta")],
+	});
+	expect(dotted.lookup({ path: "lab/demo." }).row?.identity.project_key).toBe(
+		"b",
+	);
+	expect(joinProjectPages([old], dotted.lookup)[0]?.row).toBeUndefined();
+	const plan = (...days: string[]) =>
+		buildDateProperties("", "2024-12-01", {
+			buildSessions: days.map((sessionDate) => ({ sessionDate })),
+			workflowRuns: [{ occurredAt: "2024-12-20" }],
+		});
+	expect(plan("2024-11-30", "2024-12-20")).toEqual({
+		"Last Build Session Date": { date: { start: "2024-11-30" } },
+	});
+	expect(plan("2024-12-20", "2024-02-30")).toEqual({});
 });
