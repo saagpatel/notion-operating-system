@@ -24,7 +24,13 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 			{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
 			projectSchema.id,
 			"Name",
-			projectSchema,
+			{
+				...projectSchema,
+				properties: {
+					...projectSchema.properties,
+					"Current State": { id: "state", type: "select" },
+				},
+			},
 			true,
 			mode,
 		);
@@ -34,7 +40,7 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 		url: "",
 		properties: {
 			Name: { type: "title", id: "title", title: [{ plain_text: "Same" }] },
-			"Current State": { type: "select", select: { name } },
+			"Current State": { id: "state", type: "select", select: { name } },
 		},
 	});
 	const a = make("Paused"),

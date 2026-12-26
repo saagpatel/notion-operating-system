@@ -248,7 +248,7 @@ export async function fetchAllPages(
 			uniqueCellId(properties, expected.id)
 		);
 	}
-	function verifyCounts(input: unknown) {
+	function verifySnapshotFields(input: unknown) {
 		if (!options.snapshotOnly) return;
 		const bag = input as Record<string, NotionPageProperty> | undefined;
 		for (const name of [
@@ -264,7 +264,7 @@ export async function fetchAllPages(
 			if (
 				!cell ||
 				cell.type !== "rollup" ||
-				(column && !matchesColumn(bag, name, cell)) ||
+				!matchesColumn(bag, name, cell) ||
 				(cell.has_more !== undefined && cell.has_more !== false) ||
 				"incomplete" in cell ||
 				"unsupported" in cell ||
@@ -276,6 +276,65 @@ export async function fetchAllPages(
 				result.number < 0
 			)
 				throw new Error("Unverified snapshot count: " + name);
+		}
+		// Bind fields used directly by export or by derived queue and freshness.
+		for (const name of [
+			"Biggest Blocker",
+			"Current State",
+			"Portfolio Call",
+			"Category",
+			"Ship Readiness",
+			"Needs Review",
+			"Last Active",
+			"Last Build Session Date",
+			"Runs Locally",
+			"Setup Friction",
+		]) {
+			const column = schema?.properties[name];
+			if (!column && (!bag || !Object.hasOwn(bag, name))) continue;
+			const cell = bag?.[name];
+			const fail = () => new Error("Unverified snapshot field: " + name);
+			if (
+				!cell ||
+				!matchesColumn(bag, name, cell) ||
+				"unsupported" in cell ||
+				"incomplete" in cell ||
+				(cell.has_more !== undefined && cell.has_more !== false)
+			)
+				throw fail();
+			if (name === "Biggest Blocker") {
+				if (
+					cell.type !== "rich_text" ||
+					!Array.isArray(cell.rich_text) ||
+					cell.rich_text.some((item) => !validReference(item)) ||
+					cell.rich_text.filter(cappedReference).length >= 25
+				)
+					throw fail();
+			} else if (name === "Needs Review") {
+				if (cell.type !== "checkbox" || typeof cell.checkbox !== "boolean")
+					throw fail();
+			} else if (name === "Last Active" || name === "Last Build Session Date") {
+				if (
+					cell.type !== "date" ||
+					(cell.date !== null &&
+						!(
+							typeof cell.date?.start === "string" &&
+							(snapshotRevision(cell.date.start) ||
+								(/^\d{4}-\d{2}-\d{2}$/.test(cell.date.start) &&
+									snapshotRevision(cell.date.start + "T00:00:00Z")))
+						))
+				)
+					throw fail();
+			} else {
+				if (cell.type !== "select" && cell.type !== "status") throw fail();
+				const selected = cell[cell.type];
+				if (
+					(cell.type === "select" ? "status" : "select") in cell ||
+					(selected !== null &&
+						(typeof selected?.name !== "string" || !selected.name.trim()))
+				)
+					throw fail();
+			}
 		}
 	}
 	const reader = () =>
@@ -512,7 +571,7 @@ export async function fetchAllPages(
 					(raw as { parent?: unknown }).parent === undefined
 				)
 					throw new Error("Missing project parent");
-				verifyCounts(page.properties);
+				verifySnapshotFields(page.properties);
 				let title = (
 					page.properties as Record<string, NotionPageProperty> | undefined
 				)?.[titlePropertyName];
@@ -548,7 +607,7 @@ export async function fetchAllPages(
 					const client = reader();
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
-					verifyCounts(refreshed.properties);
+					verifySnapshotFields(refreshed.properties);
 					const projected = (properties: unknown) =>
 						toControlTowerProjectRecord({
 							id: page.id,

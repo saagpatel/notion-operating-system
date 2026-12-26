@@ -27,6 +27,9 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			return {
 				id,
 				properties: {
+					"Current State": { id: "state", type: "select" },
+					"Build Session Count": { id: "count", type: "rollup" },
+					"Biggest Blocker": { id: "block", type: "rich_text" },
 					Name: { id: "title", type: "title" },
 					"Local Path": { id: "path", type: "rich_text" },
 					"Project Key": { id: "key", type: "rich_text" },
@@ -86,6 +89,13 @@ test("export preserves pages and withholds disputed attention even with incomple
 				last_edited_time: "2026-01-01T00:00:00Z",
 				url: "",
 				properties: {
+					"Current State": { id: "state", type: "select", select: null },
+					"Build Session Count": {
+						id: "count",
+						type: "rollup",
+						rollup: { type: "number", number: 0 },
+					},
+					"Biggest Blocker": { id: "block", type: "rich_text", rich_text: [] },
 					Name: { id: "title", type: "title", title: [{ plain_text: name }] },
 					"Local Path": { id: "path", type: "rich_text", rich_text: [] },
 					"Project Key": { id: "key", type: "rich_text", rich_text: [] },
@@ -219,6 +229,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 				hydrate.mockResolvedValueOnce(parts);
 				Object.assign(current.properties, { "Local Path": file("old") });
 				const count = (number: number) => ({
+					id: "count",
 					type: "rollup",
 					rollup: { type: "number", number },
 				});
@@ -244,6 +255,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 					properties: {
 						...current.properties,
 						"Build Session Count": {
+							id: "count",
 							type: "rollup",
 							rollup: { type: "incomplete" },
 						},
@@ -349,7 +361,11 @@ test("export preserves pages and withholds disputed attention even with incomple
 		expect(await readFile(output, "utf8")).toBe(before);
 		for (const key of [
 			{ ...rich(" team-"), has_more: true },
-			{ type: "rollup", rollup: { type: "incomplete", incomplete: {} } },
+			{
+				id: "count",
+				type: "rollup",
+				rollup: { type: "incomplete", incomplete: {} },
+			},
 		]) {
 			const stale = page(3, "Old", { "Project Key": key });
 			for (const results of [
@@ -398,7 +414,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 			last_edited_time: undefined,
 			properties: {
 				...a.properties,
-				"Current State": { type: "select", select: { name } },
+				"Current State": { id: "state", type: "select", select: { name } },
 			},
 		});
 		query
@@ -433,7 +449,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 			...a,
 			properties: {
 				...a.properties,
-				"Build Session Count": { type: "rollup", rollup },
+				"Build Session Count": { id: "count", type: "rollup", rollup },
 			},
 		});
 		for (const rollup of [
@@ -454,6 +470,39 @@ test("export preserves pages and withholds disputed attention even with incomple
 					has_more: false,
 				});
 			await expect(run()).rejects.toThrow(/Unverified snapshot count/);
+			expect(await readFile(output)).toEqual(prior);
+		}
+		for (const props of [
+			{
+				"Biggest Blocker": {
+					id: "block",
+					type: "rich_text",
+					has_more: true,
+					rich_text: [{ plain_text: "prefix" }],
+				},
+			},
+			{
+				"Build Session Count": {
+					id: "changed",
+					type: "rollup",
+					rollup: { type: "number", number: 0 },
+				},
+			},
+			{
+				"Related Research Count": {
+					id: "new",
+					type: "rollup",
+					rollup: { type: "number", number: 0 },
+				},
+			},
+			{ "Current State": { id: "changed", type: "select", select: null } },
+			{ "Needs Review": { id: "new", type: "checkbox", checkbox: "false" } },
+		]) {
+			query.mockResolvedValueOnce({
+				results: [page(1, "team-alpha", props)],
+				has_more: false,
+			});
+			await expect(run()).rejects.toThrow(/Unverified snapshot/);
 			expect(await readFile(output)).toEqual(prior);
 		}
 		const undated = { ...a, last_edited_time: undefined };
@@ -643,7 +692,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 		}
 		const anonymous = (name: string) => ({
 			...page(1, "Same", {
-				"Current State": { type: "select", select: { name } },
+				"Current State": { id: "state", type: "select", select: { name } },
 			}),
 			id: undefined,
 			last_edited_time: undefined,
