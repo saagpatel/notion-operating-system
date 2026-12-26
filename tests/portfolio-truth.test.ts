@@ -1021,6 +1021,9 @@ vi.mock(
 	import("../src/notion/local-portfolio-control-tower-live.js"),
 	async (original) => ({
 		...(await original()),
-		snapshotPages: (pages) => pages,
+		snapshotPages: (pages) => ({
+			pages,
+			observedAt: "2026-07-12T10:00:00.000Z",
+		}),
 	}),
 );
