@@ -39,6 +39,7 @@ describe("external signal sync hardening", () => {
 	const previousEnv = process.env;
 
 	afterEach(() => {
+		vi.useRealTimers();
 		process.env = previousEnv;
 	});
 
@@ -190,7 +191,8 @@ describe("external signal sync hardening", () => {
 			},
 		};
 
-		await upsertExternalSignalBriefPage({
+		vi.useFakeTimers();
+		const pending = upsertExternalSignalBriefPage({
 			api: api as never,
 			dataSourceId: briefsDataSourceId,
 			titlePropertyName: "Name",
@@ -211,6 +213,11 @@ describe("external signal sync hardening", () => {
 			markdown: "External brief",
 		});
 
+		await vi.advanceTimersByTimeAsync(249);
+		expect(updateAttempts).toBe(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(updateAttempts).toBe(2);
+		await pending;
 		expect(calls).toEqual([
 			"update:existing-brief:1",
 			"update:existing-brief:2",
@@ -391,7 +398,8 @@ describe("external signal sync hardening", () => {
 			},
 		};
 
-		await upsertExternalSignalBriefPage({
+		vi.useFakeTimers();
+		const pending = upsertExternalSignalBriefPage({
 			api: api as never,
 			dataSourceId: briefsDataSourceId,
 			titlePropertyName: "Name",
@@ -412,6 +420,11 @@ describe("external signal sync hardening", () => {
 			markdown: "External brief",
 		});
 
+		await vi.advanceTimersByTimeAsync(249);
+		expect(markdownAttempts).toBe(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(markdownAttempts).toBe(2);
+		await pending;
 		expect(calls).toEqual([
 			"update:existing-brief",
 			"patch:existing-brief:1",
