@@ -6,6 +6,7 @@ import {
 	type IdentityFragment,
 	validReference,
 	dateTarget,
+	normalizedReferenceId,
 } from "./identity-fragment.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Client } from "@notionhq/client";
