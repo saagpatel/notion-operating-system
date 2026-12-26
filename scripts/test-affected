@@ -47,9 +47,6 @@ const runner = await createVitest({
 	allowOnly: false,
 });
 try {
-	// The write gate reads source files that Vitest cannot see as imports.
-	if ([...paths].some((path) => sourceFile.test(path)))
-		paths.add("tests/write-gate.test.ts");
 	await runner.standalone();
 	const selected = await discover(runner, paths);
 	for (const file of selected.keys()) {

@@ -26,7 +26,9 @@ it.each([
 it("discovers Windows test paths and source importers using Vitest module IDs", async () => {
 	const ordinary = { moduleId: "C:/repo/tests/cli.test.ts" };
 	const importer = { moduleId: "C:/repo/tests/external-signal-sync.test.ts" };
+	const gate = { moduleId: "C:/repo/tests/write-gate.test.ts" };
 	const graph = new Map([
+		[gate.moduleId, [gate]],
 		[ordinary.moduleId, [ordinary]],
 		["C:/repo/src/notion/external-signal-sync.ts", [importer]],
 	]);
@@ -41,7 +43,20 @@ it("discovers Windows test paths and source importers using Vitest module IDs", 
 		["tests/cli.test.ts", "src/notion/external-signal-sync.ts"],
 		(path) => win32.resolve("C:/repo", path),
 	);
-	expect([...selected.values()]).toEqual([ordinary, importer]);
+	const runTestSpecifications = vi.fn();
+	startSelection({ runTestSpecifications }, selected.values(), win32.relative);
+	expect(runTestSpecifications).toHaveBeenCalledExactlyOnceWith([
+		ordinary,
+		importer,
+		gate,
+	]);
+	const windows = (path: string) => win32.resolve("C:/repo", path);
+	const testsOnly = await discover(runner, ["tests/cli.test.ts"], windows);
+	expect([...testsOnly.values()]).toEqual([ordinary]);
+	graph.set(gate.moduleId, [ordinary]);
+	await expect(
+		discover(runner, ["src/notion/external-signal-sync.ts"], windows),
+	).rejects.toThrow(/Missing static write gate/);
 	expect(runner.config.related).toBeUndefined();
 });
 
