@@ -251,7 +251,15 @@ export class DirectNotionClient implements NotionApi {
 			id: string;
 			title?: unknown;
 			name?: string;
-			properties: Record<string, { id?: string; name?: string; type: string }>;
+			properties: Record<
+				string,
+				{
+					id?: string;
+					name?: string;
+					type: string;
+					rollup?: PropertySchema["rollup"];
+				}
+			>;
 		}>(`/data_sources/${dataSourceId}`);
 
 		const properties = Object.fromEntries(
@@ -559,12 +567,25 @@ function extractRequiredId(sourceUrl: string, alias: string): string {
 
 function mapPropertySchema(
 	name: string,
-	property: { id?: string; name?: string; type: string },
+	property: {
+		id?: string;
+		name?: string;
+		type: string;
+		rollup?: PropertySchema["rollup"];
+	},
 ): PropertySchema {
 	return {
 		id: property.id,
 		name: property.name ?? name,
 		type: property.type,
+		...(property.type === "rollup" && property.rollup
+			? {
+					rollup: {
+						relation_property_id: property.rollup.relation_property_id,
+						function: property.rollup.function,
+					},
+				}
+			: {}),
 		writable: !NON_WRITABLE_PROPERTY_TYPES.has(property.type),
 	};
 }
@@ -645,6 +666,7 @@ export class PageIdentityReader {
 		pageId: string,
 		propertyId: string,
 	): Promise<number> {
+		let largest = 0;
 		const seen = new Set<string>();
 		let cursor: string | undefined;
 		const path =
@@ -687,6 +709,10 @@ export class PageIdentityReader {
 						response.request_status.incomplete_reason != null))
 			)
 				throw new Error("Unverified rollup response");
+			if (rollup.type === "number" && typeof rollup.number === "number") {
+				if (rollup.number < largest) throw new Error("Decreasing rollup count");
+				largest = rollup.number;
+			}
 			if (!response.has_more) {
 				if (
 					response.next_cursor != null ||

@@ -180,6 +180,7 @@ export type WritablePropertyType =
 	| "files";
 
 export interface PropertySchema {
+	rollup?: { relation_property_id?: string; function?: string };
 	id?: string;
 	name: string;
 	type: string;
