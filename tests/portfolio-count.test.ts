@@ -263,7 +263,7 @@ test("canonical paths and target properties survive destination parsing", async 
 			type === "title"
 				? client.retrieveFullTitle("page", "A%3AB")
 				: client.retrieveRichTextIdentity("page", "A%3AB");
-		for (const id of ["A%3AB", "other"]) {
+		for (const id of ["A%3AB", "A:B", "other"]) {
 			requestJson.mockReset().mockResolvedValue({
 				property_item: { id: "A:B", type },
 				results: [
@@ -339,6 +339,31 @@ test("canonical paths and target properties survive destination parsing", async 
 		);
 	}
 	const old = { name: "Name", type: "title", writable: true };
+	const { DestinationRegistrySchema } = await import("../src/types.js");
+	for (const metadata of [
+		{ incomplete: {} },
+		{ unsupported: {} },
+		{ id: null },
+		{ relation: null },
+		{ rollup: { rollup_property_id: 3 } },
+	]) {
+		const parsed = DestinationRegistrySchema.parse({
+			version: 1,
+			destinations: [
+				{
+					...destination,
+					schemaSnapshot: {
+						...schemaSnapshot,
+						properties: { Name: { ...old, ...metadata } },
+					},
+				},
+			],
+		});
+		const property =
+			parsed.destinations[0]!.schemaSnapshot!.properties["Name"]!;
+		expect(markedPayload(property)).toBe(true);
+		if ("incomplete" in metadata) expect(property.incomplete).toBe(true);
+	}
 	expect(
 		DestinationSchema.parse({
 			...destination,
