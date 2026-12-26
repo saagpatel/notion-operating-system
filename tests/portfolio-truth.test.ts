@@ -692,3 +692,35 @@ test("apply title disputes after target disputes and honor explicit relation com
 		joinProjectPages([{ ...title, properties: {} }], truth.lookup)[0]?.state,
 	).toBe("matched");
 });
+test("unknown selectors reserve possible targets while verification displays its state", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [
+			project("verified", "a", "Alpha"),
+			project("other", "b", "Beta"),
+		],
+	});
+	const a = page("1", "Alpha", "a"),
+		b = page("2", "Beta", "b");
+	for (const field of [
+		{ type: "formula" },
+		{ type: "formula", formula: {} },
+		{ type: "unrecognized", unrecognized: {} },
+		{ type: "verification", verification: { state: "verified" } },
+	]) {
+		const bad = page("3", "Old");
+		Object.assign(bad.properties, { "Project Key": field });
+		for (const pages of [
+			[a, b, bad],
+			[bad, b, a],
+		]) {
+			const matches = joinProjectPages(pages, truth.lookup);
+			expect(matches[pages.indexOf(a)]?.state).toBe("ambiguous");
+			expect(matches[pages.indexOf(bad)]?.state).toBe("unknown");
+			expect(matches[1]?.state).toBe(
+				field.type === "verification" ? "matched" : "ambiguous",
+			);
+		}
+	}
+});

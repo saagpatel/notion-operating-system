@@ -187,6 +187,63 @@ export function joinProjectPages<T>(
 				continue;
 			}
 			const cell = object(value);
+			// Missing or unrecognized payloads provide no evidence of emptiness.
+			const kind = cell.type;
+			if (typeof kind === "string") {
+				const payload = cell[kind];
+				const nullable = [
+					"select",
+					"status",
+					"date",
+					"number",
+					"string",
+					"url",
+					"email",
+					"phone_number",
+				];
+				const arrays = [
+					"rich_text",
+					"title",
+					"multi_select",
+					"relation",
+					"people",
+					"files",
+					"array",
+				];
+				const objects = [
+					"formula",
+					"rollup",
+					"verification",
+					"unique_id",
+					"created_by",
+					"last_edited_by",
+				];
+				if (
+					!Object.hasOwn(cell, kind) ||
+					payload === undefined ||
+					(arrays.includes(kind) && !Array.isArray(payload)) ||
+					(objects.includes(kind) &&
+						(!payload ||
+							typeof payload !== "object" ||
+							!Object.keys(payload).length)) ||
+					(!arrays.includes(kind) &&
+						!objects.includes(kind) &&
+						!nullable.includes(kind) &&
+						![
+							"checkbox",
+							"boolean",
+							"created_time",
+							"last_edited_time",
+						].includes(kind))
+				)
+					prefixes.push("");
+				if (kind === "verification") {
+					const state = object(payload).state;
+					if (typeof state === "string" && state) result.push(state);
+					else prefixes.push("");
+					continue;
+				}
+			}
 			// Formula and rollup values can veto a claim, never grant one.
 			if (typeof cell.number === "number" && Number.isFinite(cell.number))
 				result.push(
