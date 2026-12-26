@@ -191,6 +191,75 @@ export function joinProjectPages<T>(
 			const kind = cell.type;
 			if (typeof kind === "string") {
 				const payload = cell[kind];
+				if (kind === "rollup" || kind === "formula") {
+					const value = object(payload);
+					const kinds =
+						kind === "rollup"
+							? ["array", "date", "number"]
+							: ["boolean", "date", "number", "string"];
+					if (
+						typeof value.type !== "string" ||
+						!kinds.includes(value.type) ||
+						!Object.hasOwn(value, value.type)
+					)
+						prefixes.push("");
+				}
+				if (
+					kind === "array" &&
+					Array.isArray(payload) &&
+					payload.some((item) => typeof object(item).type !== "string")
+				)
+					prefixes.push("");
+				if (
+					kind === "relation" &&
+					Array.isArray(payload) &&
+					payload.some(
+						(item) =>
+							typeof object(item).id !== "string" ||
+							!String(object(item).id).trim(),
+					)
+				)
+					prefixes.push("");
+				if (
+					kind === "unique_id" &&
+					(!Number.isSafeInteger(object(payload).number) ||
+						(object(payload).prefix != null &&
+							typeof object(payload).prefix !== "string"))
+				)
+					prefixes.push("");
+				if (
+					kind === "date" &&
+					payload !== null &&
+					typeof object(payload).start !== "string"
+				)
+					prefixes.push("");
+				if (kind === "number" && payload !== null && !Number.isFinite(payload))
+					prefixes.push("");
+				if (
+					["checkbox", "boolean"].includes(kind) &&
+					typeof payload !== "boolean"
+				)
+					prefixes.push("");
+				if (
+					[
+						"created_time",
+						"last_edited_time",
+						"string",
+						"email",
+						"url",
+						"phone_number",
+					].includes(kind) &&
+					payload !== null &&
+					typeof payload !== "string"
+				)
+					prefixes.push("");
+				if (
+					["select", "status"].includes(kind) &&
+					payload !== null &&
+					typeof object(payload).name !== "string"
+				)
+					prefixes.push("");
+
 				const nullable = [
 					"select",
 					"status",

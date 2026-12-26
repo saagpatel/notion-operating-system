@@ -740,3 +740,31 @@ test("a last-resort title must be unique in both inventories", async () => {
 			true,
 		);
 });
+test("metadata alone never proves an empty rollup", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("a", "one", "Alpha")],
+	});
+	const a = page("1", "Alpha", "", "a"),
+		b = page("2", "Old");
+	for (const rollup of [
+		{ function: "show_original" },
+		{ type: "array" },
+		{ type: "array", array: [{}] },
+		{ type: "number", number: "bad" },
+		{ type: "array", array: [] },
+	]) {
+		Object.assign(b.properties, { "Project Key": { type: "rollup", rollup } });
+		for (const pages of [
+			[a, b],
+			[b, a],
+		]) {
+			const matches = joinProjectPages(pages, truth.lookup);
+			expect(matches[pages.indexOf(b)]?.state).toBe("unknown");
+			expect(matches[pages.indexOf(a)]?.state).toBe(
+				rollup.array?.length === 0 ? "matched" : "ambiguous",
+			);
+		}
+	}
+});
