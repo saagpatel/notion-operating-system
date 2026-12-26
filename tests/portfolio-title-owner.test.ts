@@ -1,5 +1,7 @@
 import { test, expect } from "vitest";
 import {
+	joinProjectPages,
+	indexIdentities,
 	pageIdentity,
 	recordHydratedTitle,
 } from "../src/portfolio-audit/portfolio-truth.js";
@@ -54,4 +56,47 @@ test("incomplete and disputed titles cannot be recorded", () => {
 	cell.has_more = false;
 	page.title = "other";
 	expect(() => recordHydratedTitle(page, cell)).toThrow();
+});
+
+test("a failed clone or missing entry cannot publish a partial registration", () => {
+	const { page, cell } = fixture();
+	delete cell.title[1];
+	page.title = "a".repeat(24);
+	expect(() => recordHydratedTitle(page, cell)).toThrow();
+	cell.title[1] = { plain_text: "a" };
+	page.title += "a";
+	Object.assign(cell, { bad: () => 0 });
+	expect(() => recordHydratedTitle(page, cell)).toThrow();
+	Reflect.deleteProperty(cell, "bad");
+	recordHydratedTitle(page, cell);
+	expect(pageIdentity(page)?.title).toBe(page.title);
+});
+test("a competing title disputes the keyed match in both property orders", () => {
+	const { page, cell } = fixture();
+	recordHydratedTitle(page, cell);
+	const extra = {
+		type: "title",
+		has_more: true,
+		title: [{ plain_text: "Other" }],
+	};
+	const keyed = {
+		...page,
+		id: "b".repeat(32),
+		properties: {
+			"Project Key": { type: "rich_text", rich_text: [{ plain_text: "key" }] },
+		},
+	};
+	const { lookup } = indexIdentities(
+		[{ key: "key", title: page.title }],
+		(x) => x,
+	);
+	expect(joinProjectPages([keyed], lookup)[0]?.state).toBe("matched");
+	for (const properties of [
+		{ Other: extra, Name: cell },
+		{ Name: cell, Other: extra },
+	]) {
+		expect(
+			joinProjectPages([{ ...page, properties }, keyed], lookup)[1]?.state,
+		).toBe("ambiguous");
+	}
 });
