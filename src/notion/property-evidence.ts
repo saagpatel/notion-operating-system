@@ -24,6 +24,21 @@ export function incompleteStatus(value: object) {
 	);
 }
 
+// The optional key or path can be absent. A present but unreadable cell
+// cannot be taken as evidence that the selector is empty.
+export function conflictingTextPayload(candidate: object | undefined) {
+	return (
+		markedPayload(candidate) ||
+		(candidate !== undefined &&
+			candidate !== null &&
+			Object.keys(candidate).some(
+				(k) =>
+					!["id", "type", "rich_text", "has_more", "request_status"].includes(
+						k,
+					),
+			))
+	);
+}
 export function markedPayload(value: unknown): boolean {
 	return (
 		(typeof value === "object" &&

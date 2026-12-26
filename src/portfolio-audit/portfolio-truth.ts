@@ -1,4 +1,4 @@
-import { markedPayload } from "../notion/property-evidence.js";
+import { conflictingTextPayload } from "../notion/property-evidence.js";
 import { pageProof, completeInventory } from "./project-page-proof.js";
 import { validReference } from "../notion/identity-fragment.js";
 import { losAngelesToday } from "../utils/date.js";
@@ -111,17 +111,7 @@ export function inlineSelector(
 ) {
 	const candidate = page.properties[name];
 	// Only a single rich-text value can prove presence or absence.
-	if (
-		candidate?.id === "title" ||
-		markedPayload(candidate) ||
-		(candidate &&
-			Object.keys(candidate).some(
-				(k) =>
-					!["id", "type", "rich_text", "has_more", "request_status"].includes(
-						k,
-					),
-			))
-	)
+	if (candidate?.id === "title" || conflictingTextPayload(candidate))
 		return { complete: false, text: "" };
 	if (
 		candidate?.id !== undefined &&
