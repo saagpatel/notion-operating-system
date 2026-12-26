@@ -114,6 +114,20 @@ function stableObject(raw: string) {
 		match[1]!.length > 63
 	)
 		return;
+	// Check decoded segments without ever rewriting the stored path.
+	let key: string;
+	try {
+		key = decodeURIComponent(match[3]!);
+	} catch {
+		return;
+	}
+	if (Buffer.byteLength(key, "utf8") > 1024 || key.includes("\0")) return;
+	let depth = 0;
+	for (const segment of key.split("/")) {
+		if (!segment || segment === ".") continue;
+		depth += segment === ".." ? -1 : 1;
+		if (depth < 0) return;
+	}
 	const fields = new Map<string, string>();
 	const remaining: string[] = [];
 	for (const pair of match[4]!.split("&")) {
@@ -166,7 +180,7 @@ function stableObject(raw: string) {
 		return;
 	const scope =
 		/^[A-Z0-9]{20}\/(\d{8})\/([a-z]{2}(?:-gov)?-[a-z]+-\d)\/s3\/aws4_request$/.exec(
-			get("Credential").replace(/%2F/g, "/"),
+			get("Credential").replace(/%2F/gi, "/"),
 		);
 	if (
 		!scope ||

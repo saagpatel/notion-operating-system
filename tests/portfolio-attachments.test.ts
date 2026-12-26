@@ -79,6 +79,20 @@ test("only signing metadata can vary on the same S3 key", () => {
 	});
 	const mixed = { ...file, file_upload: { id: "upload" } };
 	expect(stableAttachment(mixed)).toStrictEqual(mixed);
+	for (const key of [
+		"folder/../../report.pdf",
+		"folder/%2E%2E%2f../report.pdf",
+		"a".repeat(1025),
+	]) {
+		const invalid = hosted(key, "a");
+		expect(stableAttachment(invalid)).toStrictEqual(invalid);
+	}
+	const lower = (sig: string) => {
+		const entry = hosted("one", sig);
+		entry.file.url = entry.file.url.replaceAll("%2F", "%2f");
+		return entry;
+	};
+	expect(cells(lower("a"))).toEqual(cells(lower("b")));
 	const ordinary = {
 		type: "file",
 		file: {
