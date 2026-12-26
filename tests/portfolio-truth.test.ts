@@ -1,0 +1,413 @@
+import { homedir } from "node:os";
+import path from "node:path";
+import { describe, expect, test } from "vitest";
+import {
+	indexTruthProjects,
+	resolveTruthProject,
+} from "../src/portfolio-audit/portfolio-truth.js";
+
+function project(
+	key: string,
+	path: string,
+	title: string,
+	attention = "parked",
+	date?: string | null,
+) {
+	return {
+		identity: { project_key: key, path, display_name: title },
+		declared: { purpose: "Purpose " + key },
+		derived: {
+			attention_state: attention,
+			last_meaningful_activity_at: date,
+			stack: ["Rust"],
+		},
+	};
+}
+
+function page(id: string, title: string, path = "", key = "") {
+	const rich = (plain_text: string) => ({
+		type: "rich_text",
+		rich_text: [{ plain_text }],
+	});
+	return {
+		id,
+		title,
+		url: "",
+		properties: { "Local Path": rich(path), "Project Key": rich(key) },
+	};
+}
+
+const first = project(
+	"key-a",
+	"A-B",
+	"Twin",
+	"active-infra",
+	"2024-02-29T23:30:00-07:00",
+);
+const second = project("key-b", "AB", "Twin", "evidence-history", null);
+const third = project("key-c", "Third", "Only", "future-status");
+
+describe("portfolio identity", () => {
+	test("keeps every row, including invalid identities and conflicting stable IDs, in either order", () => {
+		const rows = [
+			first,
+			second,
+			third,
+			project("k", "d", "D"),
+			project("k", "e", "E"),
+			project("f", "ff", "F"),
+			project("g", "./ff", "G"),
+			null,
+			{},
+		];
+		for (const projects of [rows, [...rows].reverse()]) {
+			const index = indexTruthProjects({ projects });
+			expect(index.coverage).toEqual({
+				rows: 9,
+				usable: 3,
+				ambiguous: 4,
+				unknown: 2,
+				unknownActivity: 8,
+			});
+			expect(index.lookup({ title: "Twin" }).state).toBe("ambiguous");
+			expect(index.lookup({ key: "key-b" }).row?.identity.path).toBe("AB");
+			expect(index.lookup({ path: "./A-B/" }).row?.identity.project_key).toBe(
+				"key-a",
+			);
+			for (const selector of [
+				{ path: "d" },
+				{ title: "F" },
+				{ key: "k" },
+				{ path: "ff" },
+				{ key: "key-b", path: "A-B" },
+				{ path: "typo", title: "Only" },
+				{ key: "typo", title: "Only" },
+				{ path: "../Third", title: "Only" },
+				{ path: "third", title: "Only" },
+			])
+				expect(resolveTruthProject(index, selector).row).toBeUndefined();
+		}
+		expect(() => indexTruthProjects({ projects: [] })).toThrow(
+			/no project rows/,
+		);
+	});
+});
+
+test("retains competing titles, and invalid keys", () => {
+	const invalid = {
+		identity: { project_key: 42, path: "bad", display_name: "Bad" },
+	};
+	const truth = indexTruthProjects({
+		projects: [
+			invalid,
+			project("a", "new", "Alpha"),
+			project("b", "old", "Beta"),
+		],
+	});
+	expect(truth.lookup({ path: "bad" }).state).toBe("unknown");
+	expect(truth.lookup({ title: "Alpha", path: "old" }).state).toBe("unknown");
+	expect(
+		truth.lookup({ title: "Renamed", path: "old" }).row?.identity.project_key,
+	).toBe("b");
+	expect(
+		indexTruthProjects({
+			projects: [invalid, project("z", "bad", "Other")],
+		}).lookup({ key: "z" }).state,
+	).toBe("ambiguous");
+});
+
+test("reserves identity claims even when the claiming page is stale", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const moved = indexTruthProjects({
+		projects: [project("a", "new", "Alpha")],
+	});
+	const stale = page("a", "Alpha", "old", "a"),
+		newcomer = page("b", "Beta", "new");
+	for (const pages of [
+		[stale, newcomer],
+		[newcomer, stale],
+	])
+		expect(joinProjectPages(pages, moved.lookup).every((m) => !m.row)).toBe(
+			true,
+		);
+	const twins = [
+		project(" a ", "wrong", "Wrong"),
+		project("a", "new", "Alpha"),
+	];
+	for (const projects of [twins, [...twins].reverse()])
+		expect(indexTruthProjects({ projects }).coverage).toMatchObject({
+			ambiguous: 2,
+			usable: 0,
+		});
+});
+
+test("rejects duplicate targets before discarding the weaker claim", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const index = indexTruthProjects({
+		projects: [project("a", "new", "Alpha")],
+	});
+	const pages = [page("one", "Alpha"), page("two", "Renamed", "", "a")];
+	for (const order of [pages, [...pages].reverse()])
+		expect(joinProjectPages(order, index.lookup).map((m) => m.state)).toEqual([
+			"ambiguous",
+			"ambiguous",
+		]);
+	expect(joinProjectPages([pages[0]!], index.lookup)[0]?.state).toBe("matched");
+});
+
+test("never restores a disputed target by adding a page or repairing punctuation", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [
+			project("a", "lab/alpha", "Alpha"),
+			project("b", "beta", "Beta"),
+		],
+	});
+	for (const pages of [
+		[page("1", "Alpha"), page("2", "Alpha"), page("3", "Renamed", "", "a")],
+		[
+			page("1", "Alpha", "lab/alpha.", "a"),
+			page("2", "Other", "lab/alpha.", "stale"),
+		],
+		[page("1234-5678", "Alpha", "", "a"), page("12345678", "Beta", "", "b")],
+	]) {
+		for (const order of [pages, [...pages].reverse()])
+			expect(joinProjectPages(order, truth.lookup).every((m) => !m.row)).toBe(
+				true,
+			);
+	}
+});
+
+test("reserves independently corroborated old paths even with a stale key", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("a", "lab/alpha", "Alpha")],
+	});
+	const pages = [
+		page("1", "Alpha", "lab/alpha.", "stale"),
+		page("2", "Renamed", "lab/alpha"),
+	];
+	for (const order of [pages, [...pages].reverse()])
+		expect(joinProjectPages(order, truth.lookup).every((m) => !m.row)).toBe(
+			true,
+		);
+});
+
+test("an unresolved title-only page reserves every namesake, but verified keys can coexist", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [
+			first,
+			second,
+			{ identity: { path: "other", display_name: "Other" } },
+		],
+	});
+	const a = page("1", "Twin", "", "key-a"),
+		b = page("2", "Twin", "", "key-b"),
+		unknown = page("3", "Twin");
+	for (const order of [
+		[a, unknown],
+		[unknown, a],
+	])
+		expect(joinProjectPages(order, truth.lookup).every((m) => !m.row)).toBe(
+			true,
+		);
+	expect(
+		joinProjectPages([a, b], truth.lookup).map(
+			(m) => m.row?.identity.project_key,
+		),
+	).toEqual(["key-a", "key-b"]);
+	const partial = page("4", "Old");
+	Object.assign(partial.properties, {
+		"Project Key": {
+			type: "rollup",
+			rollup: { type: "incomplete", incomplete: {} },
+		},
+	});
+	expect(
+		joinProjectPages(
+			[partial, a, page("5", "Other", "other")],
+			truth.lookup,
+		).map((m) => m.state),
+	).toEqual(["unknown", "ambiguous", "matched"]);
+});
+test("blank selectors retain title claims and capped rollups are incomplete", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [first, second, project("extra", "elsewhere", "Other")],
+	});
+	const a = page("1", "Twin", "", "key-a");
+	const capped = page("2", "Old");
+	Object.assign(capped.properties, {
+		"Project Key": {
+			type: "rollup",
+			rollup: {
+				type: "array",
+				array: Array.from({ length: 25 }, (_, i) => ({
+					type: "formula",
+					formula: { string: String(i) },
+				})),
+			},
+		},
+	});
+	for (const disputed of [
+		page("3", "Twin", "", " "),
+		page("4", "Twin", " "),
+		capped,
+	]) {
+		for (const pair of [
+			[a, disputed],
+			[disputed, a],
+		]) {
+			const matches = joinProjectPages(
+				[...pair, page("5", "Other", "elsewhere")],
+				truth.lookup,
+			);
+			expect(matches.slice(0, 2).every((m) => !m.row)).toBe(true);
+			expect(matches[2]?.state).toBe(
+				disputed === capped ? "ambiguous" : "matched",
+			);
+		}
+	}
+});
+test("numeric claims can veto but never receive authority", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [
+			project("42", "one", "Alpha"),
+			project("other", "other", "Other"),
+		],
+	});
+	const a = page("1", "Alpha", "one");
+	const formula = page("2", "Old");
+	Object.assign(formula.properties, {
+		"Project Key": { type: "formula", formula: { type: "number", number: 42 } },
+	});
+	for (const pair of [
+		[a, formula],
+		[formula, a],
+	]) {
+		const matches = joinProjectPages(
+			[...pair, page("3", "Other", "other")],
+			truth.lookup,
+		);
+		expect(matches.slice(0, 2).every((m) => !m.row)).toBe(true);
+		expect(matches[2]?.state).toBe("matched");
+	}
+});
+test("capped nested lists and people cannot rule out a competing selector", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({ projects: [first] });
+	const a = page("1", "Twin", "A-B");
+	const people = {
+		type: "people",
+		people: Array.from({ length: 25 }, (_, i) => ({ name: "other-" + i })),
+	};
+	for (const field of [
+		people,
+		{ type: "rollup", rollup: { type: "array", array: [people] } },
+	]) {
+		for (const column of ["Project Key", "Local Path"]) {
+			const other = page("2", "Old");
+			Object.assign(other.properties, { [column]: field });
+			for (const pair of [
+				[a, other],
+				[other, a],
+			])
+				expect(joinProjectPages(pair, truth.lookup).every((m) => !m.row)).toBe(
+					true,
+				);
+		}
+	}
+});
+test("reserve displayed unique IDs and individual complete multi-select options", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("OPS-42", "one", "Alpha"), project("42", "two", "Beta")],
+	});
+	const a = page("1", "Alpha", "one"),
+		b = page("2", "Beta", "two"),
+		other = page("3", "Old");
+	for (const [field, expected] of [
+		[
+			{ type: "unique_id", unique_id: { prefix: "OPS", number: 42 } },
+			["ambiguous", "matched"],
+		],
+		[
+			{ type: "unique_id", unique_id: { prefix: null, number: 42 } },
+			["matched", "ambiguous"],
+		],
+		[
+			{
+				type: "multi_select",
+				multi_select: Array.from({ length: 25 }, (_, i) => ({
+					name: i === 0 ? "OPS-42" : "other-" + i,
+				})),
+			},
+			["ambiguous", "matched"],
+		],
+	] as const) {
+		Object.assign(other.properties, { "Project Key": field });
+		for (const pages of [
+			[a, b, other],
+			[other, a, b],
+		]) {
+			const matches = joinProjectPages(pages, truth.lookup);
+			expect([
+				matches[pages.indexOf(a)]?.state,
+				matches[pages.indexOf(b)]?.state,
+			]).toEqual(expected);
+		}
+	}
+});
+test("renamed titles, whitespace at truncation and unsupported selector values reserve claims", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [
+			project("team-alpha", "a", "Alpha"),
+			project("beta", "b", "Beta"),
+		],
+	});
+	const a = page("1", "New Alpha", "", "team-alpha"),
+		b = page("2", "Beta", "b");
+	const capped = page("4", "Old");
+	Object.assign(capped.properties, {
+		"Project Key": {
+			type: "rich_text",
+			rich_text: Array.from({ length: 25 }, (_, i) => ({
+				plain_text: i === 0 ? "team-alpha " : "",
+			})),
+		},
+	});
+	for (const column of ["Project Key", "Local Path"]) {
+		const unsupported = page("5", "Old");
+		Object.assign(unsupported.properties, {
+			[column]: {
+				type: "rollup",
+				rollup: { type: "unsupported", unsupported: {} },
+			},
+		});
+		for (const claim of [page("3", "New Alpha"), capped, unsupported]) {
+			for (const pair of [
+				[claim, a],
+				[a, claim],
+			]) {
+				const matches = joinProjectPages([...pair, b], truth.lookup);
+				expect(matches.slice(0, 2).every((m) => !m.row)).toBe(true);
+				expect(matches[2]?.state).toBe(
+					claim === unsupported ? "ambiguous" : "matched",
+				);
+			}
+		}
+	}
+});
