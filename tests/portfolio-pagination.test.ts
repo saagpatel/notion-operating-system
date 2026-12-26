@@ -1877,6 +1877,22 @@ test("property IDs must be unique in each response as well as in the schema", as
 	expect((await read(true))[0]?.properties["Project Key"]?.type).toBe(
 		"missing",
 	);
+	request.mockResolvedValueOnce({
+		results: [
+			{
+				...page,
+				properties: {
+					Name: page.properties.Name,
+					"Local Path": page.properties.Other,
+					"Project Key": key,
+				},
+			},
+		],
+		has_more: false,
+	});
+	expect((await read(true))[0]?.properties["Project Key"]?.type).toBe(
+		"missing",
+	);
 	page.properties.Other.id = "title";
 	await expect(read(true)).rejects.toThrow(/schema/);
 });

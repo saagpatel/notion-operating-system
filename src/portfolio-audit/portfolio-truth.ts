@@ -101,15 +101,21 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 		!uniqueTitle(page, cell, name) ||
 		"unsupported" in cell ||
 		"incomplete" in cell ||
-		!Array.isArray(cell.title) ||
-		cell.title.some(
-			(item) => typeof item?.plain_text !== "string" || !validReference(item),
-		) ||
-		cell.title.map((item) => item.plain_text).join("") !== page.title
+		!Array.isArray(cell.title)
 	)
 		throw new Error("Invalid hydrated title evidence");
+	let label = "";
+	for (const item of cell.title) {
+		if (typeof item?.plain_text !== "string" || !validReference(item))
+			throw new Error("Invalid hydrated fragment");
+		label += item.plain_text;
+	}
+	if (label !== page.title) throw new Error("Invalid hydrated title label");
+	const snapshot = structuredClone(cell);
+	if (!isDeepStrictEqual(snapshot, cell))
+		throw new Error("Invalid hydrated snapshot");
+	hydratedTitles.set(cell, { owner, name, snapshot });
 	hydratedPages.set(page, cell);
-	hydratedTitles.set(cell, { owner, name, snapshot: structuredClone(cell) });
 }
 function partialTitle(page: DataSourcePageRef): string | undefined {
 	const original = hydratedPages.get(page);
@@ -124,8 +130,15 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 				cell.title?.map((item) => item.plain_text).join("") !== page.title
 			)
 				return "";
-			continue;
+			return undefined;
 		}
+	}
+	if (
+		Object.values(page.properties).filter((cell) => cell?.type === "title")
+			.length > 1
+	)
+		return "";
+	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title") continue;
 		if (
 			!Array.isArray(cell.title) ||

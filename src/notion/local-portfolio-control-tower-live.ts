@@ -505,13 +505,14 @@ export async function fetchAllPages(
 		}
 
 		if (options.exactProjectIdentity) {
-			for (const name of ["Local Path", "Project Key"] as const) {
-				if (!columns.has(name)) continue;
-				for (const page of pages) {
+			for (const page of pages) {
+				const original = page.properties;
+				for (const name of ["Local Path", "Project Key"] as const) {
+					if (!columns.has(name)) continue;
 					if (Object.hasOwn(page.properties, name)) {
 						if (
 							Object.hasOwn(schema!.properties, name) &&
-							matchesColumn(page.properties, name, page.properties[name])
+							matchesColumn(original, name, original[name])
 						)
 							continue;
 						if (!options.retainPartialSelectors)
