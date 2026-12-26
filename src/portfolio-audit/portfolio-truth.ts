@@ -137,6 +137,7 @@ function hasHydration(page: PageView) {
 	return (
 		marked(page) ||
 		seenHydration.has(page) ||
+		seenHydration.has(page.properties) ||
 		requiredTitle in page ||
 		requiredTitle in page.properties ||
 		hydratedPages.has(page) ||
@@ -192,7 +193,10 @@ function intact(page: PageView) {
 	// Even if a frozen wrapper refuses its marker, the verified title cannot
 	// subsequently be swapped out of its mutable bag.
 	for (const [name, value] of Object.entries(page.properties)) {
-		if (!hydratedTitles.has(value)) continue;
+		const record = hydratedTitles.get(value);
+		if (record || selectorOwners.has(value) || marked(value))
+			seenHydration.add(page.properties);
+		if (record?.name !== name) continue;
 		try {
 			bindTitle(page.properties, name, value);
 		} catch {

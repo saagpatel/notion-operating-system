@@ -594,3 +594,40 @@ test("a frozen bag cannot prevent a mutable wrapper from retaining verification"
 	for (const copy of [{ ...wrapper }, structuredClone(wrapper)])
 		expect(pageIdentity(copy)).toBeUndefined();
 });
+test("a borrowed selector taints the shared bag even on a frozen recipient", async () => {
+	const { page, cell } = fixture();
+	const borrowed = { type: "rich_text", rich_text: [{ plain_text: "old" }] };
+	Object.assign(page.properties, { "Project Key": borrowed });
+	await recordHydratedTitle(page, cell);
+	const target = Object.freeze({
+		id: "b".repeat(32),
+		title: "Short",
+		url: "",
+		properties: {
+			Name: { type: "title", title: [{ plain_text: "Short" }] },
+			"Project Key": borrowed,
+		},
+	});
+	expect(pageIdentity(target)).toBeUndefined();
+	target.properties["Project Key"] = {
+		type: "rich_text",
+		rich_text: [{ plain_text: "foreign" }],
+	};
+	const copy = { ...target };
+	expect(selectorText(copy, "Project Key").complete).toBe(false);
+	const { lookup } = indexIdentities(
+		[{ title: "Short", key: "foreign", path: "demo" }],
+		(x) => x,
+	);
+	const result = joinProjectPages([copy], lookup);
+	expect(result).toHaveLength(1);
+	expect(result[0]?.state).not.toBe("matched");
+});
+test("a temporary title alias can be removed after rejection", async () => {
+	const { page, cell } = fixture();
+	await recordHydratedTitle(page, cell);
+	Object.assign(page.properties, { Alias: cell });
+	expect(pageIdentity(page)).toBeUndefined();
+	expect(Reflect.deleteProperty(page.properties, "Alias")).toBe(true);
+	expect(pageIdentity(page)?.title).toBe(page.title);
+});
