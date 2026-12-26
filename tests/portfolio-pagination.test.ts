@@ -1961,3 +1961,24 @@ test("property IDs must be unique in each response as well as in the schema", as
 	page.properties.Other.id = "title";
 	await expect(read(true)).rejects.toThrow(/schema/);
 });
+test("conflicting title declarations stop enumeration before a query", async () => {
+	const request = vi.fn();
+	await expect(
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			projectSchema.id,
+			"Name",
+			{
+				exactProjectIdentity: true,
+				projectSchema: {
+					...projectSchema,
+					properties: {
+						...projectSchema.properties,
+						Alias: { id: "other", type: "title" },
+					},
+				},
+			},
+		),
+	).rejects.toThrow(/project schema/);
+	expect(request).not.toHaveBeenCalled();
+});

@@ -1,3 +1,4 @@
+import { singleTitle } from "./project-title-schema.js";
 import {
 	cappedReference,
 	recordHydratedTitle,
@@ -133,16 +134,6 @@ export function consumeCompletedTitle(
 ) {
 	return pendingTitles.get(page) === cell && pendingTitles.delete(page);
 }
-function singleTitle(
-	properties: Record<string, unknown> | undefined,
-	name: string,
-) {
-	const titles = Object.entries(properties ?? {}).filter(
-		([, value]) => (value as { type?: unknown } | null)?.type === "title",
-	);
-	return titles.length === 1 && titles[0]?.[0] === name;
-}
-
 export async function fetchAllPages(
 	client: Client | DirectNotionClient,
 	dataSourceId: string,
@@ -161,6 +152,7 @@ export async function fetchAllPages(
 	if (
 		options.exactProjectIdentity &&
 		(!schema ||
+			!singleTitle(schema.properties, titlePropertyName) ||
 			normalizeNotionId(schema.id) !== normalizeNotionId(dataSourceId) ||
 			schema.properties?.[titlePropertyName]?.type !== "title" ||
 			typeof schema.properties[titlePropertyName]?.id !== "string" ||

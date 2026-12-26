@@ -148,6 +148,18 @@ function intact(page: PageView) {
 		marker(page) ??
 		hydratedProperties.get(page.properties) ??
 		(cells.length === 1 ? cell : null);
+	// Clones drop the private symbol and object identity. Carry the need for
+	// verification on every accepted wrapper, including selector-only views.
+	try {
+		Object.defineProperty(page, needsProof, {
+			value: true,
+			enumerable: true,
+			configurable: false,
+			writable: false,
+		});
+	} catch {
+		return false;
+	}
 	if (!retainRequirement(page, required ?? null)) return false;
 	if (requiredTitle in page.properties && marker(page.properties) !== cell)
 		return false;
