@@ -34,7 +34,8 @@ test("health payload preserves complete Unicode text and bounds extreme input", 
 		expect(
 			rich_text.every(
 				(item) =>
-					item.text.content.length <= 2000 && item.text.content.isWellFormed(),
+					item.text.content.length <= 2000 &&
+					Buffer.from(item.text.content).toString() === item.text.content,
 			),
 		).toBe(true);
 		const payload = rich_text.map((item) => item.text.content).join("");

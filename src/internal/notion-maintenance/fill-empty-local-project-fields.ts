@@ -346,7 +346,7 @@ export function healthProperties(
 	for (const point of text) {
 		if (part.length + point.length > 2000) {
 			chunks.push(part);
-			if (chunks.length === 99) {
+			if (chunks.length === 19) {
 				part = "…";
 				break;
 			}
