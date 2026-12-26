@@ -1,5 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
-import { validReference } from "../notion/identity-fragment.js";
+import {
+	normalizedReferenceId,
+	validReference,
+} from "../notion/identity-fragment.js";
 import { losAngelesToday } from "../utils/date.js";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -39,7 +42,11 @@ export function projectPath(value: string): string {
 // The ordinary reader trims the flattened title. Recover its exact
 // spelling from a complete property without aliasing padded names.
 function exactPage(page: DataSourcePageRef): DataSourcePageRef {
-	if (hydratedPages.has(page)) return page;
+	if (
+		hydratedPages.has(page) ||
+		Object.values(page.properties).some((cell) => hydratedTitles.has(cell))
+	)
+		return page;
 	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title" || !Array.isArray(cell.title)) continue;
 		if (cell.title.some((item) => typeof item?.plain_text !== "string"))
@@ -62,31 +69,59 @@ export function cappedReference(item?: {
 }
 // Only the property reader can establish completeness beyond the inline cap.
 // Bind that evidence to this cell and invalidate it if its content changes.
-const hydratedTitles = new WeakMap<object, unknown>();
-const hydratedPages = new WeakMap<DataSourcePageRef, object>();
-export function recordHydratedTitle(
-	page: DataSourcePageRef,
-	cell: DataSourcePageRef["properties"][string],
-) {
+type TitleCell = DataSourcePageRef["properties"][string];
+const hydratedTitles = new WeakMap<
+	object,
+	{ owner: string; name: string; snapshot: TitleCell }
+>();
+const hydratedPages = new WeakMap<DataSourcePageRef, TitleCell>();
+function uniqueTitle(page: DataSourcePageRef, cell: TitleCell, name: string) {
+	return (
+		Object.hasOwn(page.properties, name) &&
+		page.properties[name] === cell &&
+		Object.values(page.properties).filter(
+			(other) => other?.type === "title" || other?.id === cell.id,
+		).length === 1
+	);
+}
+// Called after the property reader verifies the complete fragment sequence.
+export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
+	const owner = normalizedReferenceId(page.id);
+	const name = Object.keys(page.properties).find(
+		(key) => page.properties[key] === cell,
+	);
+	if (
+		!owner ||
+		!name ||
+		hydratedPages.has(page) ||
+		hydratedTitles.has(cell) ||
+		cell.type !== "title" ||
+		!cell.id?.trim() ||
+		cell.has_more !== false ||
+		!uniqueTitle(page, cell, name) ||
+		"unsupported" in cell ||
+		"incomplete" in cell ||
+		!Array.isArray(cell.title) ||
+		cell.title.some(
+			(item) => typeof item?.plain_text !== "string" || !validReference(item),
+		) ||
+		cell.title.map((item) => item.plain_text).join("") !== page.title
+	)
+		throw new Error("Invalid hydrated title evidence");
 	hydratedPages.set(page, cell);
-	hydratedTitles.set(cell, structuredClone(cell));
+	hydratedTitles.set(cell, { owner, name, snapshot: structuredClone(cell) });
 }
 function partialTitle(page: DataSourcePageRef): string | undefined {
 	const original = hydratedPages.get(page);
-	if (
-		original &&
-		!Object.values(page.properties).includes(
-			original as DataSourcePageRef["properties"][string],
-		)
-	)
-		return "";
+	if (original && !Object.values(page.properties).includes(original)) return "";
 	for (const cell of Object.values(page.properties)) {
-		if (hydratedTitles.has(cell)) {
+		const record = hydratedTitles.get(cell);
+		if (record) {
 			if (
-				!isDeepStrictEqual(hydratedTitles.get(cell), cell) ||
-				cell.has_more !== false ||
-				!Array.isArray(cell.title) ||
-				cell.title.map((item) => item.plain_text).join("") !== page.title
+				record.owner !== normalizedReferenceId(page.id) ||
+				!uniqueTitle(page, cell, record.name) ||
+				!isDeepStrictEqual(record.snapshot, cell) ||
+				cell.title?.map((item) => item.plain_text).join("") !== page.title
 			)
 				return "";
 			continue;

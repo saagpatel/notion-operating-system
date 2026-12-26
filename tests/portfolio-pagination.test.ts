@@ -1842,3 +1842,41 @@ test("schema cannot assign a single property to two selectors", async () => {
 		).rejects.toThrow(/duplicate/);
 	expect(request).not.toHaveBeenCalled();
 });
+
+test("property IDs must be unique in each response as well as in the schema", async () => {
+	const key = {
+		type: "rich_text",
+		id: "Project Key",
+		rich_text: [{ plain_text: "alpha" }],
+	};
+	const page = {
+		parent: { data_source_id: projectSchema.id },
+		id: "1".repeat(32),
+		archived: false,
+		properties: {
+			Name: { type: "title", id: "title", title: [] },
+			"Project Key": key,
+			Other: { ...key, rich_text: [{ plain_text: "beta" }] },
+		},
+	};
+	const request = vi
+		.fn()
+		.mockResolvedValue({ results: [page], has_more: false });
+	const read = (retainPartialSelectors: boolean) =>
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			projectSchema.id,
+			"Name",
+			{
+				projectSchema: withColumns("Project Key"),
+				exactProjectIdentity: true,
+				retainPartialSelectors,
+			},
+		);
+	await expect(read(false)).rejects.toThrow(/schema/);
+	expect((await read(true))[0]?.properties["Project Key"]?.type).toBe(
+		"missing",
+	);
+	page.properties.Other.id = "title";
+	await expect(read(true)).rejects.toThrow(/schema/);
+});
