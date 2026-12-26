@@ -6,6 +6,7 @@ import {
 	buildProjectSnapshot,
 	runExportProjectSnapshotCommand,
 } from "../src/notion/export-project-snapshot.js";
+const schemaInput = vi.hoisted(() => vi.fn());
 const schemaDrift = vi.hoisted(() => ({ omit: false, relation: "sessions" }));
 const revision = vi.hoisted(() => vi.fn());
 const getSessions = vi.hoisted(() => vi.fn());
@@ -30,7 +31,7 @@ vi.mock("../src/notion/runtime-generation.js", () => ({
 vi.mock("../src/notion/direct-notion-client.js", () => ({
 	DirectNotionClient: class {
 		async retrieveDataSource(id: string) {
-			return {
+			const schema = {
 				id,
 				properties: {
 					"Build Sessions": { id: "sessions", type: "relation" },
@@ -64,6 +65,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				},
 				titlePropertyName: "Name",
 			};
+			return schemaInput(schema) ?? schema;
 		}
 		retrieveSessionIds = getSessions;
 		retrieveRollupCount = aggregate;
@@ -753,6 +755,47 @@ test("export preserves pages and withholds disputed attention even with incomple
 				expect(await readFile(output)).toEqual(previousCount);
 			}
 		}
+		const actual = await vi.importActual<
+			typeof import("../src/notion/direct-notion-client.js")
+		>("../src/notion/direct-notion-client.js");
+		for (const key of ["incomplete", "unsupported"]) {
+			for (const nested of [false, true]) {
+				schemaInput.mockImplementationOnce((schema) => {
+					const prop = schema.properties["Build Session Count"];
+					(nested ? prop.rollup : prop)[key] = {};
+					const client = Object.create(actual.DirectNotionClient.prototype);
+					Object.assign(client, {
+						http: { requestJson: vi.fn().mockResolvedValue(schema) },
+					});
+					return client.retrieveDataSource(schema.id);
+				});
+				await expect(run()).rejects.toThrow(/snapshot column|count relation/);
+				expect(await readFile(output)).toEqual(previousCount);
+			}
+			for (const prop of [
+				{
+					"Current State": {
+						id: "state",
+						type: "select",
+						select: { name: "Paused", [key]: {} },
+					},
+				},
+				{
+					"Last Active": {
+						id: "field-6",
+						type: "date",
+						date: { start: "2026-07-12", [key]: {} },
+					},
+				},
+			]) {
+				query.mockResolvedValueOnce({
+					results: [page(1, "team-alpha", prop)],
+					has_more: false,
+				});
+				await expect(run()).rejects.toThrow(/snapshot field/);
+				expect(await readFile(output)).toEqual(previousCount);
+			}
+		}
 		const short = counted({ type: "number", number: 2, function: "count" });
 		short.properties["Build Sessions"] = sessions(1, true);
 		query.mockResolvedValueOnce({ results: [short], has_more: false });
@@ -926,6 +969,43 @@ test("export preserves pages and withholds disputed attention even with incomple
 		query.mockResolvedValueOnce({ results: [auxiliary], has_more: false });
 		await run();
 		expect(JSON.parse(await readFile(output, "utf8")).project_count).toBe(1);
+		const changedAuxiliary = page(1, "team-alpha", {
+			"Related Research Count": {
+				id: "aux0",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 31 },
+			},
+		});
+		for (const changed of [
+			changedAuxiliary,
+			{
+				...changedAuxiliary,
+				properties: {
+					...changedAuxiliary.properties,
+					"Build Sessions": sessions(1),
+					"Build Session Count": {
+						id: "count",
+						type: "rollup",
+						rollup: { function: "count", type: "number", number: 1 },
+					},
+				},
+			},
+		]) {
+			query
+				.mockResolvedValueOnce({
+					results: [auxiliary],
+					has_more: true,
+					next_cursor: "again",
+				})
+				.mockResolvedValueOnce({ results: [other], has_more: false })
+				.mockResolvedValueOnce({ results: [changed, other], has_more: false });
+			if (changed === changedAuxiliary) await run();
+			else {
+				const bytes = await readFile(output);
+				await expect(run()).rejects.toThrow(/changed during pagination/);
+				expect(await readFile(output)).toEqual(bytes);
+			}
+		}
 		const zoned = (time_zone: string) =>
 			page(1, "team-alpha", {
 				"Last Active": {

@@ -1,4 +1,9 @@
-import { marked, incompleteEnvelope } from "./property-evidence.js";
+import {
+	marked,
+	incompleteEnvelope,
+	markers,
+	markedPayload,
+} from "./property-evidence.js";
 import { isDeepStrictEqual } from "node:util";
 import {
 	type IdentityFragment,
@@ -584,12 +589,14 @@ function mapPropertySchema(
 	},
 ): PropertySchema {
 	return {
+		...markers(property),
 		id: property.id,
 		name: property.name ?? name,
 		type: property.type,
 		...(property.type === "rollup" && property.rollup
 			? {
 					rollup: {
+						...markers(property.rollup),
 						relation_property_id: property.rollup.relation_property_id,
 						function: property.rollup.function,
 					},
@@ -955,7 +962,7 @@ export class PageIdentityReader {
 			for (const raw of response.results) {
 				if (
 					!raw ||
-					marked(raw[field]) ||
+					markedPayload(raw[field]) ||
 					raw.type !== field ||
 					(field === "title" ? "rich_text" : "title") in raw ||
 					"unsupported" in raw ||

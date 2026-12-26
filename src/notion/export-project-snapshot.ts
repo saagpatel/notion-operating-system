@@ -28,7 +28,7 @@ import {
 	fetchProjectInventory,
 	snapshotPages,
 	type DataSourcePageRef,
-	toControlTowerProjectRecord,
+	snapshotRecord,
 } from "./local-portfolio-control-tower-live.js";
 import {
 	DEFAULT_PORTFOLIO_GENERATION_ROOT,
@@ -195,11 +195,7 @@ export function buildProjectSnapshot(request: {
 	};
 	const generatedAt = input.generatedAt ?? new Date().toISOString();
 	const projects = input.pages.map((page) =>
-		applyDerivedSignals(
-			toControlTowerProjectRecord(page),
-			input.config,
-			input.today,
-		),
+		applyDerivedSignals(snapshotRecord(page), input.config, input.today),
 	);
 	const authority = input.attentionAuthority;
 	const matches =

@@ -17,3 +17,18 @@ export function incompleteEnvelope(value: unknown) {
 			status.incomplete_reason != null)
 	);
 }
+
+export function markedPayload(value: unknown): boolean {
+	return (
+		marked(value) ||
+		(value !== null &&
+			typeof value === "object" &&
+			Object.values(value).some(markedPayload))
+	);
+}
+export function markers(value: object) {
+	return {
+		...("unsupported" in value ? { unsupported: true } : {}),
+		...("incomplete" in value ? { incomplete: true } : {}),
+	};
+}

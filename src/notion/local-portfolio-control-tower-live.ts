@@ -1,4 +1,8 @@
-import { incompleteEnvelope, marked } from "./property-evidence.js";
+import {
+	incompleteEnvelope,
+	marked,
+	markedPayload,
+} from "./property-evidence.js";
 import { snapshotRevision } from "./snapshot-revision.js";
 import { registerProjectPage } from "../portfolio-audit/project-page-proof.js";
 import { singleTitle } from "./project-title-schema.js";
@@ -289,24 +293,14 @@ export async function fetchAllPages(
 	if (options.snapshotOnly) {
 		if (incompleteEnvelope(schema))
 			throw new Error("Incomplete project schema");
-		for (const [name, type] of Object.entries({
-			"Build Session Count": "rollup",
-			"Build Sessions": "relation",
-			"Needs Review": "checkbox",
-			"Current State": "select",
-			"Portfolio Call": "select",
-			Category: "select",
-			"Ship Readiness": "select",
-			"Runs Locally": "select",
-			"Setup Friction": "select",
-			"Last Active": "date",
-			"Last Build Session Date": "date",
-			"Biggest Blocker": "rich_text",
-		})) {
+		for (const field of [titlePropertyName, "Project Key", "Local Path"])
+			if (markedPayload(schema?.properties[field]))
+				throw new Error("Incomplete snapshot identity column");
+		for (const [name, type] of Object.entries(snapshotColumns)) {
 			const column = schema?.properties[name];
 			if (
 				!column?.id ||
-				marked(column) ||
+				markedPayload(column) ||
 				(column.type !== type &&
 					!(type === "select" && column.type === "status"))
 			)
@@ -324,6 +318,9 @@ export async function fetchAllPages(
 	function verifySnapshotFields(input: unknown) {
 		if (!options.snapshotOnly) return;
 		const bag = input as Record<string, NotionPageProperty> | undefined;
+		for (const name of [titlePropertyName, "Project Key", "Local Path"])
+			if (markedPayload(bag?.[name]))
+				throw new Error("Unverified snapshot identity field");
 		// Auxiliary research, skill and tool counts do not enter snapshot signals.
 		{
 			const name = "Build Session Count";
@@ -365,6 +362,7 @@ export async function fetchAllPages(
 			const cell = bag?.[name];
 			const fail = () => new Error("Unverified snapshot field: " + name);
 			if (
+				markedPayload(cell) ||
 				!cell ||
 				!matchesColumn(bag, name, cell) ||
 				"unsupported" in cell ||
@@ -423,9 +421,7 @@ export async function fetchAllPages(
 		return {
 			title: page.title,
 			fragments: titles.get(page),
-			exported: options.snapshotOnly
-				? toControlTowerProjectRecord(page)
-				: undefined,
+			exported: options.snapshotOnly ? snapshotRecord(page) : undefined,
 			key: selectorEvidence(page, "Project Key"),
 			path: selectorEvidence(page, "Local Path"),
 			edited: page.lastEditedTime,
@@ -788,7 +784,7 @@ export async function fetchAllPages(
 					)
 						throw new Error("Project changed during blocker hydration");
 					const projected = (properties: unknown) =>
-						toControlTowerProjectRecord({
+						snapshotRecord({
 							id: page.id,
 							url: "",
 							title: "",
@@ -1083,6 +1079,28 @@ export async function hydrateCompleteRelationProperties(
 	);
 }
 
+const snapshotColumns = {
+	"Build Session Count": "rollup",
+	"Build Sessions": "relation",
+	"Needs Review": "checkbox",
+	"Current State": "select",
+	"Portfolio Call": "select",
+	Category: "select",
+	"Ship Readiness": "select",
+	"Runs Locally": "select",
+	"Setup Friction": "select",
+	"Last Active": "date",
+	"Last Build Session Date": "date",
+	"Biggest Blocker": "rich_text",
+};
+export function snapshotRecord(page: DataSourcePageRef) {
+	const properties = Object.fromEntries(
+		Object.entries(page.properties).filter(([name]) =>
+			Object.hasOwn(snapshotColumns, name),
+		),
+	);
+	return toControlTowerProjectRecord({ ...page, properties });
+}
 export function toControlTowerProjectRecord(
 	page: DataSourcePageRef,
 ): ControlTowerProjectRecord {
