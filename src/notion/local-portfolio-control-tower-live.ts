@@ -376,6 +376,16 @@ export async function fetchAllPages(
 				)
 					throw new Error("Invalid project page id");
 				const anonymousRow = options.exactProjectIdentity && !raw.id?.trim();
+				const originalSelectors = options.snapshotOnly
+					? structuredClone(
+							["Project Key", "Local Path", titlePropertyName].map(
+								(name) =>
+									(raw.properties as Record<string, unknown> | undefined)?.[
+										name
+									],
+							),
+						)
+					: undefined;
 				const original =
 					options.snapshotOnly && anonymousRow
 						? structuredClone(raw)
@@ -584,14 +594,7 @@ export async function fetchAllPages(
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [
 						original,
-						options.snapshotOnly
-							? ["Project Key", "Local Path", titlePropertyName].map(
-									(name) =>
-										(raw.properties as Record<string, unknown> | undefined)?.[
-											name
-										],
-								)
-							: undefined,
+						originalSelectors,
 						preview,
 						verified,
 						...(["Project Key", "Local Path"] as const).map((name) => [
