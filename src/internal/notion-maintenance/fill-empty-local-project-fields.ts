@@ -200,6 +200,7 @@ async function main(): Promise<void> {
 			workspaceIds.getDataSource("localProjects"),
 			"Name",
 			await api.retrieveDataSource(workspaceIds.getDataSource("localProjects")),
+			true,
 		),
 		fetchAllPages(sdk, config.relatedDataSources.buildLogId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.researchId, "Title"),
@@ -350,6 +351,21 @@ export function linkedBuildPlan(
 		? { pageId: page.id, title: page.title, properties, updatedFields }
 		: null;
 }
+export function healthProperties(
+	current: string,
+	row: Pick<ProjectIntelligenceRow, "projectHealthNotes"> | undefined,
+	fallback: string,
+) {
+	const properties: Record<string, unknown> = {};
+	fillRichText(
+		properties,
+		[],
+		"Project Health Notes",
+		current,
+		firstNonEmpty(row?.projectHealthNotes, fallback),
+	);
+	return properties;
+}
 function buildFieldPlan(
 	page: DataSourcePageRef,
 	registryProperties: Record<string, unknown>,
@@ -471,13 +487,13 @@ function buildFieldPlan(
 		live.biggestBlocker,
 		intelligence?.biggestBlocker || deriveBlocker(live),
 	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Project Health Notes",
+	const health = healthProperties(
 		live.projectHealthNotes,
+		intelligence,
 		deriveProjectHealthNotes(live, intelligence),
 	);
+	Object.assign(properties, health);
+	updatedFields.push(...Object.keys(health));
 	fillRichText(
 		properties,
 		updatedFields,

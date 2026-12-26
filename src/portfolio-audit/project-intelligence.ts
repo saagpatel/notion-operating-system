@@ -231,15 +231,21 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 		inventory.map((item) => [normalizeKey(item.projectName), item] as const),
 	);
 	const detailByPath = sources.detailEntriesByPath;
+	const titleCounts = new Map<string, number>();
+	for (const item of inventory) {
+		const key = normalizeKey(item.projectName);
+		titleCounts.set(key, (titleCounts.get(key) ?? 0) + 1);
+	}
 
 	const projects = await Promise.all(
 		inventory.map(async (project) => {
-			const workbookRow = sources.workbookRows.get(
-				normalizeKey(project.projectName),
-			);
+			const label = normalizeKey(project.projectName);
+			const unique = label !== "" && titleCounts.get(label) === 1;
+			const workbookRow = unique ? sources.workbookRows.get(label) : undefined;
+			const named = unique ? sources.detailEntries.get(label) : undefined;
 			const detail =
 				detailByPath.get(normalizePathKey(project.relativePath)) ??
-				sources.detailEntries.get(normalizeKey(project.projectName));
+				(!named?.relativePath ? named : undefined);
 			const match = resolveTruthProject(sources.truth, {
 				path: project.relativePath,
 			});
@@ -712,8 +718,8 @@ function buildProjectRow(input: {
 		extractRiskHints(detail?.operational),
 	]);
 	const projectHealthNotes = compactText([
-		canonicalNotes,
 		registry?.notes,
+		canonicalNotes,
 		detail?.codeQuality,
 		detail?.operational,
 		signals.claudeCurrentPhase
@@ -828,6 +834,7 @@ async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
 	headerValues.forEach((header, index) => headerIndex.set(header, index + 1));
 
 	const rows = new Map<string, WorkbookRow>();
+	const seen = new Set<string>();
 	for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
 		const row = worksheet.getRow(rowIndex);
 		const projectName = String(
@@ -842,7 +849,12 @@ async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
 				String(row.getCell(headerIndex.get(column) ?? 1).value ?? "").trim(),
 			]),
 		) as WorkbookRow;
-		rows.set(normalizeKey(projectName), record);
+		const key = normalizeKey(projectName);
+		if (seen.has(key)) rows.delete(key);
+		else {
+			seen.add(key);
+			rows.set(key, record);
+		}
 	}
 
 	return rows;
@@ -1037,6 +1049,8 @@ function parseDetailSections(reportText: string): {
 	byPath: Map<string, DetailEntry>;
 } {
 	const lines = reportText.split("\n");
+	const seenNames = new Set<string>(),
+		seenPaths = new Set<string>();
 	const byName = new Map<string, DetailEntry>();
 	const byPath = new Map<string, DetailEntry>();
 	let currentSection = "";
@@ -1052,9 +1066,19 @@ function parseDetailSections(reportText: string): {
 			currentHeading,
 			buffer.join("\n").trim(),
 		);
-		byName.set(normalizeKey(detail.headingName), detail);
+		const key = normalizeKey(detail.headingName);
+		if (seenNames.has(key)) byName.delete(key);
+		else {
+			seenNames.add(key);
+			byName.set(key, detail);
+		}
 		if (detail.relativePath) {
-			byPath.set(normalizePathKey(detail.relativePath), detail);
+			const pathKey = normalizePathKey(detail.relativePath);
+			if (seenPaths.has(pathKey)) byPath.delete(pathKey);
+			else {
+				seenPaths.add(pathKey);
+				byPath.set(pathKey, detail);
+			}
 		}
 		buffer = [];
 	};
@@ -2021,10 +2045,7 @@ function normalizeKey(value: string): string {
 }
 
 function normalizePathKey(value: string): string {
-	return value
-		.replace(/^\.\/+/, "")
-		.replace(/\\/g, "/")
-		.toLowerCase();
+	return value.replace(/^\.\//, "");
 }
 
 function escapeRegExp(value: string): string {

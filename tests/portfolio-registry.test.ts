@@ -118,11 +118,22 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			await mkdir(join(root, path), { recursive: true });
 		await writeFile(join(root, "PORTFOLIO-AUDIT-REPORT.md"), "");
 		const book = createWorkbook();
-		book.addWorksheet("Projects").addRows([["Project Name", "Status"]]);
+		book.addWorksheet("Projects").addRows([
+			["Project Name", "Status", "Notes"],
+			["Twin", "Paused", "wrong twin evidence"],
+		]);
 		await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
 		const { planRegistryBackfill } =
 			await import("../src/portfolio-audit/registry-backfill.js");
 		const pair = [row(left, "Twin", "active"), row(right, "Twin", "stale")];
+		Object.assign(pair[0]!, {
+			security: {
+				providers: {
+					secret_scanning: { counts: { open: 1 } },
+					code_scanning: { status: "unavailable" },
+				},
+			},
+		});
 		pair[1]!.declared.tool_provenance = "terminal";
 		pair[1]!.derived.context_quality = "standard";
 		for (const projects of [pair, [...pair].reverse()]) {
@@ -163,6 +174,7 @@ test("dataset publishes separate registry values for namesakes in both input ord
 							"Local Path": { id: "path", type: "rich_text" },
 						},
 					},
+					true,
 				);
 			const pages = await read([page("a", left), page("b", right)]);
 			const single = indexTruthProjects({ projects: [pair[0]!] });
@@ -177,9 +189,26 @@ test("dataset publishes separate registry values for namesakes in both input ord
 						lookupTruth: single.lookup,
 					}),
 				).toEqual([undefined, undefined]);
-			const { buildDateProperties, linkedBuildPlan } =
+			const { healthProperties, buildDateProperties, linkedBuildPlan } =
 				await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
-			const missing = await read([page("c", "")]);
+			const incomplete = page("c", "");
+			Object.assign(incomplete.properties["Local Path"], { has_more: true });
+			const missing = await read([incomplete]);
+			expect(
+				dataset.projects.every(
+					(x) => !x.canonicalNotes.includes("wrong twin evidence"),
+				),
+			).toBe(true);
+			const notes = (path: string) =>
+				JSON.stringify(
+					healthProperties(
+						"",
+						dataset.projects.find((x) => x.relativePath === path),
+						"generic",
+					),
+				);
+			expect(notes(left)).toContain("1 open secrets");
+			expect(notes(right)).not.toContain("1 open secrets");
 			expect(planRegistryBackfill(missing, dataset)).toEqual([undefined]);
 			const evidence = buildDateProperties("", "2025-01-03", {
 				buildSessions: [{ sessionDate: "2025-01-01" }],
