@@ -138,13 +138,11 @@ test("an explicit continuation requires additional fragments and stable sibling 
 	};
 	const query = vi.fn().mockResolvedValue({ results: [page], has_more: false });
 	const hydrate = vi.fn().mockResolvedValue([{ plain_text: "Alpha" }]);
-	const revision = vi
-		.fn()
-		.mockResolvedValue({
-			id: page.id,
-			lastEditedTime: page.last_edited_time,
-			properties: page.properties,
-		});
+	const revision = vi.fn().mockResolvedValue({
+		id: page.id,
+		lastEditedTime: page.last_edited_time,
+		properties: page.properties,
+	});
 	Object.assign(client, {
 		queryDataSourcePages: query,
 		retrieveFullTitle: hydrate,
