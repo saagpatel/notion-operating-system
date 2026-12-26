@@ -6,7 +6,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 	const read = () =>
 		fetchAllPages(
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-			"source",
+			"5".repeat(32),
 			"Name",
 			{ exactProjectIdentity: true },
 		);
@@ -54,7 +54,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 	expect(
 		await fetchAllPages(
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-			"source",
+			"5".repeat(32),
 			"Name",
 			{ exactProjectIdentity: true, retainPartialSelectors: true },
 		),
@@ -112,6 +112,8 @@ test("an explicit continuation requires additional fragments and stable sibling 
 	const hydrate = vi.fn().mockResolvedValue([{ plain_text: "Alpha" }]);
 	const revision = vi.fn().mockResolvedValue({
 		id: page.id,
+		parentDataSourceId: "5".repeat(32),
+		inTrash: false,
 		lastEditedTime: page.last_edited_time,
 		properties: page.properties,
 	});
@@ -121,7 +123,7 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		retrievePageState: revision,
 	});
 	const read = () =>
-		fetchAllPages(client, "source", "Name", {
+		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
 			retainPartialSelectors: true,
 		});
@@ -130,6 +132,8 @@ test("an explicit continuation requires additional fragments and stable sibling 
 	expect((await read())[0]?.title).toBe("Alpha beta");
 	revision.mockResolvedValueOnce({
 		id: page.id,
+		parentDataSourceId: "5".repeat(32),
+		inTrash: false,
 		lastEditedTime: page.last_edited_time,
 		properties: {
 			...page.properties,
@@ -165,6 +169,8 @@ test("an explicit continuation requires additional fragments and stable sibling 
 	});
 	revision.mockResolvedValueOnce({
 		id: page.id,
+		parentDataSourceId: "5".repeat(32),
+		inTrash: false,
 		lastEditedTime: page.last_edited_time,
 		properties: literal,
 	});
@@ -189,6 +195,8 @@ test("an explicit continuation requires additional fragments and stable sibling 
 	});
 	revision.mockResolvedValueOnce({
 		id: page.id,
+		parentDataSourceId: "5".repeat(32),
+		inTrash: false,
 		lastEditedTime: page.last_edited_time,
 		properties,
 	});
@@ -236,13 +244,15 @@ test("hydration respects explicit completion and concrete reference targets", as
 				],
 				retrievePageState: async () => ({
 					id: page.id,
+					parentDataSourceId: "5".repeat(32),
+					inTrash: false,
 					lastEditedTime: page.last_edited_time,
 					properties: {
 						Name: conflict === "complete" ? { ...Name, has_more: false } : Name,
 					},
 				}),
 			});
-			const read = fetchAllPages(client, "source", "Name", {
+			const read = fetchAllPages(client, "5".repeat(32), "Name", {
 				exactProjectIdentity: true,
 				retainPartialSelectors: true,
 			});
@@ -278,12 +288,14 @@ test("hydrated mention targets are mandatory and stable across inventory reads",
 		retrieveFullTitle: hydrate,
 		retrievePageState: async () => ({
 			id: page.id,
+			parentDataSourceId: "5".repeat(32),
+			inTrash: false,
 			lastEditedTime: page.last_edited_time,
 			properties: page.properties,
 		}),
 	});
 	const read = () =>
-		fetchAllPages(client, "source", "Name", {
+		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
 			retainPartialSelectors: true,
 		});
@@ -326,6 +338,8 @@ test("rejects unexplained suffixes and missing references before the cap", async
 			queryDataSourcePages: async () => ({ results: [page], has_more: false }),
 			retrievePageState: async () => ({
 				id: page.id,
+				parentDataSourceId: "5".repeat(32),
+				inTrash: false,
 				lastEditedTime: page.last_edited_time,
 				properties: page.properties,
 			}),
@@ -336,7 +350,7 @@ test("rejects unexplained suffixes and missing references before the cap", async
 						? full
 						: [...refs, { ...ref("2".repeat(32)), plain_text: "Beta" }],
 		});
-		const result = fetchAllPages(client, "source", "Name", {
+		const result = fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
 			retainPartialSelectors: true,
 		});
@@ -377,7 +391,7 @@ test("compares ordered selector references across paginated scans", async () => 
 			await expect(
 				fetchAllPages(
 					{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-					"source",
+					"5".repeat(32),
 					"Name",
 					{ exactProjectIdentity: true },
 				),
@@ -417,7 +431,7 @@ test("compares link targets even when project labels match", async () => {
 	await expect(
 		fetchAllPages(
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-			"source",
+			"5".repeat(32),
 			"Name",
 			{ exactProjectIdentity: true },
 		),
@@ -438,7 +452,7 @@ test("a filtered namesake cannot establish uniqueness", async () => {
 	await expect(
 		fetchAllPages(
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-			"source",
+			"5".repeat(32),
 			"Name",
 			{
 				exactProjectIdentity: true,
@@ -480,7 +494,7 @@ test("keeps date selectors and withholds capped reference claims without droppin
 		.mockResolvedValue({ results: [page], has_more: false });
 	const [row] = await fetchAllPages(
 		{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-		"source",
+		"5".repeat(32),
 		"Name",
 		{ exactProjectIdentity: true, retainPartialSelectors: true },
 	);
@@ -519,6 +533,8 @@ test("rejects disagreement between inline and hydrated dates with identical labe
 		queryDataSourcePages: async () => ({ results: [page], has_more: false }),
 		retrievePageState: async () => ({
 			id: page.id,
+			parentDataSourceId: "5".repeat(32),
+			inTrash: false,
 			lastEditedTime: page.last_edited_time,
 			properties: page.properties,
 		}),
@@ -528,7 +544,7 @@ test("rejects disagreement between inline and hydrated dates with identical labe
 		],
 	});
 	await expect(
-		fetchAllPages(client, "source", "Name", {
+		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
 			retainPartialSelectors: true,
 		}),
@@ -539,7 +555,7 @@ test("preserves preview selectors and neighboring pages while checking target UR
 	const read = () =>
 		fetchAllPages(
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-			"source",
+			"5".repeat(32),
 			"Name",
 			{ exactProjectIdentity: true, retainPartialSelectors: true },
 		);
@@ -610,13 +626,15 @@ test("only omitted post-cap references explain additional fragments", async () =
 		queryDataSourcePages: async () => ({ results: [page], has_more: false }),
 		retrievePageState: async () => ({
 			id: page.id,
+			parentDataSourceId: "5".repeat(32),
+			inTrash: false,
 			lastEditedTime: page.last_edited_time,
 			properties: page.properties,
 		}),
 		retrieveFullTitle: hydrate,
 	});
 	const read = () =>
-		fetchAllPages(client, "source", "Name", {
+		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
 			retainPartialSelectors: true,
 		});
@@ -665,13 +683,15 @@ test("incomplete preview and date references cannot authorize an identity", asyn
 				}),
 				retrievePageState: async () => ({
 					id: page.id,
+					parentDataSourceId: "5".repeat(32),
+					inTrash: false,
 					lastEditedTime: page.last_edited_time,
 					properties: page.properties,
 				}),
 				retrieveFullTitle: async () => [fragment],
 			});
 			await expect(
-				fetchAllPages(client, "source", "Name", {
+				fetchAllPages(client, "5".repeat(32), "Name", {
 					exactProjectIdentity: true,
 					retainPartialSelectors: true,
 				}),
@@ -703,7 +723,7 @@ test("contradictory link metadata cannot agree across scans", async () => {
 	await expect(
 		fetchAllPages(
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-			"source",
+			"5".repeat(32),
 			"Name",
 			{ exactProjectIdentity: true },
 		),
@@ -716,7 +736,7 @@ test("only supported inline fragments can supply exact labels and selectors", as
 	const read = () =>
 		fetchAllPages(
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-			"source",
+			"5".repeat(32),
 			"Name",
 			{ exactProjectIdentity: true, retainPartialSelectors: true },
 		);
@@ -809,12 +829,14 @@ test("rejects an incomplete or contradictory refreshed preview before publishing
 			],
 			retrievePageState: async () => ({
 				id: page.id,
+				parentDataSourceId: "5".repeat(32),
+				inTrash: false,
 				lastEditedTime: page.last_edited_time,
 				properties: { Name: { ...Name, title: [{ ...first, ...change }] } },
 			}),
 		});
 		await expect(
-			fetchAllPages(client, "source", "Name", {
+			fetchAllPages(client, "5".repeat(32), "Name", {
 				exactProjectIdentity: true,
 				retainPartialSelectors: true,
 			}),
@@ -872,12 +894,14 @@ test("the property endpoint and inventory share rich text validation", async () 
 		queryDataSourcePages: async () => ({ results: [page], has_more: false }),
 		retrievePageState: async () => ({
 			id: page.id,
+			parentDataSourceId: "5".repeat(32),
+			inTrash: false,
 			lastEditedTime: page.last_edited_time,
 			properties: page.properties,
 		}),
 	});
 	const read = () =>
-		fetchAllPages(client, "source", "Name", {
+		fetchAllPages(client, "5".repeat(32), "Name", {
 			exactProjectIdentity: true,
 		});
 	expect((await read())[0]?.title).toBe("A".repeat(25));
@@ -933,6 +957,8 @@ test("an equation with conflicting text in the refreshed preview is rejected", a
 		retrieveFullTitle: async () => [first, { plain_text: "!" }],
 		retrievePageState: async () => ({
 			id: page.id,
+			parentDataSourceId: "5".repeat(32),
+			inTrash: false,
 			lastEditedTime: page.last_edited_time,
 			properties: {
 				Name: { ...Name, title: [{ ...first, text: { content: "Beta" } }] },
@@ -940,7 +966,9 @@ test("an equation with conflicting text in the refreshed preview is rejected", a
 		}),
 	});
 	await expect(
-		fetchAllPages(client, "source", "Name", { exactProjectIdentity: true }),
+		fetchAllPages(client, "5".repeat(32), "Name", {
+			exactProjectIdentity: true,
+		}),
 	).rejects.toThrow(/Inconsistent/);
 });
 test("conflicting mention destinations never supply a selector or title", async () => {
@@ -982,7 +1010,7 @@ test("conflicting mention destinations never supply a selector or title", async 
 		await expect(
 			fetchAllPages(
 				{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-				"source",
+				"5".repeat(32),
 				"Name",
 				{ exactProjectIdentity: true, retainPartialSelectors: true },
 			),
@@ -1030,7 +1058,7 @@ test("equations and Notion destinations agree with the asserted identity", async
 		});
 		const read = fetchAllPages(
 			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-			"source",
+			"5".repeat(32),
 			"Name",
 			{ exactProjectIdentity: true },
 		);
@@ -1071,13 +1099,17 @@ test("aligns retained placeholders with omitted references without losing traili
 		queryDataSourcePages: async () => ({ results: [page], has_more: false }),
 		retrievePageState: async () => ({
 			id: page.id,
+			parentDataSourceId: "5".repeat(32),
+			inTrash: false,
 			lastEditedTime: page.last_edited_time,
 			properties: page.properties,
 		}),
 		retrieveFullTitle: hydrate,
 	});
 	const read = () =>
-		fetchAllPages(client, "source", "Name", { exactProjectIdentity: true });
+		fetchAllPages(client, "5".repeat(32), "Name", {
+			exactProjectIdentity: true,
+		});
 	expect((await read())[0]?.title).toBe("A".repeat(27) + "!");
 	hydrate.mockResolvedValueOnce([
 		...refs,
@@ -1086,4 +1118,102 @@ test("aligns retained placeholders with omitted references without losing traili
 		{ plain_text: "?" },
 	]);
 	await expect(read()).rejects.toThrow(/Inconsistent/);
+});
+test("withholds missing cells in known columns and refuses contradictory lifecycle aliases", async () => {
+	const source = "5".repeat(32);
+	const { selectorText } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const request = vi.fn();
+	const read = (retainPartialSelectors: boolean) =>
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			source,
+			"Name",
+			{ exactProjectIdentity: true, retainPartialSelectors },
+		);
+	const Name = { type: "title", title: [{ plain_text: "Twin" }] };
+	const a = { id: "1".repeat(32), properties: { Name } };
+	const b = { ...a, id: "2".repeat(32) };
+	request.mockResolvedValueOnce({
+		has_more: false,
+		results: [a, { ...b, in_trash: false, archived: true }],
+	});
+	await expect(read(true)).rejects.toThrow(/lifecycle/);
+	for (const name of ["Project Key", "Local Path"] as const) {
+		request.mockResolvedValue({
+			has_more: false,
+			results: [
+				{
+					...a,
+					properties: {
+						Name,
+						[name]: { type: "rich_text", rich_text: [{ plain_text: "a" }] },
+					},
+				},
+				{
+					...b,
+					properties: {
+						Name: { type: "title", title: [{ plain_text: "Other" }] },
+					},
+				},
+			],
+		});
+		await expect(read(false)).rejects.toThrow(/Missing project selector/);
+		const rows = await read(true);
+		expect(selectorText(rows[1]!, name)).toEqual({ complete: false, text: "" });
+		expect(b.properties).toEqual({ Name });
+	}
+});
+test("a final refresh cannot certify a moved or trashed project", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const source = "5".repeat(32);
+	const item = {
+		type: "text",
+		plain_text: "a",
+		text: { content: "a", link: null },
+	};
+	const page = {
+		id: "1".repeat(32),
+		properties: {
+			Name: { id: "title", type: "title", title: Array(25).fill(item) },
+		},
+		parent: { type: "data_source_id", data_source_id: source },
+		last_edited_time: "2026-01-01",
+		in_trash: false,
+		archived: false,
+	};
+	const title = {
+		property_item: { id: "title", type: "title" },
+		results: Array(25).fill({ id: "title", type: "title", title: item }),
+		has_more: false,
+	};
+	for (const change of [
+		{ parent: { type: "data_source_id", data_source_id: "6".repeat(32) } },
+		{ in_trash: true, archived: true },
+		{ in_trash: true },
+		{},
+	]) {
+		let reads = 0;
+		Object.assign(client, {
+			http: {
+				requestJson: async (path: string) =>
+					path.includes("/query")
+						? { results: [page], has_more: false }
+						: path.includes("/properties/")
+							? title
+							: ++reads === 1
+								? page
+								: { ...page, ...change },
+			},
+		});
+		const run = fetchAllPages(client, source, "Name", {
+			exactProjectIdentity: true,
+		});
+		if (Object.keys(change).length)
+			await expect(run).rejects.toThrow(/changed during/);
+		else expect(await run).toHaveLength(1);
+		expect(reads).toBe(2);
+	}
 });

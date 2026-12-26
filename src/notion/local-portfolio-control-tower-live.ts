@@ -218,6 +218,23 @@ export async function fetchAllPages(
 					seenPageIds.add(id);
 				}
 				if (options.exactProjectIdentity) {
+					if (
+						page.in_trash !== undefined &&
+						page.archived !== undefined &&
+						page.in_trash !== page.archived
+					)
+						throw new Error("Conflicting project lifecycle flags");
+					const parent = (
+						raw as { parent?: { type?: string; data_source_id?: string } }
+					).parent;
+					if (
+						parent !== undefined &&
+						(!parent?.data_source_id ||
+							(parent.type !== undefined && parent.type !== "data_source_id") ||
+							normalizeNotionId(parent.data_source_id) !==
+								normalizeNotionId(dataSourceId))
+					)
+						throw new Error("Wrong project parent");
 					for (const flag of ["in_trash", "archived"] as const)
 						if (Object.hasOwn(page, flag) && typeof page[flag] !== "boolean")
 							throw new Error("Invalid project lifecycle flag");
@@ -245,6 +262,16 @@ export async function fetchAllPages(
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
 					if (
+						!refreshed.parentDataSourceId ||
+						normalizeNotionId(refreshed.parentDataSourceId) !==
+							normalizeNotionId(dataSourceId) ||
+						(refreshed.parentType !== undefined &&
+							refreshed.parentType !== "data_source_id") ||
+						(refreshed.inTrash === undefined &&
+							refreshed.archived === undefined) ||
+						(refreshed.inTrash !== undefined && refreshed.inTrash !== false) ||
+						(refreshed.archived !== undefined &&
+							refreshed.archived !== false) ||
 						!page.last_edited_time ||
 						refreshed.lastEditedTime !== page.last_edited_time ||
 						normalizeNotionId(refreshed.id) !== normalizeNotionId(page.id) ||
@@ -361,6 +388,18 @@ export async function fetchAllPages(
 			nextCursor = response.next_cursor;
 		}
 
+		if (options.exactProjectIdentity) {
+			for (const name of ["Local Path", "Project Key"] as const) {
+				if (!pages.some((page) => Object.hasOwn(page.properties, name)))
+					continue;
+				for (const page of pages) {
+					if (Object.hasOwn(page.properties, name)) continue;
+					if (!options.retainPartialSelectors)
+						throw new Error("Missing project selector cell");
+					page.properties = { ...page.properties, [name]: { type: "missing" } };
+				}
+			}
+		}
 		return { pages, multiple: hydrated || seenCursors.size > 0 };
 	}
 }
