@@ -24,6 +24,14 @@ const excludedEntries = new Set([
 	"var",
 ]);
 
+// GitHub runs the tests in another job, from a checkout that is just as fresh. There, and only
+// there, this check leaves them out: node scripts/fresh-clone-verify.mjs --without-tests
+const [flag, ...others] = process.argv.slice(2);
+if ((flag !== undefined && flag !== "--without-tests") || others.length > 0) {
+	throw new Error("Usage: fresh-clone-verify.mjs [--without-tests]");
+}
+const verifyScript = flag ? "verify:package" : "verify";
+
 await run();
 
 async function run() {
@@ -40,7 +48,7 @@ async function run() {
 
 	await runCommand(npmBin, ["ci"], workspace);
 	await runCommand(npmBin, ["run", "build"], workspace);
-	await runCommand(npmBin, ["run", "verify"], workspace);
+	await runCommand(npmBin, ["run", verifyScript], workspace);
 
 	const scrubbedEnv = { ...process.env };
 	for (const key of [
@@ -86,7 +94,7 @@ async function run() {
 		);
 	}
 
-	process.stdout.write("Fresh clone verification passed.\n");
+	process.stdout.write(`Fresh clone verification passed (${verifyScript}).\n`);
 }
 
 async function copyWorkspace(sourceDir, targetDir) {
