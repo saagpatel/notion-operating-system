@@ -75,3 +75,17 @@ test("reserves duplicates from a second table with a missing separator", () => {
 		unique: 1,
 	});
 });
+
+test("reserves damaged edge cells without losing the rest of the table", () => {
+	const rows = parseRegistry(
+		"| Project | Status |\n|---|---|\n| A | active |\nA | parked |\n| B | active |",
+	);
+	expect(rows.get("A")).toBeUndefined();
+	expect(rows.get("B")?.status).toBe("active");
+	const escaped = parseRegistry(
+		"| Status | Project |\n|---|---|\n| active | A\\| |\n| parked | A\\|",
+	);
+	expect(escaped.get("A|")).toBeUndefined();
+	expect(escaped.get("A\\")).toBeUndefined();
+	expect(escaped.coverage.malformed).toBe(1);
+});

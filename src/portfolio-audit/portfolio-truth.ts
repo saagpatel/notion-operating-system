@@ -66,18 +66,29 @@ export function parseRegistry(registryText: string) {
 	let pending: string[] | undefined;
 	for (const raw of registryText.split("\n")) {
 		const line = raw.trim();
-		if (!line.startsWith("|")) {
+		if (!line.includes("|")) {
 			header = undefined;
 			damaged = false;
 			pending = undefined;
 			boundary = true;
 			continue;
 		}
-		const cells = line
-			.slice(1)
-			.replace(/\|$/, "")
-			.split(/(?<!\\)\|/)
-			.map((cell) => cell.trim().replace(/\\\|/g, "|"));
+		const leading = line.startsWith("|");
+		const cells: string[] = [];
+		let cell = "";
+		let closed = false;
+		for (let i = leading ? 1 : 0; i < line.length; i++) {
+			const ch = line[i]!;
+			closed = false;
+			if (ch === "\\" && (line[i + 1] === "|" || line[i + 1] === "\\")) {
+				cell += line[++i]!;
+			} else if (ch === "|") {
+				cells.push(cell.trim());
+				cell = "";
+				closed = true;
+			} else cell += ch;
+		}
+		if (!closed) cells.push(cell.trim());
 		if (boundary) {
 			boundary = false;
 			if (cells.includes("Project") && cells.includes("Status"))
@@ -102,7 +113,8 @@ export function parseRegistry(registryText: string) {
 		);
 		if (
 			damaged ||
-			!line.trim().endsWith("|") ||
+			!leading ||
+			!closed ||
 			!row.Project ||
 			!row.Status ||
 			cells.length !== header.length ||
