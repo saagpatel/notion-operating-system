@@ -266,7 +266,17 @@ test("canonical paths and target properties survive destination parsing", async 
 		for (const id of ["A%3AB", "other"]) {
 			requestJson.mockReset().mockResolvedValue({
 				property_item: { id: "A:B", type },
-				results: [{ id, type, [type]: { plain_text: "value" } }],
+				results: [
+					{
+						id,
+						type,
+						[type]: {
+							type: "text",
+							text: { content: "value" },
+							plain_text: "value",
+						},
+					},
+				],
 				has_more: false,
 			});
 			if (id === "other") await expect(read()).rejects.toThrow(/fragment/);
