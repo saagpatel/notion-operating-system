@@ -111,3 +111,35 @@ test("schema preserves count ownership and pagination never discards a higher to
 		expect(requestJson).toHaveBeenCalledTimes(2);
 	}
 });
+
+test("session pages enforce membership and complete pagination", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const read = () => client.retrieveSessionIds("page", "sessions");
+	const prop = { type: "relation", id: "sessions" };
+	const page = (n: string, next: string | null) => ({
+		property_item: prop,
+		results: [{ ...prop, relation: { id: n.repeat(32) } }],
+		has_more: !!next,
+		next_cursor: next,
+	});
+	requestJson
+		.mockResolvedValueOnce(page("2", "more"))
+		.mockResolvedValueOnce(page("1", null));
+	expect(await read()).toEqual(["1".repeat(32), "2".repeat(32)]);
+	for (const bad of [
+		page("1", null),
+		page("2", "more"),
+		{ ...page("2", null), next_cursor: "bad" },
+		{ ...page("2", null), property_item: { ...prop, id: "foreign" } },
+	]) {
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce(page("1", "more"))
+			.mockResolvedValueOnce(bad);
+		await expect(read()).rejects.toThrow(/session/);
+	}
+});

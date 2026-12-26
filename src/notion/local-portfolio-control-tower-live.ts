@@ -24,6 +24,30 @@ import type {
 	LocalPortfolioControlTowerConfig,
 } from "./local-portfolio-control-tower.js";
 
+function validSnapshotDate(date: NotionPageProperty["date"]) {
+	if (date === null) return true;
+	if (!date || typeof date.start !== "string") return false;
+	const zone = date.time_zone;
+	if (zone != null) {
+		if (typeof zone !== "string" || !/^[A-Za-z][A-Za-z0-9_+\/-]*$/.test(zone))
+			return false;
+		try {
+			new Intl.DateTimeFormat("en", { timeZone: zone });
+		} catch {
+			return false;
+		}
+	}
+	function valid(value: unknown) {
+		if (typeof value !== "string") return false;
+		if (zone != null) return snapshotRevision(value + "Z");
+		return (
+			snapshotRevision(value) ||
+			(/^\d{4}-\d{2}-\d{2}$/.test(value) &&
+				snapshotRevision(value + "T00:00:00Z"))
+		);
+	}
+	return valid(date.start) && (date.end == null || valid(date.end));
+}
 export interface NotionPageProperty {
 	id?: string;
 	type: string;
@@ -36,7 +60,11 @@ export interface NotionPageProperty {
 	relation?: Array<{ id: string }>;
 	people?: Array<{ id?: string }>;
 	checkbox?: boolean;
-	date?: { start?: string | null } | null;
+	date?: {
+		start?: string | null;
+		end?: string | null;
+		time_zone?: string | null;
+	} | null;
 	number?: number | null;
 	rollup?: { type: string; number?: number | null; function?: string } | null;
 	url?: string | null;
@@ -365,17 +393,7 @@ export async function fetchAllPages(
 				if (cell.type !== "checkbox" || typeof cell.checkbox !== "boolean")
 					throw fail();
 			} else if (name === "Last Active" || name === "Last Build Session Date") {
-				if (
-					cell.type !== "date" ||
-					(cell.date !== null &&
-						!(
-							typeof cell.date?.start === "string" &&
-							(snapshotRevision(cell.date.start) ||
-								(/^\d{4}-\d{2}-\d{2}$/.test(cell.date.start) &&
-									snapshotRevision(cell.date.start + "T00:00:00Z")))
-						))
-				)
-					throw fail();
+				if (cell.type !== "date" || !validSnapshotDate(cell.date)) throw fail();
 			} else {
 				if (cell.type !== "select" && cell.type !== "status") throw fail();
 				const selected = cell[cell.type];
@@ -694,6 +712,7 @@ export async function fetchAllPages(
 				)
 					throw new Error("Unverified snapshot blocker revision");
 				const needsTitle = title?.has_more || (title?.title?.length ?? 0) >= 25;
+				let fullSessions: string[] | undefined;
 				let fullBlocker: IdentityFragment[] | undefined;
 				if (
 					options.exactProjectIdentity &&
@@ -720,6 +739,18 @@ export async function fetchAllPages(
 								: aggregate !== ids.length))
 					)
 						throw new Error("Contradictory snapshot count");
+					if (sessions?.has_more) {
+						fullSessions = await client.retrieveSessionIds(
+							page.id,
+							sessions.id!,
+						);
+						const members = new Set(fullSessions);
+						if (
+							members.size !== aggregate ||
+							!ids?.every((id) => id && members.has(id))
+						)
+							throw new Error("Session relation contradicts count");
+					}
 					const complete = needsTitle
 						? await client.retrieveFullTitle(page.id, title.id)
 						: undefined;
@@ -938,6 +969,7 @@ export async function fetchAllPages(
 					titles.set(pages[pages.length - 1]!, [
 						original,
 						originalSelectors,
+						fullSessions,
 						sessions,
 						rollup,
 						blockerEvidence(blocker),

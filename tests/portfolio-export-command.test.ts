@@ -8,6 +8,7 @@ import {
 } from "../src/notion/export-project-snapshot.js";
 const schemaDrift = vi.hoisted(() => ({ omit: false, relation: "sessions" }));
 const revision = vi.hoisted(() => vi.fn());
+const getSessions = vi.hoisted(() => vi.fn());
 const aggregate = vi.hoisted(() => vi.fn());
 const hydrateBlocker = vi.hoisted(() =>
 	vi.fn().mockRejectedValue(new Error("Unverified snapshot blocker")),
@@ -64,6 +65,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				titlePropertyName: "Name",
 			};
 		}
+		retrieveSessionIds = getSessions;
 		retrieveRollupCount = aggregate;
 		retrievePageState = revision;
 		retrieveFullTitle = hydrate;
@@ -592,6 +594,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 		for (let i = 0; i < 2; i++) {
 			query.mockResolvedValueOnce({ results: [many], has_more: false });
 			aggregate.mockResolvedValueOnce(37);
+			getSessions.mockResolvedValueOnce(sessions(37).relation.map((r) => r.id));
 			revision.mockResolvedValueOnce({
 				id: many.id,
 				parentDataSourceId,
@@ -647,6 +650,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 		}
 		for (let i = 0; i < 2; i++) {
 			fromEndpoint(25, 39);
+			getSessions.mockResolvedValueOnce(sessions(39).relation.map((r) => r.id));
 			revision.mockResolvedValueOnce({
 				id: partial.id,
 				parentDataSourceId,
@@ -665,6 +669,11 @@ test("export preserves pages and withholds disputed attention even with incomple
 		expect(await readFile(output)).toEqual(previousCount);
 		fromEndpoint(50, 37);
 		await expect(run()).rejects.toThrow(/Decreasing rollup count/);
+		expect(await readFile(output)).toEqual(previousCount);
+		query.mockResolvedValueOnce({ results: [many], has_more: false });
+		aggregate.mockResolvedValueOnce(40);
+		getSessions.mockResolvedValueOnce(sessions(26).relation.map((r) => r.id));
+		await expect(run()).rejects.toThrow(/relation contradicts count/);
 		expect(await readFile(output)).toEqual(previousCount);
 		const short = counted({ type: "number", number: 2, function: "count" });
 		short.properties["Build Sessions"] = sessions(1, true);
@@ -818,6 +827,29 @@ test("export preserves pages and withholds disputed attention even with incomple
 			if (id === "1") await run();
 			else await expect(run()).rejects.toThrow(/changed during pagination/);
 		}
+		const zoned = (time_zone: string) =>
+			page(1, "team-alpha", {
+				"Last Active": {
+					id: "field-6",
+					type: "date",
+					date: { start: "2026-07-12T23:30:00", end: null, time_zone },
+				},
+			});
+		query.mockResolvedValueOnce({
+			results: [zoned("America/Los_Angeles")],
+			has_more: false,
+		});
+		await run();
+		const dated = await readFile(output);
+		expect(JSON.parse(dated.toString()).projects[0].last_active).toBe(
+			"2026-07-12",
+		);
+		query.mockResolvedValueOnce({
+			results: [zoned("No/Such_Zone")],
+			has_more: false,
+		});
+		await expect(run()).rejects.toThrow(/snapshot field/);
+		expect(await readFile(output)).toEqual(dated);
 		const undated = { ...a, last_edited_time: undefined };
 		for (const results of [[undated], [undated, other]]) {
 			query.mockResolvedValueOnce({ results, has_more: false });

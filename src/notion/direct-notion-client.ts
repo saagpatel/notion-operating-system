@@ -203,6 +203,12 @@ export class DirectNotionClient implements NotionApi {
 			propertyId,
 		);
 	}
+	public async retrieveSessionIds(pageId: string, propertyId: string) {
+		return new PageIdentityReader(this.http).retrieveSessionIds(
+			pageId,
+			propertyId,
+		);
+	}
 	public async retrieveRollupCount(pageId: string, propertyId: string) {
 		return new PageIdentityReader(this.http).retrieveRollupCount(
 			pageId,
@@ -661,6 +667,79 @@ export class PageIdentityReader {
 			requestJson<T extends object>(path: string): Promise<T>;
 		},
 	) {}
+	public async retrieveSessionIds(pageId: string, propertyId: string) {
+		const path =
+			"/pages/" +
+			encodeNotionPathSegment(pageId) +
+			"/properties/" +
+			encodeNotionPathSegment(propertyId);
+		const ids = new Set<string>(),
+			seen = new Set<string>();
+		const same = (id: unknown) =>
+			typeof id === "string" &&
+			encodeNotionPathSegment(id) === encodeNotionPathSegment(propertyId);
+		let cursor: string | undefined;
+		for (;;) {
+			const params = new URLSearchParams({ page_size: "100" });
+			if (cursor) params.set("start_cursor", cursor);
+			const page = await this.http.requestJson<{
+				results?: Array<{
+					id?: string;
+					type?: string;
+					relation?: { id?: string };
+				}>;
+				property_item?: {
+					id?: string;
+					type?: string;
+					next_url?: string | null;
+				};
+				has_more?: boolean;
+				next_cursor?: string | null;
+				request_status?: { type?: string; incomplete_reason?: unknown };
+			}>(path + "?" + params.toString());
+			const prop = page.property_item;
+			if (
+				prop?.type !== "relation" ||
+				!same(prop.id) ||
+				!Array.isArray(page.results) ||
+				typeof page.has_more !== "boolean" ||
+				(page.request_status !== undefined &&
+					(page.request_status?.type !== "complete" ||
+						page.request_status.incomplete_reason != null))
+			)
+				throw new Error("Unverified session relation");
+			for (const item of page.results) {
+				const id = normalizedReferenceId(item?.relation?.id);
+				if (!id || item.type !== "relation" || !same(item.id) || ids.has(id))
+					throw new Error("Invalid session relation member");
+				ids.add(id);
+			}
+			const next = page.next_cursor;
+			if (!page.has_more) {
+				if (next != null || prop.next_url != null)
+					throw new Error("Incomplete session relation");
+				return [...ids].sort();
+			}
+			if (
+				!page.results.length ||
+				typeof next !== "string" ||
+				!next.trim() ||
+				seen.has(next)
+			)
+				throw new Error("Invalid session cursor");
+			if (prop.next_url !== undefined) {
+				if (typeof prop.next_url !== "string" || !URL.canParse(prop.next_url))
+					throw new Error("Invalid session continuation");
+				const tokens = new URL(prop.next_url).searchParams.getAll(
+					"start_cursor",
+				);
+				if (tokens.length !== 1 || tokens[0] !== next)
+					throw new Error("Inconsistent session continuation");
+			}
+			seen.add(next);
+			cursor = next;
+		}
+	}
 	/** Count rollups expose the aggregate on the last property page only. */
 	public async retrieveRollupCount(
 		pageId: string,
