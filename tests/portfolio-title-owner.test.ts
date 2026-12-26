@@ -318,3 +318,34 @@ test("rejecting a wrapper cannot make its next read or spread ordinary", () => {
 		});
 	}
 });
+
+test("detached title and selector copies cannot establish identity", () => {
+	const { page, cell } = fixture();
+	const rich = { type: "rich_text", rich_text: [{ plain_text: "alpha" }] };
+	Object.assign(page.properties, {
+		"Project Key": { ...rich, id: "key" },
+		"Local Path": { ...rich, id: "path" },
+	});
+	recordHydratedTitle(page, cell);
+	const frozen = Object.freeze({
+		id: page.id,
+		title: page.title,
+		url: "",
+		properties: page.properties,
+	});
+	expect(pageIdentity(frozen)).toBeUndefined();
+	const copy = { ...frozen, properties: {} };
+	expect(pageIdentity(copy)).toBeUndefined();
+	const { lookup } = indexIdentities(
+		[{ path: "demo", title: page.title }],
+		(x) => x,
+	);
+	expect(joinProjectPages([copy], lookup)[0]?.state).not.toBe("matched");
+	const { Name, ...properties } = page.properties;
+	expect(Name).toBe(cell);
+	for (const name of ["Project Key", "Local Path"] as const)
+		expect(selectorText({ properties }, name)).toEqual({
+			complete: false,
+			text: "",
+		});
+});
