@@ -108,6 +108,31 @@ function intact(page: PageView) {
 			cell.title?.map((item) => item.plain_text).join("") !== page.title)
 	)
 		return false;
+	if (!("id" in page) || !("title" in page)) {
+		return (
+			!("id" in page) &&
+			!("title" in page) &&
+			hydratedProperties.get(page.properties) === cell
+		);
+	}
+	const descriptor = Object.getOwnPropertyDescriptor(page, requiredTitle);
+	if (
+		!descriptor?.enumerable ||
+		descriptor.value !== cell ||
+		descriptor.configurable ||
+		descriptor.writable
+	) {
+		try {
+			Object.defineProperty(page, requiredTitle, {
+				value: cell,
+				enumerable: true,
+				configurable: false,
+				writable: false,
+			});
+		} catch {
+			return false;
+		}
+	}
 	hydratedPages.set(page, cell);
 	hydratedProperties.set(page.properties, cell);
 	return true;
