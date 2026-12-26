@@ -724,3 +724,19 @@ test("unknown selectors reserve possible targets while verification displays its
 		}
 	}
 });
+test("a last-resort title must be unique in both inventories", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("a", "one", "Alpha"), project("b", "two", "Beta")],
+	});
+	const conflict = page("1", "Beta", "", "a"),
+		weak = page("2", "Beta");
+	for (const pages of [
+		[weak, conflict],
+		[conflict, weak],
+	])
+		expect(joinProjectPages(pages, truth.lookup).every((m) => !m.row)).toBe(
+			true,
+		);
+});

@@ -413,6 +413,7 @@ export function joinProjectPages<T>(
 			? page.id.trim().replaceAll("-", "").toLowerCase()
 			: "";
 	const ids = groupBy(pages, pageId);
+	const titles = groupBy(pages, (page) => exactTitle(page.title));
 	const selectors = pages.map(pageIdentity);
 	const matches = selectors.map((selector): Match<T> => {
 		if (!selector) return { state: "unknown" };
@@ -433,6 +434,8 @@ export function joinProjectPages<T>(
 		const selector = selectors[index]!;
 		const suppliedPath = projectPath(selector.path ?? "");
 		if (
+			(titleOnly.has(page) &&
+				titles.get(exactTitle(page.title))!.length !== 1) ||
 			!pageId(page) ||
 			ids.get(pageId(page))!.length !== 1 ||
 			(suppliedPath && disputed(paths, suppliedPath, page))
