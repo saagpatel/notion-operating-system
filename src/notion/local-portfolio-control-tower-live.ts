@@ -1,6 +1,22 @@
+import { registerProjectPage } from "../portfolio-audit/project-page-proof.js";
+import { singleTitle } from "./project-title-schema.js";
+import {
+	cappedReference,
+	inlineSelector,
+} from "../portfolio-audit/portfolio-truth.js";
+import {
+	type IdentityFragment,
+	validReference,
+	dateTarget,
+	normalizedReferenceId,
+} from "./identity-fragment.js";
+import { isDeepStrictEqual } from "node:util";
 import type { Client } from "@notionhq/client";
 import { normalizeNotionId } from "../utils/notion-id.js";
-import { DirectNotionClient } from "./direct-notion-client.js";
+import {
+	DirectNotionClient,
+	PageIdentityReader,
+} from "./direct-notion-client.js";
 import type {
 	ControlTowerBuildSessionRecord,
 	ControlTowerProjectRecord,
@@ -11,16 +27,8 @@ export interface NotionPageProperty {
 	id?: string;
 	type: string;
 	has_more?: boolean;
-	title?: Array<{
-		plain_text?: string;
-		type?: string;
-		mention?: { type?: string };
-	}>;
-	rich_text?: Array<{
-		plain_text?: string;
-		type?: string;
-		mention?: { type?: string };
-	}>;
+	title?: IdentityFragment[];
+	rich_text?: IdentityFragment[];
 	select?: { name?: string | null } | null;
 	status?: { name?: string | null } | null;
 	multi_select?: Array<{ name?: string }>;
@@ -55,6 +63,12 @@ interface RelationPropertyItemClient {
 }
 
 export interface FetchAllPagesOptions {
+	exactProjectIdentity?: boolean;
+	projectSchema?: {
+		id: string;
+		properties: Record<string, { type: string; id?: string }>;
+	};
+	retainPartialSelectors?: boolean;
 	filter?: Record<string, unknown>;
 	sorts?: Array<Record<string, unknown>>;
 	pageSize?: number;
@@ -98,88 +112,461 @@ export async function ensureLocalPortfolioControlTowerSchema(
 	});
 }
 
+function projectParent(value: unknown, source: string) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const parent = value as Record<string, unknown>;
+	return (
+		Object.keys(parent).every((k) =>
+			["type", "data_source_id", "database_id"].includes(k),
+		) &&
+		(parent.type === undefined || parent.type === "data_source_id") &&
+		typeof parent.data_source_id === "string" &&
+		!!normalizedReferenceId(source) &&
+		normalizedReferenceId(parent.data_source_id) ===
+			normalizedReferenceId(source)
+	);
+}
+
+const pendingTitles = new WeakMap<
+	DataSourcePageRef,
+	{ kind: "inline" | "complete"; inventory: Readonly<{ size: number }> }
+>();
+export function consumeProjectPage(page: DataSourcePageRef) {
+	const proof = pendingTitles.get(page);
+	pendingTitles.delete(page);
+	return proof;
+}
+
+// Entry point for exact portfolio joins. General-purpose fetchAllPages
+// calls can project or filter data and cannot establish uniqueness.
+export function fetchProjectInventory(
+	client: Client | DirectNotionClient,
+	dataSourceId: string,
+	titlePropertyName: string,
+	projectSchema: NonNullable<FetchAllPagesOptions["projectSchema"]>,
+	retainPartialSelectors = false,
+) {
+	return fetchAllPages(client, dataSourceId, titlePropertyName, {
+		exactProjectIdentity: true,
+		projectSchema,
+		retainPartialSelectors,
+	});
+}
+
 export async function fetchAllPages(
 	client: Client | DirectNotionClient,
 	dataSourceId: string,
 	titlePropertyName: string,
-	options: FetchAllPagesOptions = {},
+	input: FetchAllPagesOptions = {},
 ): Promise<DataSourcePageRef[]> {
-	const pages: DataSourcePageRef[] = [];
-	let nextCursor: string | undefined;
-	const pageSize = Math.max(
-		1,
-		Math.min(100, options.pageSize ?? options.maxResults ?? 100),
-	);
+	const options = structuredClone(input);
+	if (
+		options.exactProjectIdentity &&
+		(options.filter !== undefined || options.maxResults !== undefined)
+	)
+		throw new Error(
+			"Incomplete project inventory: filters and limits are not allowed",
+		);
+	const schema = options.projectSchema;
+	if (
+		options.exactProjectIdentity &&
+		(!schema ||
+			!singleTitle(schema.properties, titlePropertyName) ||
+			normalizeNotionId(schema.id) !== normalizeNotionId(dataSourceId) ||
+			schema.properties?.[titlePropertyName]?.type !== "title" ||
+			typeof schema.properties[titlePropertyName]?.id !== "string" ||
+			!schema.properties[titlePropertyName]?.id?.trim())
+	)
+		throw new Error("Missing or mismatched project schema");
+	if (options.exactProjectIdentity && schema) {
+		const ids = new Set<string>();
+		for (const { id } of Object.values(schema.properties)) {
+			if (id === undefined) continue;
+			if (
+				typeof id !== "string" ||
+				!id.trim() ||
+				id.trim() !== id ||
+				ids.has(id)
+			)
+				throw new Error("Invalid or duplicate project schema property ID");
+			ids.add(id);
+		}
+	}
+	function uniqueCellId(
+		properties: Record<string, unknown> | undefined,
+		id: string,
+	) {
+		return (
+			Object.values(properties ?? {}).filter(
+				(value) => (value as { id?: unknown } | null)?.id === id,
+			).length === 1
+		);
+	}
+	function matchesColumn(
+		properties: Record<string, unknown> | undefined,
+		name: string,
+		cell: NotionPageProperty | undefined,
+	) {
+		const expected = schema?.properties[name];
+		return (
+			!!expected &&
+			expected.type === cell?.type &&
+			typeof expected.id === "string" &&
+			!!expected.id.trim() &&
+			expected.id === cell?.id &&
+			uniqueCellId(properties, expected.id)
+		);
+	}
+	const reader = () =>
+		client instanceof DirectNotionClient
+			? client
+			: new PageIdentityReader({
+					requestJson<T extends object>(route: string) {
+						const [path, params] = route.slice(1).split("?");
+						return client.request<T>({
+							method: "get",
+							path: path!,
+							query: Object.fromEntries(new URLSearchParams(params)),
+						});
+					},
+				});
+	const titles = new WeakMap<DataSourcePageRef, unknown>();
+	const first = await enumerate();
+	if (!options.exactProjectIdentity || !first.multiple) return first.pages;
+	const second = await enumerate();
+	function evidence(pages: DataSourcePageRef[]) {
+		return new Map(
+			pages.map((page) => [
+				page.id,
+				{
+					title: page.title,
+					fragments: titles.get(page),
+					key: selectorEvidence(page, "Project Key"),
+					path: selectorEvidence(page, "Local Path"),
+					edited: page.lastEditedTime,
+				},
+			]),
+		);
+	}
+	if (!isDeepStrictEqual(evidence(first.pages), evidence(second.pages)))
+		throw new Error("Project inventory changed during pagination");
+	return second.pages;
+	async function enumerate() {
+		let hydrated = false;
+		const completed = new Map<number, NotionPageProperty>();
+		const pages: DataSourcePageRef[] = [];
+		const columns = new Set(Object.keys(schema?.properties ?? {}));
+		const seenPageIds = new Set<string>();
+		const seenCursors = new Set<string>();
+		let nextCursor: string | undefined;
+		const pageSize = Math.max(
+			1,
+			Math.min(100, options.pageSize ?? options.maxResults ?? 100),
+		);
 
-	while (true) {
-		const response =
-			client instanceof DirectNotionClient
-				? await client.queryDataSourcePages({
-						dataSourceId,
-						pageSize,
-						startCursor: nextCursor,
-						filter: options.filter,
-						sorts: options.sorts,
-					})
-				: ((await client.request({
-						path: `data_sources/${dataSourceId}/query`,
-						method: "post",
-						body: {
-							page_size: pageSize,
-							start_cursor: nextCursor,
+		while (true) {
+			const response =
+				client instanceof DirectNotionClient
+					? await client.queryDataSourcePages({
+							dataSourceId,
+							pageSize,
+							startCursor: nextCursor,
 							filter: options.filter,
 							sorts: options.sorts,
-						},
-					})) as {
-						results?: Array<{
-							id: string;
-							url: string;
-							created_time?: string;
-							last_edited_time?: string;
-							in_trash?: boolean;
-							archived?: boolean;
-							properties?: Record<string, NotionPageProperty>;
-						}>;
-						has_more?: boolean;
-						next_cursor?: string | null;
-					});
+						})
+					: ((await client.request({
+							path: `data_sources/${dataSourceId}/query`,
+							method: "post",
+							body: {
+								page_size: pageSize,
+								start_cursor: nextCursor,
+								filter: options.filter,
+								sorts: options.sorts,
+							},
+						})) as {
+							results?: Array<{
+								id: string;
+								url: string;
+								created_time?: string;
+								last_edited_time?: string;
+								in_trash?: boolean;
+								archived?: boolean;
+								properties?: Record<string, NotionPageProperty>;
+							}>;
+							request_status?: {
+								type?: string;
+								incomplete_reason?: string | null;
+							};
+							has_more?: boolean;
+							next_cursor?: string | null;
+						});
 
-		for (const page of response.results ?? []) {
-			if (page.in_trash || page.archived) {
-				continue;
+			if (options.exactProjectIdentity) {
+				if (
+					(response.request_status !== undefined &&
+						(response.request_status?.type !== "complete" ||
+							response.request_status?.incomplete_reason != null)) ||
+					!Array.isArray(response.results) ||
+					typeof response.has_more !== "boolean"
+				)
+					throw new Error("Incomplete project inventory");
+				const cursor = response.next_cursor;
+				if (response.has_more) {
+					if (
+						typeof cursor !== "string" ||
+						!cursor.trim() ||
+						seenCursors.has(cursor)
+					)
+						throw new Error("Incomplete project pagination");
+					seenCursors.add(cursor);
+				} else if (cursor != null)
+					throw new Error("Inconsistent project pagination");
 			}
-			pages.push({
-				id: normalizeNotionId(page.id),
-				url: page.url,
-				createdTime: page.created_time,
-				lastEditedTime: page.last_edited_time,
-				title: titleFromProperty(
-					(page.properties as Record<string, NotionPageProperty> | undefined)?.[
-						titlePropertyName
-					],
-				),
-				properties: (page.properties ?? {}) as Record<
-					string,
-					NotionPageProperty
-				>,
-			});
-			if (
-				options.maxResults !== undefined &&
-				pages.length >= options.maxResults
-			) {
-				return pages.slice(0, options.maxResults);
+			for (const raw of response.results ?? []) {
+				const page = options.exactProjectIdentity
+					? structuredClone(raw)
+					: { ...raw };
+				if (options.exactProjectIdentity) {
+					if (typeof page.id !== "string" || !page.id.trim())
+						throw new Error("Missing project page id");
+					const id = normalizedReferenceId(page.id);
+					for (const name of ["Local Path", "Project Key"])
+						if (page.properties && Object.hasOwn(page.properties, name))
+							columns.add(name);
+					if (!id || seenPageIds.has(id))
+						throw new Error("Missing or repeated project page id");
+					seenPageIds.add(id);
+				}
+				if (options.exactProjectIdentity) {
+					if (
+						page.in_trash !== undefined &&
+						page.archived !== undefined &&
+						page.in_trash !== page.archived
+					)
+						throw new Error("Conflicting project lifecycle flags");
+					const parent = (raw as { parent?: unknown }).parent;
+					if (parent !== undefined && !projectParent(parent, dataSourceId))
+						throw new Error("Wrong project parent");
+					if (page.archived === undefined && page.in_trash === undefined)
+						throw new Error("Missing project lifecycle flag");
+					for (const flag of ["in_trash", "archived"] as const)
+						if (Object.hasOwn(page, flag) && typeof page[flag] !== "boolean")
+							throw new Error("Invalid project lifecycle flag");
+				}
+				if (page.in_trash || page.archived) {
+					continue;
+				}
+				if (
+					options.exactProjectIdentity &&
+					(raw as { parent?: unknown }).parent === undefined
+				)
+					throw new Error("Missing project parent");
+				let title = (
+					page.properties as Record<string, NotionPageProperty> | undefined
+				)?.[titlePropertyName];
+				if (
+					options.exactProjectIdentity &&
+					(!singleTitle(page.properties, titlePropertyName) ||
+						!matchesColumn(page.properties, titlePropertyName, title)) &&
+					title?.type === "title"
+				)
+					throw new Error("Project title schema mismatch");
+				const preview = options.exactProjectIdentity
+					? titleEvidence(title)
+					: undefined;
+				let verified: unknown;
+				let hydratedCell = false;
+
+				if (
+					options.exactProjectIdentity &&
+					title?.type === "title" &&
+					title.id &&
+					Array.isArray(title.title) &&
+					(title.has_more || title.title.length >= 25)
+				) {
+					hydrated = true;
+					hydratedCell = true;
+					const client = reader();
+					const complete = await client.retrieveFullTitle(page.id, title.id);
+					const refreshed = await client.retrievePageState(page.id);
+					if (
+						!singleTitle(refreshed.properties, titlePropertyName) ||
+						!uniqueCellId(refreshed.properties, title.id) ||
+						(["Local Path", "Project Key"] as const).some((name) => {
+							const id = schema?.properties[name]?.id;
+							return (
+								id &&
+								uniqueCellId(refreshed.properties, id) !==
+									uniqueCellId(page.properties, id)
+							);
+						}) ||
+						!normalizedReferenceId(refreshed.id) ||
+						(refreshed.rawParent !== undefined &&
+							!projectParent(refreshed.rawParent, dataSourceId)) ||
+						!normalizedReferenceId(refreshed.parentDataSourceId) ||
+						normalizedReferenceId(refreshed.parentDataSourceId) !==
+							normalizedReferenceId(dataSourceId) ||
+						(refreshed.parentType !== undefined &&
+							refreshed.parentType !== "data_source_id") ||
+						(refreshed.inTrash === undefined &&
+							refreshed.archived === undefined) ||
+						(refreshed.inTrash !== undefined && refreshed.inTrash !== false) ||
+						(refreshed.archived !== undefined &&
+							refreshed.archived !== false) ||
+						!page.last_edited_time ||
+						refreshed.lastEditedTime !== page.last_edited_time ||
+						normalizedReferenceId(refreshed.id) !==
+							normalizedReferenceId(page.id) ||
+						!isDeepStrictEqual(
+							titleEvidence(refreshed.properties[titlePropertyName]),
+							titleEvidence(title),
+						) ||
+						(["Project Key", "Local Path"] as const).some(
+							(name) =>
+								!isDeepStrictEqual(
+									selectorEvidence(
+										{
+											properties: refreshed.properties as Record<
+												string,
+												NotionPageProperty
+											>,
+										},
+										name,
+									),
+									selectorEvidence(
+										{
+											properties: page.properties as Record<
+												string,
+												NotionPageProperty
+											>,
+										},
+										name,
+									),
+								),
+						)
+					)
+						throw new Error("Project changed during title hydration");
+					if (title.has_more && complete.length <= title.title.length)
+						throw new Error("Incomplete project title hydration");
+					verified = verifiedTitle(complete);
+					const visible = alignPreview(title.title, complete, title.has_more);
+					if (visible.length !== title.title.length)
+						throw new Error("Inconsistent project title length");
+					title = {
+						...title,
+						has_more: false,
+						title: complete,
+					};
+
+					page.properties = { ...page.properties, [titlePropertyName]: title };
+				}
+				if (
+					options.exactProjectIdentity &&
+					(!page.id?.trim() ||
+						title?.type !== "title" ||
+						title.has_more ||
+						!Array.isArray(title.title) ||
+						(!verified && title.title.length >= 25) ||
+						(!options.retainPartialSelectors &&
+							(["Local Path", "Project Key"] as const).some(
+								(name) =>
+									!inlineSelector(
+										{
+											properties: page.properties as Record<
+												string,
+												NotionPageProperty
+											>,
+										},
+										name,
+									).complete,
+							)) ||
+						title.title.some((item) => typeof item?.plain_text !== "string"))
+				)
+					throw new Error("Unreadable project identity");
+				if (options.exactProjectIdentity)
+					for (const name of ["Local Path", "Project Key"] as const)
+						selectorEvidence(
+							{
+								properties: page.properties as Record<
+									string,
+									NotionPageProperty
+								>,
+							},
+							name,
+						);
+				if (options.exactProjectIdentity && !verified)
+					verified = verifiedTitle(title!.title!);
+				pages.push({
+					id: normalizeNotionId(page.id),
+					url: page.url,
+					createdTime: page.created_time,
+					lastEditedTime: page.last_edited_time,
+					title: options.exactProjectIdentity
+						? (title?.title?.map((item) => item.plain_text).join("") ?? "")
+						: titleFromProperty(title),
+					properties: (page.properties ?? {}) as Record<
+						string,
+						NotionPageProperty
+					>,
+				});
+				if (options.exactProjectIdentity && title && hydratedCell)
+					completed.set(pages.length - 1, title);
+				if (options.exactProjectIdentity)
+					titles.set(pages[pages.length - 1]!, [
+						preview,
+						verified,
+						...(["Project Key", "Local Path"] as const).map((name) => [
+							Object.hasOwn(page.properties!, name),
+							selectorEvidence(pages[pages.length - 1]!, name),
+						]),
+					]);
+				if (
+					!options.exactProjectIdentity &&
+					options.maxResults !== undefined &&
+					pages.length >= options.maxResults
+				) {
+					return { pages: pages.slice(0, options.maxResults), multiple: false };
+				}
 			}
+
+			if (!response.has_more || !response.next_cursor) {
+				break;
+			}
+			nextCursor = response.next_cursor;
 		}
 
-		if (!response.has_more || !response.next_cursor) {
-			break;
+		if (options.exactProjectIdentity) {
+			for (const page of pages) {
+				const original = { ...page.properties };
+				for (const name of ["Local Path", "Project Key"] as const) {
+					if (!columns.has(name)) continue;
+					if (Object.hasOwn(page.properties, name)) {
+						if (
+							Object.hasOwn(schema!.properties, name) &&
+							matchesColumn(original, name, original[name])
+						)
+							continue;
+						if (!options.retainPartialSelectors)
+							throw new Error("Project selector schema mismatch");
+					}
+					if (!options.retainPartialSelectors)
+						throw new Error("Missing project selector cell");
+					page.properties[name] = { type: "missing" };
+				}
+			}
 		}
-		nextCursor = response.next_cursor;
+		const inventory = Object.freeze({ size: pages.length });
+		if (options.exactProjectIdentity)
+			for (const [index, page] of pages.entries()) {
+				pendingTitles.set(page, {
+					inventory,
+					kind: completed.has(index) ? "complete" : "inline",
+				});
+				await registerProjectPage(page);
+			}
+		return { pages, multiple: hydrated || seenCursors.size > 0 };
 	}
-
-	return pages;
 }
-
 export async function hydrateCompleteRelationProperties(
 	client: RelationPropertyItemClient,
 	pages: DataSourcePageRef[],
@@ -471,4 +858,162 @@ function colorize(
 	entries: Array<[string, string]>,
 ): Array<{ name: string; color: string }> {
 	return entries.map(([name, color]) => ({ name, color }));
+}
+
+function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
+	return item.href ?? null;
+}
+
+function selectorEvidence(
+	page: Pick<DataSourcePageRef, "properties">,
+	name: "Project Key" | "Local Path",
+) {
+	const cell = page.properties[name];
+	return [
+		inlineSelector(page, name),
+		cell?.type,
+		cell?.id,
+		cell?.has_more,
+		Array.isArray(cell?.rich_text)
+			? cell.rich_text.map(
+					(item) =>
+						item && [
+							item.type ?? "text",
+							item.mention?.type,
+							mentionPayload(item),
+							linkTarget(item),
+							mentionTarget(item),
+							item.plain_text,
+						],
+				)
+			: undefined,
+	];
+}
+
+function titleEvidence(input: unknown) {
+	const cell = input as NotionPageProperty | undefined;
+	if (
+		!cell ||
+		cell.type !== "title" ||
+		!Array.isArray(cell.title) ||
+		(cell.has_more !== undefined && typeof cell.has_more !== "boolean") ||
+		"unsupported" in cell ||
+		"incomplete" in cell ||
+		cell.title.some((item) => typeof item?.plain_text !== "string")
+	)
+		throw new Error("Invalid inline project title");
+	let references = 0;
+	for (const item of cell.title) {
+		const capped = cappedReference(item) && ++references > 25;
+		if (validReference(item, capped)) continue;
+		throw new Error("Inconsistent project title reference target");
+	}
+	return [
+		cell.id,
+		cell.has_more,
+		cell.title.map((item) => [
+			item.type ?? "text",
+			item.mention?.type,
+			mentionPayload(item),
+			linkTarget(item),
+			mentionTarget(item),
+			item.plain_text,
+		]),
+	];
+}
+
+// ID references are projected to avoid comparing mutable display metadata.
+// Other reference kinds (including dates and previews) retain their full target.
+function mentionPayload(item: IdentityFragment) {
+	if (item.type === "equation") return item.equation?.expression;
+	const m = item.mention;
+	if (m?.type === "date") return dateTarget(m.date);
+	if (m?.type === "template_mention") return m.template_mention;
+	return undefined;
+}
+function mentionTarget(item: IdentityFragment) {
+	const m = item.mention;
+	if (m?.type === "link_mention") return m.link_mention?.href;
+	if (m?.type === "link_preview") return m.link_preview?.url;
+	if (
+		m?.type !== "user" &&
+		m?.type !== "page" &&
+		m?.type !== "database" &&
+		m?.type !== "custom_emoji"
+	)
+		return undefined;
+	const id = m[m.type]?.id;
+	return typeof id === "string"
+		? id.replaceAll("-", "").toLowerCase()
+		: undefined;
+}
+
+function verifiedTitle(fragments: NonNullable<NotionPageProperty["title"]>) {
+	return fragments.map((item) => {
+		if (
+			typeof item?.plain_text !== "string" ||
+			(item.type === "mention" && !item.mention?.type)
+		)
+			throw new Error("Invalid project title fragment");
+		const target = mentionTarget(item);
+		if (!validReference(item))
+			throw new Error("Missing project title reference target");
+		return [
+			item.type ?? "text",
+			item.mention?.type,
+			mentionPayload(item),
+			target,
+			linkTarget(item),
+			item.plain_text,
+		];
+	});
+}
+
+// Only page/user references beyond the cap are optional. Taking the
+// earliest matching one leaves every later choice available.
+function alignPreview(
+	preview: IdentityFragment[],
+	complete: IdentityFragment[],
+	more?: boolean,
+) {
+	if (more === false && complete.length !== preview.length)
+		throw new Error("Inconsistent project title length");
+	let references = 0;
+	const visible: IdentityFragment[] = [];
+	for (const [position, resolved] of complete.entries()) {
+		const item = preview[visible.length];
+		if (!item && more === true) break;
+		const afterCap = cappedReference(resolved) && ++references > 25;
+		const redacted =
+			afterCap &&
+			item?.plain_text ===
+				(resolved.mention?.type === "user" ? "Anonymous" : "Untitled");
+		if (
+			item &&
+			(resolved.type ?? "text") === (item.type ?? "text") &&
+			resolved.mention?.type === item.mention?.type &&
+			isDeepStrictEqual(mentionPayload(item), mentionPayload(resolved)) &&
+			((redacted && item.href == null) ||
+				(item.href ?? null) === (resolved.href ?? null)) &&
+			((redacted && mentionTarget(item) === undefined) ||
+				mentionTarget(item) === mentionTarget(resolved)) &&
+			(redacted || item.plain_text === resolved.plain_text)
+		) {
+			visible.push(resolved);
+			if (
+				more === true &&
+				visible.length === preview.length &&
+				position === complete.length - 1
+			)
+				throw new Error("Incomplete project title hydration");
+		} else if (!afterCap || more === false) {
+			throw new Error(
+				!item
+					? "Inconsistent project title length"
+					: "Inconsistent project title",
+			);
+		}
+	}
+
+	return visible;
 }

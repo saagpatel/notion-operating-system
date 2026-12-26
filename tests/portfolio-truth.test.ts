@@ -1,3 +1,9 @@
+import { vi } from "vitest";
+// These unit tests exercise inline matching. Reader tests verify issuance.
+vi.mock("../src/portfolio-audit/project-page-proof.js", () => ({
+	pageProof: () => "inline",
+	completeInventory: () => true,
+}));
 import { homedir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
@@ -725,8 +731,8 @@ test("a flattened title alone cannot prove a page match", async () => {
 	]) {
 		const detached = { ...full, properties };
 		expect(pageIdentity(detached)).toBeUndefined();
-		expect(joinProjectPages([detached], truth.lookup)[0]?.state).not.toBe(
-			"matched",
-		);
+		const result = joinProjectPages([detached], truth.lookup);
+		expect(result).toHaveLength(1);
+		expect(result[0]?.state).not.toBe("matched");
 	}
 });

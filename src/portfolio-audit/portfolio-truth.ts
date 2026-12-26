@@ -1,3 +1,4 @@
+import { pageProof, completeInventory } from "./project-page-proof.js";
 import { validReference } from "../notion/identity-fragment.js";
 import { losAngelesToday } from "../utils/date.js";
 import { homedir } from "node:os";
@@ -38,6 +39,7 @@ export function projectPath(value: string): string {
 // The ordinary reader trims the flattened title. Recover its exact
 // spelling from a complete property without aliasing padded names.
 function exactPage(page: DataSourcePageRef): DataSourcePageRef {
+	if (pageProof(page) !== "inline") return page;
 	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title" || !Array.isArray(cell.title)) continue;
 		if (cell.title.some((item) => typeof item?.plain_text !== "string"))
@@ -59,6 +61,9 @@ export function cappedReference(item?: {
 	);
 }
 function partialTitle(page: DataSourcePageRef): string | undefined {
+	const proof = pageProof(page);
+	if (!proof) return "";
+	if (proof === "complete") return undefined;
 	if (
 		Object.values(page.properties).filter((cell) => cell?.type === "title")
 			.length !== 1
@@ -92,6 +97,21 @@ export function selectorText(
 	page: Pick<DataSourcePageRef, "properties">,
 	name: "Local Path" | "Project Key",
 ) {
+	if (!pageProof(page)) return { complete: false, text: "" };
+	return inlineSelector(page, name);
+}
+export function inlineSelector(
+	page: Pick<DataSourcePageRef, "properties">,
+	name: "Local Path" | "Project Key",
+) {
+	const candidate = page.properties[name];
+	if (candidate?.id === "title") return { complete: false, text: "" };
+	if (
+		candidate?.id !== undefined &&
+		Object.values(page.properties).filter((other) => other?.id === candidate.id)
+			.length !== 1
+	)
+		return { complete: false, text: "" };
 	if (!Object.hasOwn(page.properties, name))
 		return { complete: true, text: "" };
 	const cell = page.properties[name];
@@ -219,6 +239,8 @@ export function joinProjectPages<T>(
 	pages: DataSourcePageRef[],
 	lookup: (identity: Identity) => Match<T>,
 ): Match<T>[] {
+	pages = Array.from(pages);
+	if (!completeInventory(pages)) return pages.map(() => ({ state: "unknown" }));
 	pages = pages.map(exactPage);
 	const keys = new Map<string, Set<DataSourcePageRef>>();
 	const paths = new Map<string, Set<DataSourcePageRef>>();
@@ -237,6 +259,13 @@ export function joinProjectPages<T>(
 		const key = selectorText(page, "Project Key"),
 			local = selectorText(page, "Local Path");
 		const truncated = partialTitle(page);
+		// Disputed hydration invalidates the row as a source of exclusion evidence.
+		if (!pageProof(page)) {
+			partialTitles.push("");
+			partialKeys.push("");
+			partialPaths.push({ prefix: "", title: "" });
+			continue;
+		}
 		if (truncated !== undefined) allTitlePrefixes.push(truncated);
 		const title = truncated === undefined ? exactTitle(page.title) : "";
 		if (!local.text.trim() && !key.text.trim()) {

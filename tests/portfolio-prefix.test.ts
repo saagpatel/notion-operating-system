@@ -1,3 +1,9 @@
+import { vi } from "vitest";
+// These unit tests exercise inline matching. Reader tests verify issuance.
+vi.mock("../src/portfolio-audit/project-page-proof.js", () => ({
+	pageProof: () => "inline",
+	completeInventory: () => true,
+}));
 import { expect, test } from "vitest";
 import {
 	indexTruthProjects,
