@@ -260,3 +260,27 @@ test("selector-only views cannot establish title ownership", () => {
 		});
 	}
 });
+
+test("verified selector views carry the same requirement on spread", () => {
+	const { page, cell } = fixture();
+	const rich = {
+		id: "key",
+		type: "rich_text",
+		rich_text: [{ plain_text: "alpha" }],
+	};
+	Object.assign(page.properties, {
+		"Project Key": rich,
+		"Local Path": { ...rich, id: "path" },
+	});
+	recordHydratedTitle(page, cell);
+	for (const name of ["Project Key", "Local Path"] as const) {
+		const view = { properties: page.properties };
+		expect(selectorText(Object.freeze({ ...view }), name).complete).toBe(false);
+		expect(selectorText(view, name)).toEqual({ complete: true, text: "alpha" });
+		const detached = {
+			...view,
+			properties: { [name]: { ...rich, id: cell.id } },
+		};
+		expect(selectorText(detached, name)).toEqual({ complete: false, text: "" });
+	}
+});
