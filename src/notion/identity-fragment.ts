@@ -189,6 +189,18 @@ function matchingDestination(
 	}
 }
 
+// Node 26 has Temporal. The project targets ES2022 declaration files.
+declare const Temporal: {
+	PlainDateTime: {
+		from(value: string): {
+			toZonedDateTime(
+				zone: string,
+				options: { disambiguation: "reject" },
+			): { epochMilliseconds: number };
+		};
+	};
+	Instant: { from(value: string): { epochMilliseconds: number } };
+};
 function validDate(date: NonNullable<IdentityFragment["mention"]>["date"]) {
 	if (!date) return false;
 	const zone = date.time_zone;
@@ -215,7 +227,15 @@ function validDate(date: NonNullable<IdentityFragment["mention"]>["date"]) {
 			return NaN;
 		if (value.length === 10) return zone == null ? day.valueOf() : NaN;
 		if ((zone == null) !== Boolean(match[2])) return NaN;
-		return Date.parse(value + (zone == null ? "" : "Z"));
+		try {
+			return zone == null
+				? Temporal.Instant.from(value).epochMilliseconds
+				: Temporal.PlainDateTime.from(value).toZonedDateTime(zone, {
+						disambiguation: "reject",
+					}).epochMilliseconds;
+		} catch {
+			return NaN;
+		}
 	}
 	const start = instant(date.start);
 	return (

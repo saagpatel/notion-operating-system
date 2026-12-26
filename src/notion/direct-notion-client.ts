@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { type IdentityFragment, validReference } from "./identity-fragment.js";
-type TitleItem = IdentityFragment & { plain_text: string };
+type TitleItem = IdentityFragment & { plain_text: string; href?: string };
 import type {
 	ContentUpdate,
 	CreatePageInput,
