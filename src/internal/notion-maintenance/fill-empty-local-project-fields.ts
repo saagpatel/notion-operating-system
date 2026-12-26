@@ -21,6 +21,7 @@ import {
 	type DataSourcePageRef,
 	datePropertyValue,
 	fetchAllPages,
+	fetchProjectInventory,
 	multiSelectValue,
 	richTextValue,
 	selectPropertyValue,
@@ -199,12 +200,12 @@ async function main(): Promise<void> {
 		eventPages,
 	] = await Promise.all([
 		buildProjectIntelligenceDataset(),
-		fetchAllPages(sdk, workspaceIds.getDataSource("localProjects"), "Name", {
-			exactProjectIdentity: true,
-			projectSchema: await api.retrieveDataSource(
-				workspaceIds.getDataSource("localProjects"),
-			),
-		}),
+		fetchProjectInventory(
+			sdk,
+			workspaceIds.getDataSource("localProjects"),
+			"Name",
+			await api.retrieveDataSource(workspaceIds.getDataSource("localProjects")),
+		),
 		fetchAllPages(sdk, config.relatedDataSources.buildLogId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.researchId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.skillsId, "Title"),

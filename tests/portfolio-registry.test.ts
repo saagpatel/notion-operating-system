@@ -129,7 +129,7 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			await writeFile(file, JSON.stringify({ projects }));
 			const dataset = await buildProjectIntelligenceDataset();
 			expect(dataset.projects).toHaveLength(2);
-			const { fetchAllPages } =
+			const { fetchProjectInventory } =
 				await import("../src/notion/local-portfolio-control-tower-live.js");
 			const source = "5".repeat(32);
 			const page = (id: string, path: string) => ({
@@ -150,20 +150,17 @@ test("dataset publishes separate registry values for namesakes in both input ord
 				},
 			});
 			const read = (results: ReturnType<typeof page>[]) =>
-				fetchAllPages(
+				fetchProjectInventory(
 					{
 						request: vi.fn().mockResolvedValue({ results, has_more: false }),
-					} as unknown as Parameters<typeof fetchAllPages>[0],
+					} as unknown as Parameters<typeof fetchProjectInventory>[0],
 					source,
 					"Name",
 					{
-						exactProjectIdentity: true,
-						projectSchema: {
-							id: source,
-							properties: {
-								Name: { id: "title", type: "title" },
-								"Local Path": { id: "path", type: "rich_text" },
-							},
+						id: source,
+						properties: {
+							Name: { id: "title", type: "title" },
+							"Local Path": { id: "path", type: "rich_text" },
 						},
 					},
 				);
