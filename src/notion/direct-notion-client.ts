@@ -3,6 +3,7 @@ import {
 	type IdentityFragment,
 	validReference,
 	normalizedReferenceId,
+	dateTarget,
 } from "./identity-fragment.js";
 type TitleItem = IdentityFragment & { plain_text: string; href?: string };
 import type {
@@ -311,7 +312,9 @@ export class DirectNotionClient implements NotionApi {
 					const mention =
 						m.type === "link_mention"
 							? { type: m.type, link_mention: { href: m.link_mention?.href } }
-							: { type: m.type, [m.type]: m[m.type] };
+							: m.type === "date"
+								? { type: m.type, date: dateTarget(m.date) }
+								: { type: m.type, [m.type]: m[m.type] };
 					title.push({ ...base, type: "mention", mention });
 					continue;
 				}

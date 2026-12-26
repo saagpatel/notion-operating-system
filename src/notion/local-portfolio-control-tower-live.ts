@@ -2,7 +2,11 @@ import {
 	cappedReference,
 	selectorText,
 } from "../portfolio-audit/portfolio-truth.js";
-import { type IdentityFragment, validReference } from "./identity-fragment.js";
+import {
+	type IdentityFragment,
+	validReference,
+	dateTarget,
+} from "./identity-fragment.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Client } from "@notionhq/client";
 import { normalizeNotionId } from "../utils/notion-id.js";
@@ -720,7 +724,7 @@ function titleEvidence(input: unknown) {
 function mentionPayload(item: IdentityFragment) {
 	if (item.type === "equation") return item.equation?.expression;
 	const m = item.mention;
-	if (m?.type === "date") return m.date;
+	if (m?.type === "date") return dateTarget(m.date);
 	if (m?.type === "template_mention") return m.template_mention;
 	return undefined;
 }
