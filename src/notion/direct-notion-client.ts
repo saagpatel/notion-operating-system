@@ -729,13 +729,63 @@ function propertyList(response: object) {
 	);
 }
 function exclusiveItem(item: object, type: string) {
+	if ("object" in item && item.object !== "property_item") return false;
 	return Object.keys(item).every((key) =>
 		["object", "id", "type", "request_status", "next_url", type].includes(key),
 	);
 }
 // The result rows contain the rolled-up values, not the aggregate.
 // Their property IDs and types may differ from the count descriptor.
-function singularResult(value: unknown) {
+function singularValue(type: string, value: unknown): boolean {
+	if (Array.isArray(value))
+		return value.every((part) => singularValue(type, part));
+	if (!value || typeof value !== "object")
+		return type !== "formula" && type !== "rollup";
+	const data = value as Record<string, unknown>;
+	const kind = data["type"];
+	if (type === "formula" || type === "rollup") {
+		const allowed =
+			type === "formula"
+				? ["number", "string", "date", "boolean"]
+				: ["number", "date", "array"];
+		if (
+			typeof kind !== "string" ||
+			!allowed.includes(kind) ||
+			!Object.hasOwn(data, kind) ||
+			!Object.keys(data).every(
+				(k) =>
+					k === "type" ||
+					k === kind ||
+					k === "request_status" ||
+					(type === "rollup" && k === "function"),
+			)
+		)
+			return false;
+		const payload = data[kind];
+		if (kind === "array")
+			return Array.isArray(payload) && payload.every(singularResult);
+		if (payload === null) return true;
+		if (kind === "date")
+			return (
+				typeof payload === "object" &&
+				!Array.isArray(payload) &&
+				"start" in payload
+			);
+		return typeof payload === kind;
+	}
+	if (type === "title" || type === "rich_text") {
+		const variants = ["text", "mention", "equation"];
+		return kind === undefined
+			? typeof data["plain_text"] === "string" &&
+					!variants.some((k) => k in data)
+			: typeof kind === "string" &&
+					variants.includes(kind) &&
+					Object.hasOwn(data, kind) &&
+					variants.every((k) => k === kind || !(k in data));
+	}
+	return true;
+}
+function singularResult(value: unknown): boolean {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const row = value as Record<string, unknown>;
 	const type = row["type"];
@@ -745,7 +795,8 @@ function singularResult(value: unknown) {
 		!["object", "id", "type", "request_status", "next_url"].includes(type) &&
 		(row["object"] === undefined || row["object"] === "property_item") &&
 		Object.hasOwn(row, type) &&
-		exclusiveItem(row, type)
+		exclusiveItem(row, type) &&
+		singularValue(type, row[type])
 	);
 }
 export class PageIdentityReader {
