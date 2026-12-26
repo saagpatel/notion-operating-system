@@ -230,3 +230,60 @@ test("schema projection preserves nested warnings on required descriptors", asyn
 		).toMatchObject({ unsupported: true });
 	}
 });
+
+test("canonical paths and target properties survive destination parsing", async () => {
+	const requestJson = vi.fn().mockResolvedValueOnce({
+		results: [],
+		has_more: false,
+		property_item: {
+			id: "A%3AB",
+			type: "rollup",
+			rollup: { type: "number", function: "count", number: 26 },
+		},
+	});
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	expect(await client.retrieveRollupCount("page", "A:B")).toBe(26);
+	const id = "1".repeat(32);
+	requestJson.mockResolvedValueOnce({
+		id,
+		properties: {
+			Name: { id: "title", type: "title" },
+			Sessions: { id: "a", type: "relation", relation: { data_source_id: id } },
+			Count: {
+				id: "b",
+				type: "rollup",
+				rollup: {
+					relation_property_id: "a",
+					rollup_property_id: "title",
+					function: "count",
+				},
+			},
+		},
+	});
+	const schemaSnapshot = await client.retrieveDataSource(id);
+	const { DestinationSchema } = await import("../src/types.js");
+	const destination = {
+		alias: "fixture",
+		sourceUrl: "https://example.invalid/",
+		destinationType: "data_source",
+		mode: "create_new_page",
+	};
+	const { properties } = DestinationSchema.parse({
+		...destination,
+		schemaSnapshot: JSON.parse(JSON.stringify(schemaSnapshot)),
+	}).schemaSnapshot!;
+	expect(properties["Count"]?.rollup?.relation_property_id).toBe("a");
+	expect(properties["Sessions"]?.id).toBe("a");
+	const old = { name: "Name", type: "title", writable: true };
+	expect(
+		DestinationSchema.parse({
+			...destination,
+			schemaSnapshot: { ...schemaSnapshot, properties: { Name: old } },
+		}).schemaSnapshot?.properties["Name"],
+	).toEqual(old);
+	expect(properties["Sessions"]?.relation?.data_source_id).toBe(id);
+	expect(properties["Count"]?.rollup?.rollup_property_id).toBe("title");
+});

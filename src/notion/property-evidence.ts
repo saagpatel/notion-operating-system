@@ -55,3 +55,15 @@ export function markers(value: object) {
 		...("incomplete" in value ? { incomplete: true } : {}),
 	};
 }
+
+export function encodeNotionPathSegment(value: string): string {
+	try {
+		return encodeURIComponent(decodeURIComponent(value));
+	} catch {
+		return encodeURIComponent(value);
+	}
+}
+
+export function propertyKey(value: unknown) {
+	return typeof value === "string" ? encodeNotionPathSegment(value) : undefined;
+}
