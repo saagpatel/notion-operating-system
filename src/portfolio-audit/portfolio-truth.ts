@@ -1,3 +1,4 @@
+import { markedPayload } from "../notion/property-evidence.js";
 import { pageProof, completeInventory } from "./project-page-proof.js";
 import { validReference } from "../notion/identity-fragment.js";
 import { losAngelesToday } from "../utils/date.js";
@@ -89,7 +90,8 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 			prefix += fragment.plain_text;
 			if (cappedReference(fragment) && ++mentions === 25) return prefix;
 		}
-		if (cell.has_more || cell.title.length >= 25) return prefix;
+		if (page.titlePartial || cell.has_more || cell.title.length >= 25)
+			return prefix;
 		if (prefix !== page.title) return "";
 	}
 	return undefined;
@@ -108,7 +110,8 @@ export function inlineSelector(
 	name: "Local Path" | "Project Key",
 ) {
 	const candidate = page.properties[name];
-	if (candidate?.id === "title") return { complete: false, text: "" };
+	if (markedPayload(candidate) || candidate?.id === "title")
+		return { complete: false, text: "" };
 	if (
 		candidate?.id !== undefined &&
 		Object.values(page.properties).filter((other) => other?.id === candidate.id)
@@ -143,7 +146,7 @@ export function inlineSelector(
 }
 export function pageIdentity(page: DataSourcePageRef): Identity | undefined {
 	page = exactPage(page);
-	if (partialTitle(page) !== undefined) return undefined;
+	if (page.titlePartial || partialTitle(page) !== undefined) return undefined;
 	const key = selectorText(page, "Project Key"),
 		local = selectorText(page, "Local Path");
 	if (!key.complete || !local.complete || key.text !== key.text.trim())

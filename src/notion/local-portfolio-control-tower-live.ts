@@ -1,3 +1,9 @@
+import {
+	incompleteEnvelope,
+	marked,
+	markedPayload,
+} from "./property-evidence.js";
+import { snapshotRevision } from "./snapshot-revision.js";
 import { registerProjectPage } from "../portfolio-audit/project-page-proof.js";
 import { singleTitle } from "./project-title-schema.js";
 import {
@@ -23,6 +29,30 @@ import type {
 	LocalPortfolioControlTowerConfig,
 } from "./local-portfolio-control-tower.js";
 
+function validSnapshotDate(date: NotionPageProperty["date"]) {
+	if (date === null) return true;
+	if (!date || typeof date.start !== "string") return false;
+	const zone = date.time_zone;
+	if (zone != null) {
+		if (typeof zone !== "string" || !/^[A-Za-z][A-Za-z0-9_+\/-]*$/.test(zone))
+			return false;
+		try {
+			new Intl.DateTimeFormat("en", { timeZone: zone });
+		} catch {
+			return false;
+		}
+	}
+	function valid(value: unknown) {
+		if (typeof value !== "string") return false;
+		if (zone != null) return snapshotRevision(value + "Z");
+		return (
+			snapshotRevision(value) ||
+			(/^\d{4}-\d{2}-\d{2}$/.test(value) &&
+				snapshotRevision(value + "T00:00:00Z"))
+		);
+	}
+	return valid(date.start) && (date.end == null || valid(date.end));
+}
 export interface NotionPageProperty {
 	id?: string;
 	type: string;
@@ -35,13 +65,18 @@ export interface NotionPageProperty {
 	relation?: Array<{ id: string }>;
 	people?: Array<{ id?: string }>;
 	checkbox?: boolean;
-	date?: { start?: string | null } | null;
+	date?: {
+		start?: string | null;
+		end?: string | null;
+		time_zone?: string | null;
+	} | null;
 	number?: number | null;
 	rollup?: { type: string; number?: number | null; function?: string } | null;
 	url?: string | null;
 }
 
 export interface DataSourcePageRef {
+	titlePartial?: boolean;
 	id: string;
 	url: string;
 	title: string;
@@ -66,9 +101,17 @@ export interface FetchAllPagesOptions {
 	exactProjectIdentity?: boolean;
 	projectSchema?: {
 		id: string;
-		properties: Record<string, { type: string; id?: string }>;
+		properties: Record<
+			string,
+			{
+				type: string;
+				id?: string;
+				rollup?: { relation_property_id?: string; function?: string };
+			}
+		>;
 	};
 	retainPartialSelectors?: boolean;
+	snapshotOnly?: boolean;
 	filter?: Record<string, unknown>;
 	sorts?: Array<Record<string, unknown>>;
 	pageSize?: number;
@@ -137,20 +180,48 @@ export function consumeProjectPage(page: DataSourcePageRef) {
 	return proof;
 }
 
+// Bind even an empty enumeration to its source. Keep the original members
+// private so replacing or removing a row cannot mint a live-read receipt.
+const issuedInventories = new WeakMap<
+	DataSourcePageRef[],
+	{ observedAt: string; source: string; members: DataSourcePageRef[] }
+>();
+export function snapshotPages(pages: DataSourcePageRef[], source: string) {
+	const issued = issuedInventories.get(pages);
+	if (
+		!issued ||
+		issued.source !== normalizeNotionId(source) ||
+		issued.members.length !== pages.length ||
+		issued.members.some((page, i) => page !== pages[i])
+	)
+		throw new Error(
+			"Snapshot requires an unchanged inventory from the requested source",
+		);
+	return { pages: issued.members.slice(), observedAt: issued.observedAt };
+}
 // Entry point for exact portfolio joins. General-purpose fetchAllPages
 // calls can project or filter data and cannot establish uniqueness.
-export function fetchProjectInventory(
+export async function fetchProjectInventory(
 	client: Client | DirectNotionClient,
 	dataSourceId: string,
 	titlePropertyName: string,
 	projectSchema: NonNullable<FetchAllPagesOptions["projectSchema"]>,
 	retainPartialSelectors = false,
+	mode?: "snapshot",
 ) {
-	return fetchAllPages(client, dataSourceId, titlePropertyName, {
+	const pages = await fetchAllPages(client, dataSourceId, titlePropertyName, {
 		exactProjectIdentity: true,
 		projectSchema,
 		retainPartialSelectors,
+		snapshotOnly: mode === "snapshot",
 	});
+	if (mode === "snapshot")
+		issuedInventories.set(pages, {
+			source: normalizeNotionId(dataSourceId),
+			members: pages.slice(),
+			observedAt: new Date().toISOString(),
+		});
+	return pages;
 }
 
 export async function fetchAllPages(
@@ -217,6 +288,117 @@ export async function fetchAllPages(
 			uniqueCellId(properties, expected.id)
 		);
 	}
+	// The command exports these fields directly or derives queue and freshness
+	// from them. Missing columns cannot silently become zero or false.
+	if (options.snapshotOnly) {
+		if (incompleteEnvelope(schema))
+			throw new Error("Incomplete project schema");
+		for (const field of [titlePropertyName, "Project Key", "Local Path"])
+			if (markedPayload(schema?.properties[field]))
+				throw new Error("Incomplete snapshot identity column");
+		for (const [name, type] of Object.entries(snapshotColumns)) {
+			const column = schema?.properties[name];
+			if (
+				!column?.id ||
+				markedPayload(column) ||
+				(column.type !== type &&
+					!(type === "select" && column.type === "status"))
+			)
+				throw new Error("Missing snapshot column: " + name);
+		}
+		const config = schema?.properties["Build Session Count"]?.rollup;
+		if (
+			marked(config) ||
+			config?.function !== "count" ||
+			!config.relation_property_id ||
+			config.relation_property_id !== schema?.properties["Build Sessions"]?.id
+		)
+			throw new Error("Unverified snapshot count relation");
+	}
+	function verifySnapshotFields(input: unknown) {
+		if (!options.snapshotOnly) return;
+		const bag = input as Record<string, NotionPageProperty> | undefined;
+		if (markedPayload(bag?.[titlePropertyName]))
+			throw new Error("Invalid inline snapshot identity field");
+		// Auxiliary research, skill and tool counts do not enter snapshot signals.
+		{
+			const name = "Build Session Count";
+			const cell = bag?.[name];
+			const result = cell?.rollup;
+			if (
+				!cell ||
+				cell.type !== "rollup" ||
+				!matchesColumn(bag, name, cell) ||
+				(cell.has_more !== undefined && cell.has_more !== false) ||
+				"incomplete" in cell ||
+				"unsupported" in cell ||
+				result?.function !== "count" ||
+				"unsupported" in result ||
+				(!(result.type === "incomplete" && !("number" in result)) &&
+					(result.type !== "number" ||
+						"incomplete" in result ||
+						typeof result.number !== "number" ||
+						!Number.isSafeInteger(result.number) ||
+						result.number < 0))
+			)
+				throw new Error("Unverified snapshot count: " + name);
+		}
+		// Bind fields used directly by export or by derived queue and freshness.
+		for (const name of [
+			"Biggest Blocker",
+			"Current State",
+			"Portfolio Call",
+			"Category",
+			"Ship Readiness",
+			"Needs Review",
+			"Last Active",
+			"Last Build Session Date",
+			"Runs Locally",
+			"Setup Friction",
+		]) {
+			const column = schema?.properties[name];
+			if (!column && (!bag || !Object.hasOwn(bag, name))) continue;
+			const cell = bag?.[name];
+			const fail = () => new Error("Unverified snapshot field: " + name);
+			if (
+				markedPayload(cell) ||
+				!cell ||
+				!matchesColumn(bag, name, cell) ||
+				"unsupported" in cell ||
+				"incomplete" in cell ||
+				(cell.has_more !== undefined &&
+					cell.has_more !== false &&
+					!(name === "Biggest Blocker" && cell.has_more === true))
+			)
+				throw fail();
+			if (name === "Biggest Blocker") {
+				let refs = 0;
+				if (
+					cell.type !== "rich_text" ||
+					!Array.isArray(cell.rich_text) ||
+					cell.rich_text.some(
+						(item) =>
+							!validReference(item, cappedReference(item) && ++refs > 25),
+					)
+				)
+					throw fail();
+			} else if (name === "Needs Review") {
+				if (cell.type !== "checkbox" || typeof cell.checkbox !== "boolean")
+					throw fail();
+			} else if (name === "Last Active" || name === "Last Build Session Date") {
+				if (cell.type !== "date" || !validSnapshotDate(cell.date)) throw fail();
+			} else {
+				if (cell.type !== "select" && cell.type !== "status") throw fail();
+				const selected = cell[cell.type];
+				if (
+					(cell.type === "select" ? "status" : "select") in cell ||
+					(selected !== null &&
+						(typeof selected?.name !== "string" || !selected.name.trim()))
+				)
+					throw fail();
+			}
+		}
+	}
 	const reader = () =>
 		client instanceof DirectNotionClient
 			? client
@@ -234,21 +416,66 @@ export async function fetchAllPages(
 	const first = await enumerate();
 	if (!options.exactProjectIdentity || !first.multiple) return first.pages;
 	const second = await enumerate();
-	function evidence(pages: DataSourcePageRef[]) {
-		return new Map(
-			pages.map((page) => [
-				page.id,
-				{
-					title: page.title,
-					fragments: titles.get(page),
-					key: selectorEvidence(page, "Project Key"),
-					path: selectorEvidence(page, "Local Path"),
-					edited: page.lastEditedTime,
-				},
-			]),
-		);
+	function evidence(page: DataSourcePageRef) {
+		return {
+			title: page.title,
+			fragments: titles.get(page),
+			exported: options.snapshotOnly ? snapshotRecord(page) : undefined,
+			key: selectorEvidence(page, "Project Key"),
+			path: selectorEvidence(page, "Local Path"),
+			edited: page.lastEditedTime,
+		};
 	}
-	if (!isDeepStrictEqual(evidence(first.pages), evidence(second.pages)))
+	// JSON response values plus optional undefined fields in the projection.
+	// Tag containers so user arrays cannot impersonate an object's entry list.
+	function canonical(value: unknown): unknown {
+		if (value === undefined) return ["undefined"];
+		if (Object.is(value, -0)) return ["-0"];
+		if (typeof value === "number" && !Number.isFinite(value))
+			throw new Error("Invalid numeric inventory value");
+		if (Array.isArray(value)) return ["array", value.map(canonical)];
+		if (value && typeof value === "object") {
+			if (
+				Object.getPrototypeOf(value) !== Object.prototype &&
+				Object.getPrototypeOf(value) !== null
+			)
+				throw new Error("Invalid inventory value");
+			return [
+				"object",
+				Object.keys(value)
+					.sort()
+					.map((k) => [k, canonical((value as Record<string, unknown>)[k])]),
+			];
+		}
+		return value;
+	}
+	function consistent() {
+		if (first.pages.length !== second.pages.length) return false;
+		const identified = new Map(
+			first.pages.filter((p) => p.id).map((p) => [p.id, evidence(p)]),
+		);
+		const anonymous = new Map<string, number>();
+		for (const page of first.pages) {
+			if (page.id) continue;
+			const key = JSON.stringify(canonical(evidence(page)));
+			anonymous.set(key, (anonymous.get(key) ?? 0) + 1);
+		}
+		for (const page of second.pages) {
+			const current = evidence(page);
+			if (page.id) {
+				if (!isDeepStrictEqual(identified.get(page.id), current)) return false;
+				identified.delete(page.id);
+			} else {
+				const key = JSON.stringify(canonical(current));
+				const count = anonymous.get(key);
+				if (!count) return false;
+				if (count === 1) anonymous.delete(key);
+				else anonymous.set(key, count - 1);
+			}
+		}
+		return identified.size === 0 && anonymous.size === 0;
+	}
+	if (!consistent())
 		throw new Error("Project inventory changed during pagination");
 	return second.pages;
 	async function enumerate() {
@@ -303,9 +530,7 @@ export async function fetchAllPages(
 
 			if (options.exactProjectIdentity) {
 				if (
-					(response.request_status !== undefined &&
-						(response.request_status?.type !== "complete" ||
-							response.request_status?.incomplete_reason != null)) ||
+					incompleteEnvelope(response) ||
 					!Array.isArray(response.results) ||
 					typeof response.has_more !== "boolean"
 				)
@@ -323,19 +548,64 @@ export async function fetchAllPages(
 					throw new Error("Inconsistent project pagination");
 			}
 			for (const raw of response.results ?? []) {
+				if (options.exactProjectIdentity && incompleteEnvelope(raw))
+					throw new Error("Incomplete project inventory member");
+				if (
+					options.exactProjectIdentity &&
+					raw.id != null &&
+					typeof raw.id !== "string"
+				)
+					throw new Error("Invalid project page id");
+				const anonymousRow = options.exactProjectIdentity && !raw.id?.trim();
+				// Artwork is not exported. Compare all anonymous database properties
+				// and retain unsupported selectors verbatim, even if only a link changes.
+				const rawCells = (bag: unknown) => {
+					const properties = bag as
+						Record<string, NotionPageProperty> | undefined;
+					return (["Project Key", "Local Path"] as const).map((name) => {
+						const cell = properties?.[name];
+						// Complete schema-bound selectors already have validated fragment evidence.
+						// Keep every other payload verbatim, including a mismatched property ID.
+						if (
+							!anonymousRow &&
+							properties &&
+							matchesColumn(properties, name, cell) &&
+							inlineSelector({ properties }, name).complete
+						)
+							return { validated: selectorEvidence({ properties }, name) };
+						return { raw: cell };
+					});
+				};
+				const originalSelectors = options.snapshotOnly
+					? structuredClone(rawCells(raw.properties))
+					: undefined;
+				const original =
+					options.snapshotOnly && anonymousRow
+						? structuredClone({
+								...Object.fromEntries(
+									Object.entries(raw).filter(
+										([key]) => key !== "cover" && key !== "icon",
+									),
+								),
+							})
+						: undefined;
 				const page = options.exactProjectIdentity
 					? structuredClone(raw)
 					: { ...raw };
 				if (options.exactProjectIdentity) {
-					if (typeof page.id !== "string" || !page.id.trim())
-						throw new Error("Missing project page id");
-					const id = normalizedReferenceId(page.id);
+					if (anonymousRow) {
+						if (!options.snapshotOnly)
+							throw new Error("Missing project page id");
+						page.id = "";
+					} else {
+						const id = normalizedReferenceId(page.id);
+						if (!id || seenPageIds.has(id))
+							throw new Error("Missing or repeated project page id");
+						seenPageIds.add(id);
+					}
 					for (const name of ["Local Path", "Project Key"])
 						if (page.properties && Object.hasOwn(page.properties, name))
 							columns.add(name);
-					if (!id || seenPageIds.has(id))
-						throw new Error("Missing or repeated project page id");
-					seenPageIds.add(id);
 				}
 				if (options.exactProjectIdentity) {
 					if (
@@ -361,6 +631,7 @@ export async function fetchAllPages(
 					(raw as { parent?: unknown }).parent === undefined
 				)
 					throw new Error("Missing project parent");
+				verifySnapshotFields(page.properties);
 				let title = (
 					page.properties as Record<string, NotionPageProperty> | undefined
 				)?.[titlePropertyName];
@@ -376,20 +647,166 @@ export async function fetchAllPages(
 					: undefined;
 				let verified: unknown;
 				let hydratedCell = false;
+				// A missing ID or revision cannot bind hydrated fragments to this read.
+				// Retain the validated inline claim for conflict detection only.
+				const previewOnly =
+					options.snapshotOnly &&
+					(!page.id || !snapshotRevision(page.last_edited_time)) &&
+					(title?.has_more || (title?.title?.length ?? 0) >= 25);
 
+				const blocker = options.snapshotOnly
+					? (page.properties as DataSourcePageRef["properties"])[
+							"Biggest Blocker"
+						]
+					: undefined;
+				const fields = page.properties as DataSourcePageRef["properties"];
+				const rollup = options.snapshotOnly
+					? fields["Build Session Count"]
+					: undefined;
+				const sessions = options.snapshotOnly
+					? fields["Build Sessions"]
+					: undefined;
+				const ids = sessions?.relation?.map?.((r) =>
+					normalizedReferenceId(r?.id),
+				);
+				if (
+					rollup &&
+					!(
+						sessions?.type === "relation" &&
+						matchesColumn(fields, "Build Sessions", sessions) &&
+						typeof sessions.has_more === "boolean" &&
+						Array.isArray(ids) &&
+						ids.length <= 25 &&
+						!(sessions.has_more && ids.length !== 25) &&
+						ids.every(Boolean) &&
+						sessions.relation!.every(
+							(r) => !("incomplete" in r) && !("unsupported" in r),
+						) &&
+						new Set(ids).size === ids.length &&
+						!("unsupported" in sessions) &&
+						!("incomplete" in sessions)
+					)
+				)
+					throw new Error("Unverified snapshot count relation");
+				const needsCount =
+					rollup &&
+					(sessions?.has_more || ids?.length !== rollup.rollup?.number);
+				if (
+					needsCount &&
+					(!page.id || !snapshotRevision(page.last_edited_time))
+				)
+					throw new Error("Unverified snapshot count revision");
+				const needsBlocker =
+					blocker &&
+					(blocker.has_more ||
+						blocker.rich_text!.filter(cappedReference).length >= 25);
+				if (
+					needsBlocker &&
+					(!page.id || !snapshotRevision(page.last_edited_time))
+				)
+					throw new Error("Unverified snapshot blocker revision");
+				const needsTitle = title?.has_more || (title?.title?.length ?? 0) >= 25;
+				let fullSessions: string[] | undefined;
+				let fullBlocker: IdentityFragment[] | undefined;
 				if (
 					options.exactProjectIdentity &&
+					!previewOnly &&
 					title?.type === "title" &&
 					title.id &&
 					Array.isArray(title.title) &&
-					(title.has_more || title.title.length >= 25)
+					(needsTitle || needsBlocker || needsCount)
 				) {
 					hydrated = true;
-					hydratedCell = true;
+					hydratedCell = needsTitle;
 					const client = reader();
-					const complete = await client.retrieveFullTitle(page.id, title.id);
-					const refreshed = await client.retrievePageState(page.id);
+					const aggregate = needsCount
+						? await client.retrieveRollupCount(page.id, rollup.id!)
+						: undefined;
 					if (
+						needsCount &&
+						(aggregate === undefined ||
+							!Number.isSafeInteger(aggregate) ||
+							aggregate < (rollup.rollup?.number ?? 0) ||
+							!ids ||
+							(sessions?.has_more
+								? aggregate <= ids.length
+								: aggregate !== ids.length))
+					)
+						throw new Error("Contradictory snapshot count");
+					if (sessions?.has_more) {
+						fullSessions = await client.retrieveSessionIds(
+							page.id,
+							sessions.id!,
+						);
+						const members = new Set(fullSessions);
+						if (
+							members.size !== aggregate ||
+							!ids?.every((id) => id && members.has(id))
+						)
+							throw new Error("Session relation contradicts count");
+					}
+					const complete = needsTitle
+						? await client.retrieveFullTitle(page.id, title.id)
+						: undefined;
+					if (needsBlocker) {
+						fullBlocker = await client.retrieveRichTextIdentity(
+							page.id,
+							blocker.id!,
+						);
+						if (
+							blocker.has_more &&
+							fullBlocker.length <= blocker.rich_text!.length
+						)
+							throw new Error("Unverified snapshot blocker length");
+						if (!fullBlocker.every((item) => validReference(item)))
+							throw new Error("Unverified snapshot blocker reference");
+						if (
+							alignPreview(blocker.rich_text!, fullBlocker, blocker.has_more)
+								.length !== blocker.rich_text!.length
+						)
+							throw new Error("Unverified snapshot blocker preview");
+					}
+					const refreshed = await client.retrievePageState(page.id);
+					verifySnapshotFields(refreshed.properties);
+					if (
+						options.snapshotOnly &&
+						(!isDeepStrictEqual(
+							blockerEvidence(blocker),
+							blockerEvidence(
+								refreshed.properties["Biggest Blocker"] as NotionPageProperty,
+							),
+						) ||
+							!isDeepStrictEqual(
+								sessions,
+								refreshed.properties["Build Sessions"],
+							))
+					)
+						throw new Error("Project changed during blocker hydration");
+					const projected = (properties: unknown) =>
+						snapshotRecord({
+							id: page.id,
+							url: "",
+							title: "",
+							properties: (properties ?? {}) as DataSourcePageRef["properties"],
+						});
+					if (
+						options.snapshotOnly &&
+						(!isDeepStrictEqual(
+							rollup,
+							refreshed.properties["Build Session Count"],
+						) ||
+							!isDeepStrictEqual(
+								projected(page.properties),
+								projected(refreshed.properties),
+							))
+					)
+						throw new Error("Project changed during title hydration");
+					if (
+						(options.snapshotOnly &&
+							!isDeepStrictEqual(
+								originalSelectors,
+								rawCells(refreshed.properties),
+							)) ||
 						!singleTitle(refreshed.properties, titlePropertyName) ||
 						!uniqueCellId(refreshed.properties, title.id) ||
 						(["Local Path", "Project Key"] as const).some((name) => {
@@ -446,27 +863,53 @@ export async function fetchAllPages(
 						)
 					)
 						throw new Error("Project changed during title hydration");
-					if (title.has_more && complete.length <= title.title.length)
-						throw new Error("Incomplete project title hydration");
-					verified = verifiedTitle(complete);
-					const visible = alignPreview(title.title, complete, title.has_more);
-					if (visible.length !== title.title.length)
-						throw new Error("Inconsistent project title length");
-					title = {
-						...title,
-						has_more: false,
-						title: complete,
-					};
+					if (aggregate !== undefined)
+						page.properties = {
+							...page.properties,
+							"Build Session Count": {
+								...rollup!,
+								rollup: {
+									type: "number",
+									function: "count",
+									number: aggregate,
+								},
+							},
+						};
+					if (fullBlocker)
+						page.properties = {
+							...page.properties,
+							"Biggest Blocker": {
+								...blocker!,
+								rich_text: fullBlocker,
+								has_more: false,
+							},
+						};
+					if (complete) {
+						if (title.has_more && complete.length <= title.title.length)
+							throw new Error("Incomplete project title hydration");
+						verified = verifiedTitle(complete);
+						const visible = alignPreview(title.title, complete, title.has_more);
+						if (visible.length !== title.title.length)
+							throw new Error("Inconsistent project title length");
+						title = {
+							...title,
+							has_more: false,
+							title: complete,
+						};
 
-					page.properties = { ...page.properties, [titlePropertyName]: title };
+						page.properties = {
+							...page.properties,
+							[titlePropertyName]: title,
+						};
+					}
 				}
 				if (
 					options.exactProjectIdentity &&
-					(!page.id?.trim() ||
+					((!options.snapshotOnly && !page.id?.trim()) ||
 						title?.type !== "title" ||
-						title.has_more ||
+						(!previewOnly && title.has_more) ||
 						!Array.isArray(title.title) ||
-						(!verified && title.title.length >= 25) ||
+						(!previewOnly && !verified && title.title.length >= 25) ||
 						(!options.retainPartialSelectors &&
 							(["Local Path", "Project Key"] as const).some(
 								(name) =>
@@ -494,13 +937,18 @@ export async function fetchAllPages(
 							},
 							name,
 						);
-				if (options.exactProjectIdentity && !verified)
+				if (options.exactProjectIdentity && !verified && !previewOnly)
 					verified = verifiedTitle(title!.title!);
 				pages.push({
-					id: normalizeNotionId(page.id),
+					...(previewOnly ? { titlePartial: true } : {}),
+					id:
+						options.snapshotOnly && !page.id ? "" : normalizeNotionId(page.id),
 					url: page.url,
 					createdTime: page.created_time,
-					lastEditedTime: page.last_edited_time,
+					lastEditedTime:
+						options.snapshotOnly && !snapshotRevision(page.last_edited_time)
+							? undefined
+							: page.last_edited_time,
 					title: options.exactProjectIdentity
 						? (title?.title?.map((item) => item.plain_text).join("") ?? "")
 						: titleFromProperty(title),
@@ -513,6 +961,19 @@ export async function fetchAllPages(
 					completed.set(pages.length - 1, title);
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [
+						original,
+						originalSelectors,
+						fullSessions,
+						sessions,
+						rollup,
+						blockerEvidence(blocker),
+						fullBlocker && verifiedTitle(fullBlocker),
+						options.snapshotOnly
+							? [
+									Object.hasOwn(raw, "last_edited_time"),
+									structuredClone(raw.last_edited_time),
+								]
+							: undefined,
 						preview,
 						verified,
 						...(["Project Key", "Local Path"] as const).map((name) => [
@@ -617,6 +1078,28 @@ export async function hydrateCompleteRelationProperties(
 	);
 }
 
+const snapshotColumns = {
+	"Build Session Count": "rollup",
+	"Build Sessions": "relation",
+	"Needs Review": "checkbox",
+	"Current State": "select",
+	"Portfolio Call": "select",
+	Category: "select",
+	"Ship Readiness": "select",
+	"Runs Locally": "select",
+	"Setup Friction": "select",
+	"Last Active": "date",
+	"Last Build Session Date": "date",
+	"Biggest Blocker": "rich_text",
+};
+export function snapshotRecord(page: DataSourcePageRef) {
+	const properties = Object.fromEntries(
+		Object.entries(page.properties).filter(([name]) =>
+			Object.hasOwn(snapshotColumns, name),
+		),
+	);
+	return toControlTowerProjectRecord({ ...page, properties });
+}
 export function toControlTowerProjectRecord(
 	page: DataSourcePageRef,
 ): ControlTowerProjectRecord {
@@ -888,6 +1371,11 @@ function selectorEvidence(
 				)
 			: undefined,
 	];
+}
+
+function blockerEvidence(cell?: NotionPageProperty) {
+	if (!cell) return undefined;
+	return titleEvidence({ ...cell, type: "title", title: cell.rich_text });
 }
 
 function titleEvidence(input: unknown) {
