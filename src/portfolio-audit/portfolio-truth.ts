@@ -61,7 +61,7 @@ export function parseRegistry(registryText: string) {
 	let header: string[] | undefined;
 	let malformed = 0;
 	const blocked = new Set<string>();
-	const disputed: string[] = [];
+
 	let comment = false;
 	let fence = "";
 	let damaged = false;
@@ -114,7 +114,7 @@ export function parseRegistry(registryText: string) {
 		const cells = parts.map((value) => value.trim());
 		if (!header && !pending) {
 			// Only top-level delimited headers are emitted by the registry.
-			if (!leading || !closed) continue;
+			if (!raw.startsWith("|") || !closed) continue;
 
 			if (cells.includes("Project") && cells.includes("Status"))
 				pending = cells;
@@ -146,18 +146,50 @@ export function parseRegistry(registryText: string) {
 			new Set(header).size !== header.length
 		) {
 			malformed++;
-			// A missing or extra delimiter can move the project cell.
-			// Reserve all candidate cells, even outside the expected column.
-			if (cells.length !== header.length) {
-				for (const label of cells) if (label) blocked.add(label);
-				// Keep untrimmed spacing around separators, so a split label can
-				// be recognized against a valid entry before or after this row.
-				disputed.push(parts.join("|"));
-			} else
-				header.forEach((column, i) => {
-					const label = cells[i];
-					if (column === "Project" && label) blocked.add(label);
-				});
+			// Bound recovery work on corrupt input instead of enumerating unbounded fragments.
+			if (parts.length > 64 || header.length > 64 || line.length > 8192)
+				throw new Error("Damaged registry row exceeds recovery limits");
+			const width = header.length;
+			header.forEach((column, i) => {
+				if (column !== "Project") return;
+				const extra = parts.length - width;
+				// Each additional delimiter can shift the project column to
+				// the right or split its value. Compare whole decoded fields.
+				if (extra >= 0) {
+					for (let start = i; start <= (i === 0 ? 0 : i + extra); start++) {
+						let candidate = "";
+						for (let j = start; j <= i + extra; j++) {
+							candidate += (j === start ? "" : "|") + parts[j]!;
+							if ((i !== width - 1 || j === i + extra) && candidate.trim())
+								blocked.add(candidate.trim());
+						}
+					}
+					return;
+				}
+				// Missing delimiters can shift the column left or merge it
+				// with its neighbours. Restore only at whitespace boundaries.
+				for (
+					let start = Math.max(0, i + extra);
+					start <= Math.min(i, parts.length - 1);
+					start++
+				) {
+					const label = cells[start]!;
+					if (!label) continue;
+					blocked.add(label);
+					const left = i - start;
+					const right = -extra - left;
+					const starts = [0],
+						ends = [label.length];
+					for (const space of label.matchAll(/\s+/g)) {
+						if (left > 0) starts.push(space.index + space[0].length);
+						if (right > 0 && i < width - 1) ends.push(space.index);
+					}
+					if (starts.length * ends.length > 4096)
+						throw new Error("Damaged registry row exceeds recovery limits");
+					for (const a of starts)
+						for (const b of ends) if (b > a) blocked.add(label.slice(a, b));
+				}
+			});
 			continue;
 		}
 		rows.push({
@@ -167,10 +199,6 @@ export function parseRegistry(registryText: string) {
 			contextQuality: row["Context Quality"],
 			notes: row.Notes,
 		});
-	}
-	for (const { label } of rows) {
-		if (label.includes("|") && disputed.some((line) => line.includes(label)))
-			blocked.add(label);
 	}
 	const index = indexLabels(rows, (row) => row.label, blocked);
 	return {

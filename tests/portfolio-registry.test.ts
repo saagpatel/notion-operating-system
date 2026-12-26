@@ -138,3 +138,21 @@ test("reserves split labels regardless of order without importing quoted example
 		)?.status,
 	).toBe("active");
 });
+test("reserves merged columns in either order without accepting partial label matches", () => {
+	const header = "| Project | Status |\n|---|---|\n";
+	for (const rows of [
+		["| A | active |", "| A  parked |"],
+		["| A  parked |", "| A | active |"],
+	]) {
+		expect(parseRegistry(header + rows.join("\n")).get("A")).toBeUndefined();
+	}
+	expect(
+		parseRegistry(header + "| A\\|B | active |\n| XA|BY | parked |").get("A|B")
+			?.status,
+	).toBe("active");
+	const note =
+		"- Example\n\n  | Project | Status |\n  |---|---|\n  | A | parked |\n  | B | active |";
+	const registry = parseRegistry(header + "| A | active |\n\n" + note);
+	expect(registry.get("A")?.status).toBe("active");
+	expect(registry.get("B")).toBeUndefined();
+});
