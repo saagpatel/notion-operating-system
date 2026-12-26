@@ -164,14 +164,29 @@ export async function fetchAllPages(
 			ids.add(id);
 		}
 	}
-	function matchesColumn(name: string, cell: NotionPageProperty | undefined) {
+	function uniqueCellId(
+		properties: Record<string, unknown> | undefined,
+		id: string,
+	) {
+		return (
+			Object.values(properties ?? {}).filter(
+				(value) => (value as { id?: unknown } | null)?.id === id,
+			).length === 1
+		);
+	}
+	function matchesColumn(
+		properties: Record<string, unknown> | undefined,
+		name: string,
+		cell: NotionPageProperty | undefined,
+	) {
 		const expected = schema?.properties[name];
 		return (
 			!!expected &&
 			expected.type === cell?.type &&
 			typeof expected.id === "string" &&
 			!!expected.id.trim() &&
-			expected.id === cell?.id
+			expected.id === cell?.id &&
+			uniqueCellId(properties, expected.id)
 		);
 	}
 	const reader = () =>
@@ -322,7 +337,7 @@ export async function fetchAllPages(
 				)?.[titlePropertyName];
 				if (
 					options.exactProjectIdentity &&
-					!matchesColumn(titlePropertyName, title) &&
+					!matchesColumn(page.properties, titlePropertyName, title) &&
 					title?.type === "title"
 				)
 					throw new Error("Project title schema mismatch");
@@ -345,6 +360,15 @@ export async function fetchAllPages(
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
 					if (
+						!uniqueCellId(refreshed.properties, title.id) ||
+						(["Local Path", "Project Key"] as const).some((name) => {
+							const id = schema?.properties[name]?.id;
+							return (
+								id &&
+								uniqueCellId(refreshed.properties, id) !==
+									uniqueCellId(page.properties, id)
+							);
+						}) ||
 						!normalizedReferenceId(refreshed.id) ||
 						(refreshed.rawParent !== undefined &&
 							!projectParent(refreshed.rawParent, dataSourceId)) ||
@@ -487,7 +511,7 @@ export async function fetchAllPages(
 					if (Object.hasOwn(page.properties, name)) {
 						if (
 							Object.hasOwn(schema!.properties, name) &&
-							matchesColumn(name, page.properties[name])
+							matchesColumn(page.properties, name, page.properties[name])
 						)
 							continue;
 						if (!options.retainPartialSelectors)
