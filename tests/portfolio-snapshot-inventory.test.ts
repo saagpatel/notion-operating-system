@@ -844,12 +844,10 @@ test("receipt binds the build log and verifies the full session set and blocker"
 		"Build Session Count": baseFields["Build Session Count"],
 	};
 	const retrieveRollupCount = vi.fn().mockResolvedValueOnce(1);
-	const refresh = vi
-		.fn()
-		.mockResolvedValue({
-			...(await client.retrievePageState(id)),
-			properties: mismatch,
-		});
+	const refresh = vi.fn().mockResolvedValue({
+		...(await client.retrievePageState(id)),
+		properties: mismatch,
+	});
 	const original = client.retrievePageState;
 	Object.assign(client, { retrieveRollupCount, retrievePageState: refresh });
 	queryDataSourcePages.mockResolvedValueOnce({
