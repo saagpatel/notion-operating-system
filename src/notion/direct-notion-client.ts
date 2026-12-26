@@ -1,3 +1,4 @@
+import { encodeNotionPathSegment, propertyKey } from "./property-evidence.js";
 import {
 	marked,
 	incompleteEnvelope,
@@ -562,14 +563,6 @@ function mapNotionBlockChild(block: Record<string, unknown>): NotionBlockChild {
 	};
 }
 
-function encodeNotionPathSegment(value: string): string {
-	try {
-		return encodeURIComponent(decodeURIComponent(value));
-	} catch {
-		return encodeURIComponent(value);
-	}
-}
-
 function extractRequiredId(sourceUrl: string, alias: string): string {
 	const id = extractNotionIdFromUrl(sourceUrl);
 	if (!id) {
@@ -837,7 +830,9 @@ export class PageIdentityReader {
 				incompleteEnvelope(item) ||
 				marked(response.request_status) ||
 				item?.type !== "rollup" ||
-				item.id !== propertyId ||
+				typeof item.id !== "string" ||
+				encodeNotionPathSegment(item.id) !==
+					encodeNotionPathSegment(propertyId) ||
 				rollup?.function !== "count" ||
 				"unsupported" in rollup ||
 				incompleteStatus(rollup) ||
@@ -984,7 +979,7 @@ export class PageIdentityReader {
 				incompleteEnvelope(response) ||
 				markedPayload(response.property_item) ||
 				response.property_item?.type !== field ||
-				response.property_item.id !== propertyId ||
+				propertyKey(response.property_item.id) !== propertyKey(propertyId) ||
 				typeof response.has_more !== "boolean" ||
 				(response.request_status !== undefined &&
 					(response.request_status?.type !== "complete" ||
@@ -1004,7 +999,9 @@ export class PageIdentityReader {
 					throw new Error("Invalid project title fragment");
 				const item = { id: raw.id, title: raw[field] };
 				if (
-					item.id !== propertyId ||
+					typeof item.id !== "string" ||
+					encodeNotionPathSegment(item.id) !==
+						encodeNotionPathSegment(propertyId) ||
 					typeof item.title?.plain_text !== "string"
 				)
 					throw new Error("Invalid project title fragment");

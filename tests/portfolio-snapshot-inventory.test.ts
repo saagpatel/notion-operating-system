@@ -632,6 +632,27 @@ test("unread selector status cannot authorize a match or hide a changed payload"
 			expect(pageIdentity((await read())[0]!)).toBeUndefined();
 		else await expect(read()).rejects.toThrow(/changed during pagination/);
 	}
+	const selected = (id: string, name: string) => {
+		const page = row("same");
+		return {
+			...page,
+			properties: {
+				...page.properties,
+				"Current State": { id: "state", type: "select", select: { id, name } },
+			},
+		};
+	};
+	for (const second of [selected("2", "Paused"), selected("1", "Paused ")]) {
+		request
+			.mockResolvedValueOnce({
+				results: [selected("1", "Paused")],
+				has_more: true,
+				next_cursor: "more",
+			})
+			.mockResolvedValueOnce({ results: [], has_more: false })
+			.mockResolvedValueOnce({ results: [second], has_more: false });
+		await expect(read()).rejects.toThrow(/changed during pagination/);
+	}
 	const dated = (end: string) => {
 		const page = row("same");
 		return {
@@ -995,4 +1016,50 @@ test("receipt binds the build log and verifies the full session set and blocker"
 		.mockResolvedValueOnce(members)
 		.mockResolvedValueOnce([...members.slice(0, 25), "b".repeat(32)]);
 	await expect(read()).rejects.toThrow(/changed during pagination/);
+});
+
+test("schema bindings and duplicate detection use the property endpoint spelling", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const schema = structuredClone(projectSchema);
+	schema.properties["Build Sessions"].id = "A%3AB";
+	schema.properties["Build Session Count"].rollup.relation_property_id = "A:B";
+	const query = vi.fn();
+	const read = () =>
+		fetchProjectInventory(
+			direct(query, schema),
+			schema.id,
+			"Name",
+			schema,
+			true,
+			"snapshot",
+			buildLogId,
+		);
+	const page = {
+		id: "a".repeat(32),
+		parent: { data_source_id: schema.id },
+		in_trash: false,
+		properties: {
+			...baseFields,
+			Name: { type: "title", id: "title", title: [{ plain_text: "Unique" }] },
+			"Build Sessions": { ...baseFields["Build Sessions"], id: "A:B" },
+		},
+	};
+	query.mockResolvedValueOnce({ results: [page], has_more: false });
+	await expect(read()).resolves.toHaveLength(1);
+	query.mockResolvedValueOnce({
+		results: [
+			{
+				...page,
+				properties: {
+					...page.properties,
+					Duplicate: { id: "A%3AB", type: "checkbox", checkbox: false },
+				},
+			},
+		],
+		has_more: false,
+	});
+	await expect(read()).rejects.toThrow(/count relation/);
+	schema.properties["Needs Review"].id = "A:B";
+	await expect(read()).rejects.toThrow(/duplicate project schema/);
 });

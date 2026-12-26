@@ -1,4 +1,5 @@
 import {
+	propertyKey,
 	incompleteStatus,
 	incompleteEnvelope,
 	marked,
@@ -296,10 +297,10 @@ export async function fetchAllPages(
 				typeof id !== "string" ||
 				!id.trim() ||
 				id.trim() !== id ||
-				ids.has(id)
+				ids.has(propertyKey(id)!)
 			)
 				throw new Error("Invalid or duplicate project schema property ID");
-			ids.add(id);
+			ids.add(propertyKey(id)!);
 		}
 	}
 	function uniqueCellId(
@@ -308,7 +309,9 @@ export async function fetchAllPages(
 	) {
 		return (
 			Object.values(properties ?? {}).filter(
-				(value) => (value as { id?: unknown } | null)?.id === id,
+				(value) =>
+					propertyKey((value as { id?: unknown } | null)?.id) ===
+					propertyKey(id),
 			).length === 1
 		);
 	}
@@ -323,7 +326,7 @@ export async function fetchAllPages(
 			expected.type === cell?.type &&
 			typeof expected.id === "string" &&
 			!!expected.id.trim() &&
-			expected.id === cell?.id &&
+			propertyKey(expected.id) === propertyKey(cell?.id) &&
 			uniqueCellId(properties, expected.id)
 		);
 	}
@@ -359,7 +362,8 @@ export async function fetchAllPages(
 			marked(config) ||
 			config?.function !== "count" ||
 			!config.relation_property_id ||
-			config.relation_property_id !== schema?.properties["Build Sessions"]?.id
+			propertyKey(config.relation_property_id) !==
+				propertyKey(schema?.properties["Build Sessions"]?.id)
 		)
 			throw new Error("Unverified snapshot count relation");
 	}
@@ -518,11 +522,11 @@ export async function fetchAllPages(
 			Object.entries(value.properties).map(([name, column]) => [
 				name,
 				{
-					id: column.id,
+					id: propertyKey(column.id),
 					type: column.type,
 					relation: normalizedReferenceId(column.relation?.data_source_id),
-					rollup: column.rollup?.relation_property_id,
-					rolledUp: column.rollup?.rollup_property_id,
+					rollup: propertyKey(column.rollup?.relation_property_id),
+					rolledUp: propertyKey(column.rollup?.rollup_property_id),
 					operation: column.rollup?.function,
 					warning: markedPayload(column),
 				},
@@ -560,7 +564,7 @@ export async function fetchAllPages(
 			title: page.title,
 			fragments: titles.get(page),
 			exported: options.snapshotOnly ? snapshotInputs(page) : undefined,
-			dates: options.snapshotOnly ? snapshotDates(page.properties) : undefined,
+			dates: options.snapshotOnly ? snapshotValues(page.properties) : undefined,
 			key: selectorEvidence(page, "Project Key"),
 			path: selectorEvidence(page, "Local Path"),
 			edited: page.lastEditedTime,
@@ -942,8 +946,8 @@ export async function fetchAllPages(
 						options.snapshotOnly &&
 						((page.url ?? "") !== (refreshed.url ?? "") ||
 							!isDeepStrictEqual(
-								snapshotDates(page.properties),
-								snapshotDates(refreshed.properties),
+								snapshotValues(page.properties),
+								snapshotValues(refreshed.properties),
 							) ||
 							!isDeepStrictEqual(
 								rollup,
@@ -1231,9 +1235,14 @@ export async function hydrateCompleteRelationProperties(
 	);
 }
 
-function snapshotDates(properties: unknown) {
+function snapshotValues(properties: unknown) {
 	const fields = properties as Record<string, NotionPageProperty>;
-	return [fields["Last Active"]?.date, fields["Last Build Session Date"]?.date];
+	return Object.entries(snapshotColumns)
+		.filter(([, type]) => type === "date" || type === "select")
+		.map(([name]) => {
+			const cell = fields[name];
+			return cell?.date ?? cell?.select ?? cell?.status ?? null;
+		});
 }
 const snapshotColumns = {
 	"Build Session Count": "rollup",
