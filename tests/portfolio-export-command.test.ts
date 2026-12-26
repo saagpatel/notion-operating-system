@@ -218,6 +218,30 @@ test("export preserves pages and withholds disputed attention even with incomple
 				expect(await readFile(output)).toEqual(previous);
 				hydrate.mockResolvedValueOnce(parts);
 				Object.assign(current.properties, { "Local Path": file("old") });
+				const count = (number: number) => ({
+					type: "rollup",
+					rollup: { type: "number", number },
+				});
+				Object.assign(capped.properties, { "Build Session Count": count(1) });
+				Object.assign(current.properties, { "Build Session Count": count(1) });
+				revision
+					.mockResolvedValueOnce(current)
+					.mockResolvedValueOnce({
+						...current,
+						properties: {
+							...current.properties,
+							"Build Session Count": count(2),
+						},
+					});
+				for (let i = 0; i < 2; i++)
+					query.mockResolvedValueOnce({
+						results: [capped, other],
+						has_more: false,
+					});
+				hydrate.mockResolvedValueOnce(parts);
+				await expect(run()).rejects.toThrow(/changed during title hydration/);
+				expect(await readFile(output)).toEqual(previous);
+				hydrate.mockResolvedValueOnce(parts);
 			}
 			revision.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
 			hydrate.mockResolvedValueOnce(parts);

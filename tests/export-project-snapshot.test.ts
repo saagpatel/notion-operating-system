@@ -578,3 +578,35 @@ vi.mock(
 		}),
 	}),
 );
+
+test("watermark uses valid source instants with complete fractional precision", async () => {
+	const config = await loadLocalPortfolioControlTowerConfig(
+		"./config/local-portfolio-control-tower.json",
+	);
+	const latest = "2026-01-01T00:00:00.000002Z";
+	const pages = [
+		"invalid",
+		"2026-02-30T00:00:00Z",
+		"2026-01-01T01:00:00+02:00",
+		latest,
+		"2026-01-01T00:00:00.000001Z",
+	].map((lastEditedTime, i) => ({
+		lastEditedTime,
+		title: String(i),
+		id: String(i),
+		url: "",
+		properties: {},
+	}));
+	for (const order of [pages, [...pages].reverse()]) {
+		const snapshot = buildProjectSnapshot({
+			pages: order,
+			dataSourceId: "source",
+			today: "2026-01-01",
+			config,
+		});
+		expect(snapshot.source.watermark).toBe(latest);
+		expect(
+			snapshot.projects.filter((p) => p.source_last_edited_at === null),
+		).toHaveLength(2);
+	}
+});

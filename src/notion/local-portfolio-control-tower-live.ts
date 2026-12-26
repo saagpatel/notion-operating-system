@@ -1,3 +1,4 @@
+import { snapshotRevision } from "./snapshot-revision.js";
 import { registerProjectPage } from "../portfolio-audit/project-page-proof.js";
 import { singleTitle } from "./project-title-schema.js";
 import {
@@ -516,6 +517,21 @@ export async function fetchAllPages(
 					const client = reader();
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
+					const projected = (properties: unknown) =>
+						toControlTowerProjectRecord({
+							id: page.id,
+							url: "",
+							title: "",
+							properties: (properties ?? {}) as DataSourcePageRef["properties"],
+						});
+					if (
+						options.snapshotOnly &&
+						!isDeepStrictEqual(
+							projected(page.properties),
+							projected(refreshed.properties),
+						)
+					)
+						throw new Error("Project changed during title hydration");
 					if (
 						(options.snapshotOnly &&
 							!isDeepStrictEqual(
@@ -1001,19 +1017,6 @@ function colorize(
 
 function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
 	return item.href ?? null;
-}
-
-function snapshotRevision(value: unknown): boolean {
-	if (
-		typeof value !== "string" ||
-		!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(
-			value,
-		) ||
-		!Number.isFinite(Date.parse(value))
-	)
-		return false;
-	const date = value.slice(0, 10);
-	return new Date(date).toISOString().slice(0, 10) === date;
 }
 
 function selectorEvidence(

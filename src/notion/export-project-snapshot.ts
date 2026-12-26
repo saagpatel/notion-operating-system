@@ -1,3 +1,4 @@
+import { snapshotRevision, newerRevision } from "./snapshot-revision.js";
 import { lstat, mkdir, open, realpath, rename, unlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import os from "node:os";
@@ -176,19 +177,6 @@ function toSnapshotEntry(
 	};
 }
 
-// Compare timezone-aware whole seconds and all supplied fractional digits.
-// Equal instants use a stable spelling independent of enumeration order.
-function newerRevision(a: string, b: string) {
-	const seconds = (value: string) => Date.parse(value.replace(/\.\d+/, ""));
-	const delta = seconds(a) - seconds(b);
-	if (delta) return delta > 0;
-	const fraction = (value: string) =>
-		(/\.(\d+)/.exec(value)?.[1] ?? "").replace(/0+$/, "");
-	const x = fraction(a),
-		y = fraction(b);
-	return x === y ? a > b : x > y;
-}
-
 export function buildProjectSnapshot(request: {
 	pages: DataSourcePageRef[];
 	dataSourceId: string;
@@ -219,6 +207,9 @@ export function buildProjectSnapshot(request: {
 		joinProjectPages(input.pages, (selector) =>
 			resolveTruthProject(authority.truth, selector),
 		);
+	const revisions = input.pages.map((p) =>
+		snapshotRevision(p.lastEditedTime) ? p.lastEditedTime : null,
+	);
 	const entries = projects.map((project, index) =>
 		toSnapshotEntry(
 			project,
@@ -226,17 +217,16 @@ export function buildProjectSnapshot(request: {
 			input.pages[index]?.titlePartial
 				? null
 				: (input.pages[index]?.id ?? null),
-			input.pages[index]?.lastEditedTime ?? null,
+			revisions[index] ?? null,
 			matches?.[index]?.row?.derived.attention_state || null,
 			!input.pages[index]?.titlePartial,
 		),
 	);
-	const watermark = input.pages.reduce<string | null>((latest, page) => {
-		if (!page.lastEditedTime) return latest;
-		return latest === null || newerRevision(page.lastEditedTime, latest)
-			? page.lastEditedTime
-			: latest;
-	}, null);
+	const watermark = revisions.reduce<string | null>(
+		(latest, value) =>
+			value && (!latest || newerRevision(value, latest)) ? value : latest,
+		null,
+	);
 	const contentSha256 = createHash("sha256")
 		.update(JSON.stringify(entries))
 		.digest("hex");
