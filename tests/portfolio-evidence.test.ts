@@ -165,6 +165,9 @@ test("bind every session result to a stable property and representation", () => 
 		).toThrow();
 		expect(() => source.check({ id: "cost", type: "number" })).toThrow();
 	}
+	expect(() =>
+		new RollupSource().check({ id: "item", type: "unknown" }),
+	).toThrow();
 	const title = new RollupSource("title");
 	for (const type of ["number", "formula", "relation", "unknown", undefined])
 		expect(() => title.check({ id: "title", type })).toThrow();
