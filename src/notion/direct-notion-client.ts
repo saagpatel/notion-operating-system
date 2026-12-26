@@ -205,6 +205,7 @@ export class DirectNotionClient implements NotionApi {
 	): Promise<
 		Array<{
 			plain_text: string;
+			href?: string;
 			type?: string;
 			mention?: {
 				type?: string;
@@ -227,6 +228,7 @@ export class DirectNotionClient implements NotionApi {
 		let cursor: string | undefined;
 		const title: Array<{
 			plain_text: string;
+			href?: string;
 			type?: string;
 			mention?: {
 				type?: string;
@@ -245,9 +247,12 @@ export class DirectNotionClient implements NotionApi {
 					next_url?: string | null;
 				};
 				results?: Array<{
+					id?: string;
 					type?: string;
 					title?: {
 						plain_text?: string;
+						href?: string | null;
+						text?: { content?: string; link?: { url?: string } | null };
 						type?: string;
 						mention?: {
 							type?: string;
@@ -279,11 +284,31 @@ export class DirectNotionClient implements NotionApi {
 			)
 				throw new Error("Incomplete project title response");
 			for (const item of response.results) {
-				if (item.type !== "title" || typeof item.title?.plain_text !== "string")
+				if (
+					item.id !== propertyId ||
+					item.type !== "title" ||
+					typeof item.title?.plain_text !== "string"
+				)
 					throw new Error("Invalid project title fragment");
+				const href = item.title.href;
+				if (href != null && (typeof href !== "string" || !href.trim()))
+					throw new Error("Invalid project title link");
 				const m = item.title.mention;
 				if (item.title.type === "text" && m === undefined) {
-					title.push({ type: "text", plain_text: item.title.plain_text });
+					const text = item.title.text;
+					if (
+						!text ||
+						text.content !== item.title.plain_text ||
+						(text.link != null &&
+							(typeof text.link.url !== "string" || !text.link.url.trim())) ||
+						(text.link?.url ?? null) !== (href ?? null)
+					)
+						throw new Error("Invalid project title text");
+					title.push({
+						type: "text",
+						plain_text: item.title.plain_text,
+						...(href ? { href } : {}),
+					});
 					continue;
 				}
 				if (
@@ -302,6 +327,7 @@ export class DirectNotionClient implements NotionApi {
 					throw new Error("Missing project title reference target");
 				title.push({
 					type: "mention",
+					...(href ? { href } : {}),
 					plain_text: item.title.plain_text,
 					mention: {
 						type: m.type,
