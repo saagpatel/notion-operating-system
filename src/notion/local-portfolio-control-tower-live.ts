@@ -668,6 +668,12 @@ export async function fetchAllPages(
 					titles.set(pages[pages.length - 1]!, [
 						original,
 						originalSelectors,
+						options.snapshotOnly
+							? [
+									Object.hasOwn(raw, "last_edited_time"),
+									structuredClone(raw.last_edited_time),
+								]
+							: undefined,
 						preview,
 						verified,
 						...(["Project Key", "Local Path"] as const).map((name) => [

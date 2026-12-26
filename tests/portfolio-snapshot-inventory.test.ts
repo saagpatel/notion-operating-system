@@ -410,7 +410,14 @@ test("snapshot ignores artwork but compares even unsupported database cells exac
 		});
 		const read = (a: unknown, b: unknown, field?: string) => {
 			const wrap = (v: unknown) =>
-				field ? { ...page(undefined), [field]: v } : page(v);
+				field === "Attachment"
+					? {
+							...page(undefined),
+							properties: { ...page(undefined).properties, Attachment: v },
+						}
+					: field
+						? { ...page(undefined), [field]: v }
+						: page(v);
 
 			const request = vi
 				.fn()
@@ -463,6 +470,14 @@ test("snapshot ignores artwork but compares even unsupported database cells exac
 		await expect(
 			read(supportedEmoji("a"), supportedEmoji("b", true)),
 		).rejects.toThrow(/changed during pagination/);
+		if (!id) {
+			await expect(
+				read(file("one", "a"), file("one", "a"), "Attachment"),
+			).resolves.toHaveLength(1);
+			await expect(
+				read(file("one", "a"), file("one", "b"), "Attachment"),
+			).rejects.toThrow(/changed during pagination/);
+		}
 		const policy = (v: string) => ({
 			type: "files",
 			files: [

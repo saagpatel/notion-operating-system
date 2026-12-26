@@ -397,6 +397,21 @@ test("export preserves pages and withholds disputed attention even with incomple
 			});
 		await expect(run()).rejects.toThrow(/changed during pagination/);
 		expect(await readFile(output)).toEqual(prior);
+		for (const next of [
+			{ ...a, last_edited_time: "other invalid" },
+			(({ last_edited_time: _, ...row }) => row)(a),
+		]) {
+			query
+				.mockResolvedValueOnce({
+					results: [{ ...a, last_edited_time: "invalid" }],
+					has_more: true,
+					next_cursor: "more",
+				})
+				.mockResolvedValueOnce({ results: [other], has_more: false })
+				.mockResolvedValueOnce({ results: [other, next], has_more: false });
+			await expect(run()).rejects.toThrow(/changed during pagination/);
+			expect(await readFile(output)).toEqual(prior);
+		}
 		const undated = { ...a, last_edited_time: undefined };
 		for (const results of [[undated], [undated, other]]) {
 			query.mockResolvedValueOnce({ results, has_more: false });
