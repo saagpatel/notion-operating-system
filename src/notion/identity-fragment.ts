@@ -166,7 +166,11 @@ function matchingDestination(
 			url.username ||
 			url.password ||
 			url.port ||
-			!/(^|\.)notion\.(so|site|com)$/i.test(url.hostname)
+			!/^(?:(?:www\.)?notion\.so|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.notion\.site)$/i.test(
+				url.hostname,
+			) ||
+			!/^\/[^/]+\/?$/.test(url.pathname) ||
+			/(?:^|\/)(?:\.|%2e){1,2}\//i.test(href)
 		)
 			return false;
 		const pageIds = kind === "page" ? url.searchParams.getAll("p") : [];
@@ -176,7 +180,7 @@ function matchingDestination(
 		const pattern =
 			/(?:^|-)([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 		if (
-			segment.includes("/") ||
+			/[/\\?#\u0000-\u001f]/.test(segment) ||
 			!pattern.test(segment) ||
 			pageIds.length > 1 ||
 			(kind === "database" && url.searchParams.has("p"))
