@@ -403,7 +403,76 @@ export function joinProjectPages<T>(
 	});
 }
 
+// Consume the typed fields behind the compatibility registry. Never parse
+// presentation labels or use one project's name to attach another's status.
+function projectRegistry(value: Record<string, unknown>) {
+	const fields = object(value.declared),
+		signals = object(value.derived);
+	const activity = signals.activity_status;
+	const status =
+		signals.archived === true
+			? "archived"
+			: signals.archived !== false
+				? ""
+				: activity === "stale"
+					? "parked"
+					: activity === "active" || activity === "recent"
+						? activity
+						: "";
+	const security = object(value.security);
+	const positive = (n: unknown) =>
+		typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+	// Carry positive findings forward even when some providers are unavailable.
+	// Missing counts must not imply a clean result.
+	const providers = object(security.providers);
+	const legacy = security.providers === undefined;
+	function count(provider: string, kind: string) {
+		return legacy
+			? security[provider + "_" + kind]
+			: object(object(providers[provider]).counts)[kind];
+	}
+	const findings = [
+		[count("dependabot", "critical"), "critical dependency"],
+		[count("dependabot", "high"), "high dependency"],
+		[count("code_scanning", "critical"), "critical code"],
+		[count("code_scanning", "high"), "high code"],
+		[count("secret_scanning", "open"), "open secrets"],
+	] as const;
+	const reported = findings
+		.filter(([n]) => positive(n))
+		.map(([n, kind]) => String(n) + " " + kind);
+	// The legacy aggregate covers Dependabot only. Keep it separate from
+	// other providers and never add the total to its own breakdown.
+	if (legacy && positive(security.open_high_critical)) {
+		const high = count("dependabot", "high"),
+			critical = count("dependabot", "critical");
+		if (
+			(positive(high) ? Number(high) : 0) +
+				(positive(critical) ? Number(critical) : 0) !==
+			security.open_high_critical
+		)
+			reported.push(
+				"reported dependency total " +
+					String(security.open_high_critical) +
+					" high or critical",
+			);
+	}
+	const warning = reported.length
+		? "[security: " + reported.join(" / ") + "]"
+		: "";
+	const notes =
+		[text(fields.purpose), text(fields.notes)].filter(Boolean).join(" ") ||
+		(Array.isArray(value.warnings) ? text(value.warnings[0]) : "");
+	return {
+		status,
+		tool: text(fields.tool_provenance) || "unknown",
+		contextQuality: text(signals.context_quality),
+		notes: [warning, notes].filter(Boolean).join(" "),
+	};
+}
+
 export interface TruthProject {
+	registry: ReturnType<typeof projectRegistry>;
 	identity: {
 		project_key: string;
 		invalidKey?: boolean;
@@ -475,6 +544,7 @@ function parseProject(value: unknown, observed: string): TruthProject {
 	const signals = object(derived);
 	const attention = text(signals.attention_state);
 	return {
+		registry: projectRegistry(object(value)),
 		identity: {
 			project_key: validKey(id.project_key) ? text(id.project_key) : "",
 			invalidKey: Object.hasOwn(id, "project_key") && !validKey(id.project_key),
