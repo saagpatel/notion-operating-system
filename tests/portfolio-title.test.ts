@@ -124,3 +124,42 @@ test("checks property metadata, unsupported mentions and database identity", asy
 		.mockResolvedValueOnce(ref("database", "2".repeat(32)));
 	await expect(read()).rejects.toThrow(/changed during/);
 });
+test("checks continuation consistency and normalizes equivalent reference spellings", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const read = () => client.retrieveFullTitle("page", "title");
+	const property_item = {
+		id: "title",
+		type: "title",
+		next_url: "https://example.invalid/?start_cursor=next",
+	};
+	for (const next_cursor of [null, "wrong"]) {
+		requestJson.mockResolvedValueOnce({
+			property_item,
+			has_more: next_cursor !== null,
+			next_cursor,
+			results: [],
+		});
+		await expect(read()).rejects.toThrow(/pagination/);
+	}
+	for (const id of ["1".repeat(32), "11111111-1111-1111-1111-111111111111"]) {
+		requestJson.mockResolvedValueOnce({
+			property_item: { ...property_item, next_url: null },
+			has_more: false,
+			results: [
+				{
+					type: "title",
+					title: {
+						plain_text: "same",
+						type: "mention",
+						mention: { type: "page", page: { id } },
+					},
+				},
+			],
+		});
+	}
+	expect((await read())[0]?.mention?.page?.id).toBe("1".repeat(32));
+});
