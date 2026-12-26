@@ -447,3 +447,36 @@ test("canonicalize indexed paths for claims and reject flagged keys before fallb
 		}
 	}
 });
+test("identity depends on canonical paths, not reference equality or row truthiness", async () => {
+	const { joinProjectPages, indexIdentities } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const numbered = indexIdentities([0], () => ({
+		key: "zero",
+		title: "Zero",
+		path: "zero",
+	}));
+	expect(numbered.lookup({ key: "zero" })).toMatchObject({
+		state: "matched",
+		row: 0,
+	});
+	const truth = indexTruthProjects({
+		projects: [project("bad", "a\0b", "Bad"), project("a", "repo", "Alpha")],
+	});
+	expect(truth.lookup({ key: "bad" }).state).toBe("unknown");
+	const copy = (id: Parameters<typeof truth.lookup>[0]) => {
+		const match = truth.lookup(id);
+		return match.state === "matched"
+			? { ...match, row: { ...match.row } }
+			: match;
+	};
+	const a = page("1", "Alpha"),
+		b = page("2", "Renamed", "", "a");
+	for (const pair of [
+		[a, b],
+		[b, a],
+	])
+		expect(joinProjectPages(pair, copy).map((m) => m.state)).toEqual([
+			"ambiguous",
+			"ambiguous",
+		]);
+});

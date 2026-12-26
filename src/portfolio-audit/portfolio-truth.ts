@@ -23,6 +23,7 @@ function pathRoot() {
 	return prefix;
 }
 export function projectPath(value: string): string {
+	if (value.includes("\0")) return "";
 	const prefix = pathRoot();
 	const local = value.startsWith(prefix) ? value.slice(prefix.length) : value;
 	const relative = local.replace(/^\.\//, "").replace(/\/$/, "");
@@ -102,8 +103,8 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 					? byTitle.get(title)
 					: undefined;
 		if (candidates && candidates.length > 1) return { state: "ambiguous" };
-		const row = candidates?.[0];
-		if (!candidates || !row) return { state: "unknown" };
+		if (!candidates?.length) return { state: "unknown" };
+		const row = candidates[0]!;
 		const id = identify(row);
 		if (id.invalidKey) return { state: "unknown" };
 		if (title && title !== id.title && byTitle.has(title))
@@ -302,10 +303,16 @@ export function joinProjectPages<T>(
 				: [],
 		),
 	);
-	const targets = groupBy(matches, (match) => match.row);
+	const targets = groupBy(matches, (match) =>
+		match.state === "matched"
+			? projectPath(match.identity.path ?? "")
+			: undefined,
+	);
 	return matches.map((match, index): Match<T> => {
 		if (match.state !== "matched") return match;
-		if (targets.get(match.row)!.length > 1) return { state: "ambiguous" };
+		const target = projectPath(match.identity.path ?? "");
+		if (!target || match.identity.invalidKey) return { state: "unknown" };
+		if (targets.get(target)!.length > 1) return { state: "ambiguous" };
 		const page = pages[index]!;
 		const selector = selectors[index]!;
 		const suppliedPath = projectPath(selector.path ?? "");
