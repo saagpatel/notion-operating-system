@@ -843,7 +843,13 @@ test("the property endpoint and inventory share rich text validation", async () 
 			template_mention_user: "me",
 		}),
 		{ type: "equation", plain_text: "A", equation: { expression: "A" } },
-		...Array.from({ length: 19 }, () => ({
+		{
+			type: "text",
+			plain_text: "A",
+			href: "https://example.invalid/linked",
+			text: { content: "A", link: { url: "https://example.invalid/linked" } },
+		},
+		...Array.from({ length: 18 }, () => ({
 			type: "text",
 			plain_text: "A",
 			text: { content: "A", link: null },
