@@ -20,7 +20,10 @@ export interface IdentityFragment {
 		};
 	};
 }
-export function validReference(fragment: IdentityFragment) {
+export function validReference(
+	fragment: IdentityFragment,
+	allowRedacted = false,
+) {
 	if (
 		!fragment ||
 		typeof fragment !== "object" ||
@@ -37,11 +40,23 @@ export function validReference(fragment: IdentityFragment) {
 		(fragment.text !== undefined || fragment.equation !== undefined)
 	)
 		return false;
+	const link = fragment.text?.link;
+	if (
+		fragment.text !== undefined &&
+		(!fragment.text ||
+			typeof fragment.text !== "object" ||
+			Array.isArray(fragment.text) ||
+			(Object.hasOwn(fragment.text, "link") &&
+				(link?.url ?? null) !== (fragment.href ?? null)) ||
+			(link != null && (!link.url || link.url !== fragment.href)))
+	)
+		return false;
 	const m = fragment.mention;
 	if ("unsupported" in fragment || "incomplete" in fragment) return false;
 	if (fragment.type === "equation")
 		return (
 			m === undefined &&
+			fragment.text === undefined &&
 			typeof fragment.equation?.expression === "string" &&
 			Boolean(fragment.equation.expression.trim())
 		);
@@ -53,13 +68,27 @@ export function validReference(fragment: IdentityFragment) {
 				fragment.text.content === fragment.plain_text)
 		);
 	if (fragment.type !== "mention") return false;
-	if (!m?.type) return false;
+	if (!m?.type || Object.keys(m).some((k) => k !== "type" && k !== m.type))
+		return false;
 	switch (m.type) {
 		case "user":
 		case "page":
 		case "custom_emoji":
 		case "database": {
-			const id = m[m.type]?.id;
+			const payload = m[m.type];
+			const id = payload?.id;
+			if (
+				allowRedacted &&
+				(m.type === "user" || m.type === "page") &&
+				id === undefined &&
+				(payload === undefined ||
+					(payload !== null &&
+						typeof payload === "object" &&
+						!Array.isArray(payload) &&
+						Object.keys(payload).every((k) => k === "id"))) &&
+				fragment.plain_text === (m.type === "user" ? "Anonymous" : "Untitled")
+			)
+				return true;
 			return (
 				typeof id === "string" &&
 				/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(

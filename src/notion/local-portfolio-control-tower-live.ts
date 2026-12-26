@@ -231,7 +231,6 @@ export async function fetchAllPages(
 
 				if (
 					options.exactProjectIdentity &&
-					options.retainPartialSelectors &&
 					client instanceof DirectNotionClient &&
 					title?.type === "title" &&
 					title.id &&
@@ -342,19 +341,18 @@ export async function fetchAllPages(
 						title.has_more ||
 						!Array.isArray(title.title) ||
 						title.title.length >= 25 ||
-						(!options.retainPartialSelectors &&
-							(["Local Path", "Project Key"] as const).some(
-								(name) =>
-									!selectorText(
-										{
-											properties: page.properties as Record<
-												string,
-												NotionPageProperty
-											>,
-										},
-										name,
-									).complete,
-							)) ||
+						!(["Local Path", "Project Key"] as const).some(
+							(name) =>
+								!selectorText(
+									{
+										properties: page.properties as Record<
+											string,
+											NotionPageProperty
+										>,
+									},
+									name,
+								).complete,
+						) ||
 						title.title.some((item) => typeof item?.plain_text !== "string"))
 				)
 					throw new Error("Unreadable project identity");
@@ -697,14 +695,6 @@ function colorize(
 }
 
 function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
-	const link = item.text?.link;
-	if (
-		(item.text &&
-			Object.hasOwn(item.text, "link") &&
-			(link?.url ?? null) !== (item.href ?? null)) ||
-		(link != null && (!link.url || link.url !== item.href))
-	)
-		throw new Error("Inconsistent project link");
 	return item.href ?? null;
 }
 
@@ -749,16 +739,7 @@ function titleEvidence(input: unknown) {
 	let references = 0;
 	for (const item of cell.title) {
 		const capped = cappedReference(item) && ++references > 25;
-		if (validReference(item)) continue;
-		if (
-			capped &&
-			!("incomplete" in item) &&
-			!("unsupported" in item) &&
-			mentionTarget(item) === undefined &&
-			item.plain_text ===
-				(item.mention?.type === "user" ? "Anonymous" : "Untitled")
-		)
-			continue;
+		if (validReference(item, capped)) continue;
 		throw new Error("Inconsistent project title reference target");
 	}
 	return [

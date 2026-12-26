@@ -302,7 +302,7 @@ test("rejects unexplained suffixes and missing references before the cap", async
 	});
 	const refs = Array.from({ length: 25 }, () => ref("1".repeat(32)));
 	const full = [...refs, { type: "text", plain_text: "Alpha" }];
-	for (const kind of ["suffix", "missing", "placeholder"]) {
+	for (const kind of ["suffix", "missing", "placeholder", "contradictory"]) {
 		const client = Object.create(
 			DirectNotionClient.prototype,
 		) as DirectNotionClient;
@@ -311,7 +311,12 @@ test("rejects unexplained suffixes and missing references before the cap", async
 				? full
 				: kind === "missing"
 					? [ref(), ...full.slice(1)]
-					: [...refs, ref()];
+					: [
+							...refs,
+							kind === "contradictory"
+								? { ...ref(), equation: { expression: "Beta" } }
+								: ref(),
+						];
 		const page = {
 			id: "3".repeat(32),
 			last_edited_time: "2026-01-01",
@@ -702,7 +707,7 @@ test("contradictory link metadata cannot agree across scans", async () => {
 			"Name",
 			{ exactProjectIdentity: true },
 		),
-	).rejects.toThrow(/link/);
+	).rejects.toThrow(/Inconsistent/);
 });
 test("only supported inline fragments can supply exact labels and selectors", async () => {
 	const { selectorText } =
@@ -868,7 +873,6 @@ test("the property endpoint and inventory share rich text validation", async () 
 	const read = () =>
 		fetchAllPages(client, "source", "Name", {
 			exactProjectIdentity: true,
-			retainPartialSelectors: true,
 		});
 	expect((await read())[0]?.title).toBe("A".repeat(25));
 	expect(requestJson).toHaveBeenCalledTimes(4);
@@ -883,4 +887,53 @@ test("the property endpoint and inventory share rich text validation", async () 
 		requestJson.mockResolvedValueOnce(response([bad, ...title.slice(1)]));
 		await expect(read()).rejects.toThrow(/Unsupported/);
 	}
+});
+test("selector claims stop at contradictory links", async () => {
+	const { selectorText } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const rich_text = [
+		{ plain_text: "team-" },
+		{
+			type: "text",
+			plain_text: "alpha",
+			href: "https://example.invalid/a",
+			text: { link: { url: "https://example.invalid/b" } },
+		},
+	];
+	expect(
+		selectorText(
+			{ properties: { "Project Key": { type: "rich_text", rich_text } } },
+			"Project Key",
+		),
+	).toEqual({ text: "team-", complete: false });
+});
+test("an equation with conflicting text in the refreshed preview is rejected", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const first = {
+		type: "equation",
+		plain_text: "Alpha",
+		equation: { expression: "Alpha" },
+	};
+	const Name = { id: "title", type: "title", title: [first], has_more: true };
+	const page = {
+		id: "1".repeat(32),
+		last_edited_time: "2026-01-01",
+		properties: { Name },
+	};
+	Object.assign(client, {
+		queryDataSourcePages: async () => ({ results: [page], has_more: false }),
+		retrieveFullTitle: async () => [first, { plain_text: "!" }],
+		retrievePageState: async () => ({
+			id: page.id,
+			lastEditedTime: page.last_edited_time,
+			properties: {
+				Name: { ...Name, title: [{ ...first, text: { content: "Beta" } }] },
+			},
+		}),
+	});
+	await expect(
+		fetchAllPages(client, "source", "Name", { exactProjectIdentity: true }),
+	).rejects.toThrow(/Inconsistent/);
 });
