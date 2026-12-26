@@ -218,6 +218,22 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		rich_text: [{ plain_text: "foreign" }],
 	};
 	expect(pageIdentity(cloned)).toBeUndefined();
+	const {
+		joinProjectPages,
+		indexIdentities,
+		selectorText: readSelector,
+	} = await import("../src/portfolio-audit/portfolio-truth.js");
+	const bag = structuredClone(hydrated.properties);
+	bag.Name = { type: "title", title: [{ plain_text: hydrated.title }] };
+	bag["Project Key"] = cloned.properties["Project Key"];
+	expect(readSelector({ properties: bag }, "Project Key").complete).toBe(false);
+	const { lookup } = indexIdentities(
+		[{ title: hydrated.title, path: "demo", key: "foreign" }],
+		(x) => x,
+	);
+	const matches = joinProjectPages([{ ...hydrated, properties: bag }], lookup);
+	expect(matches).toHaveLength(1);
+	expect(matches[0]?.state).not.toBe("matched");
 	const wrong = {
 		id: "other",
 		type: "rich_text",
