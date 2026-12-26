@@ -1,3 +1,4 @@
+import { incompleteEnvelope, marked } from "./property-evidence.js";
 import { snapshotRevision } from "./snapshot-revision.js";
 import { registerProjectPage } from "../portfolio-audit/project-page-proof.js";
 import { singleTitle } from "./project-title-schema.js";
@@ -286,6 +287,8 @@ export async function fetchAllPages(
 	// The command exports these fields directly or derives queue and freshness
 	// from them. Missing columns cannot silently become zero or false.
 	if (options.snapshotOnly) {
+		if (incompleteEnvelope(schema))
+			throw new Error("Incomplete project schema");
 		for (const [name, type] of Object.entries({
 			"Build Session Count": "rollup",
 			"Build Sessions": "relation",
@@ -303,6 +306,7 @@ export async function fetchAllPages(
 			const column = schema?.properties[name];
 			if (
 				!column?.id ||
+				marked(column) ||
 				(column.type !== type &&
 					!(type === "select" && column.type === "status"))
 			)
@@ -310,6 +314,7 @@ export async function fetchAllPages(
 		}
 		const config = schema?.properties["Build Session Count"]?.rollup;
 		if (
+			marked(config) ||
 			config?.function !== "count" ||
 			!config.relation_property_id ||
 			config.relation_property_id !== schema?.properties["Build Sessions"]?.id
@@ -319,14 +324,9 @@ export async function fetchAllPages(
 	function verifySnapshotFields(input: unknown) {
 		if (!options.snapshotOnly) return;
 		const bag = input as Record<string, NotionPageProperty> | undefined;
-		for (const name of [
-			"Build Session Count",
-			"Related Research Count",
-			"Supporting Skills Count",
-			"Linked Tool Count",
-		]) {
-			const column = schema?.properties[name];
-			if (!column && (!bag || !Object.hasOwn(bag, name))) continue;
+		// Auxiliary research, skill and tool counts do not enter snapshot signals.
+		{
+			const name = "Build Session Count";
 			const cell = bag?.[name];
 			const result = cell?.rollup;
 			if (
@@ -338,11 +338,7 @@ export async function fetchAllPages(
 				"unsupported" in cell ||
 				result?.function !== "count" ||
 				"unsupported" in result ||
-				(!(
-					name === "Build Session Count" &&
-					result.type === "incomplete" &&
-					!("number" in result)
-				) &&
+				(!(result.type === "incomplete" && !("number" in result)) &&
 					(result.type !== "number" ||
 						"incomplete" in result ||
 						typeof result.number !== "number" ||
@@ -539,9 +535,7 @@ export async function fetchAllPages(
 
 			if (options.exactProjectIdentity) {
 				if (
-					(response.request_status !== undefined &&
-						(response.request_status?.type !== "complete" ||
-							response.request_status?.incomplete_reason != null)) ||
+					incompleteEnvelope(response) ||
 					!Array.isArray(response.results) ||
 					typeof response.has_more !== "boolean"
 				)
@@ -559,6 +553,8 @@ export async function fetchAllPages(
 					throw new Error("Inconsistent project pagination");
 			}
 			for (const raw of response.results ?? []) {
+				if (options.exactProjectIdentity && incompleteEnvelope(raw))
+					throw new Error("Incomplete project inventory member");
 				if (
 					options.exactProjectIdentity &&
 					raw.id != null &&

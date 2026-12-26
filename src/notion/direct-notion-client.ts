@@ -1,3 +1,4 @@
+import { marked, incompleteEnvelope } from "./property-evidence.js";
 import { isDeepStrictEqual } from "node:util";
 import {
 	type IdentityFragment,
@@ -268,6 +269,8 @@ export class DirectNotionClient implements NotionApi {
 			>;
 		}>(`/data_sources/${dataSourceId}`);
 
+		if (incompleteEnvelope(response))
+			throw new Error("Incomplete data source schema");
 		const properties = Object.fromEntries(
 			Object.entries(response.properties).map(([name, property]) => [
 				name,
@@ -661,13 +664,6 @@ function richTextToPlainText(value: unknown): string | undefined {
 	return plainText || undefined;
 }
 
-function marked(value: unknown) {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		("incomplete" in value || "unsupported" in value)
-	);
-}
 export class PageIdentityReader {
 	constructor(
 		private readonly http: {
@@ -868,6 +864,8 @@ export class PageIdentityReader {
 				{ type?: string; title?: Array<{ plain_text?: string }> }
 			>;
 		}>(`/pages/${pageId}`);
+		if (incompleteEnvelope(response))
+			throw new Error("Incomplete project page");
 		const title = findPageTitle(response.properties);
 		return {
 			id: normalizeNotionId(response.id),
@@ -944,6 +942,8 @@ export class PageIdentityReader {
 			);
 			if (
 				!Array.isArray(response.results) ||
+				incompleteEnvelope(response) ||
+				marked(response.property_item) ||
 				response.property_item?.type !== field ||
 				response.property_item.id !== propertyId ||
 				typeof response.has_more !== "boolean" ||
@@ -955,6 +955,7 @@ export class PageIdentityReader {
 			for (const raw of response.results) {
 				if (
 					!raw ||
+					marked(raw[field]) ||
 					raw.type !== field ||
 					(field === "title" ? "rich_text" : "title") in raw ||
 					"unsupported" in raw ||

@@ -554,13 +554,6 @@ test("export preserves pages and withholds disputed attention even with incomple
 					rollup: { function: "count", type: "number", number: 0 },
 				},
 			},
-			{
-				"Related Research Count": {
-					id: "new",
-					type: "rollup",
-					rollup: { function: "count", type: "number", number: 0 },
-				},
-			},
 			{ "Current State": { id: "changed", type: "select", select: null } },
 			{ "Needs Review": { id: "new", type: "checkbox", checkbox: "false" } },
 		]) {
@@ -701,6 +694,62 @@ test("export preserves pages and withholds disputed attention even with incomple
 					),
 				);
 				await expect(run()).rejects.toThrow(/session relation/);
+				expect(await readFile(output)).toEqual(previousCount);
+			}
+		}
+		for (const key of ["incomplete", "unsupported"]) {
+			const marker = { [key]: {} };
+			for (const flags of [
+				marker,
+				{ request_status: { type: "complete", ...marker } },
+			]) {
+				query.mockResolvedValueOnce({ results: [], has_more: false, ...flags });
+				await expect(run()).rejects.toThrow(/Incomplete project inventory/);
+				expect(await readFile(output)).toEqual(previousCount);
+			}
+			for (const target of ["response", "descriptor", "status"]) {
+				const fragments = ["prefix", "suffix"].map((plain_text) => ({
+					plain_text,
+					type: "text",
+					text: { content: plain_text },
+				}));
+				const markedBlocker = page(1, "team-alpha", {
+					"Biggest Blocker": {
+						id: "block",
+						type: "rich_text",
+						has_more: true,
+						rich_text: fragments.slice(0, 1),
+					},
+				});
+				query.mockResolvedValueOnce({
+					results: [markedBlocker],
+					has_more: false,
+				});
+				const requestJson = vi.fn().mockResolvedValue({
+					...(target === "response" ? marker : {}),
+					has_more: false,
+					request_status: {
+						type: "complete",
+						...(target === "status" ? marker : {}),
+					},
+					property_item: {
+						id: "block",
+						type: "rich_text",
+						...(target === "descriptor" ? marker : {}),
+					},
+					results: fragments.map((rich_text) => ({
+						id: "block",
+						type: "rich_text",
+						rich_text,
+					})),
+				});
+				hydrateBlocker.mockImplementationOnce(() =>
+					new PageIdentityReader({ requestJson }).retrieveRichTextIdentity(
+						markedBlocker.id,
+						"block",
+					),
+				);
+				await expect(run()).rejects.toThrow(/Incomplete project/);
 				expect(await readFile(output)).toEqual(previousCount);
 			}
 		}
@@ -856,6 +905,27 @@ test("export preserves pages and withholds disputed attention even with incomple
 			if (id === "1") await run();
 			else await expect(run()).rejects.toThrow(/changed during pagination/);
 		}
+		const auxiliary = page(
+			1,
+			"team-alpha",
+			Object.fromEntries(
+				[
+					"Related Research Count",
+					"Supporting Skills Count",
+					"Linked Tool Count",
+				].map((name, i) => [
+					name,
+					{
+						id: "aux" + i,
+						type: "rollup",
+						rollup: { type: "incomplete", function: "count", incomplete: {} },
+					},
+				]),
+			),
+		);
+		query.mockResolvedValueOnce({ results: [auxiliary], has_more: false });
+		await run();
+		expect(JSON.parse(await readFile(output, "utf8")).project_count).toBe(1);
 		const zoned = (time_zone: string) =>
 			page(1, "team-alpha", {
 				"Last Active": {
