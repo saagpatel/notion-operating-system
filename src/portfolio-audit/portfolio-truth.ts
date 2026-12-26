@@ -44,6 +44,7 @@ export function projectPath(value: string): string {
 function exactPage(page: DataSourcePageRef): DataSourcePageRef {
 	if (
 		hydratedPages.has(page) ||
+		hydratedProperties.has(page.properties) ||
 		Object.values(page.properties).some((cell) => hydratedTitles.has(cell))
 	)
 		return page;
@@ -74,6 +75,7 @@ const hydratedTitles = new WeakMap<
 	object,
 	{ owner: string; name: string; snapshot: TitleCell }
 >();
+const hydratedProperties = new WeakMap<object, TitleCell>();
 const hydratedPages = new WeakMap<DataSourcePageRef, TitleCell>();
 function uniqueTitle(page: DataSourcePageRef, cell: TitleCell, name: string) {
 	return (
@@ -94,7 +96,8 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 		!owner ||
 		!name ||
 		hydratedPages.has(page) ||
-		hydratedTitles.has(cell) ||
+		hydratedProperties.has(page.properties) ||
+		Object.values(page.properties).some((value) => hydratedTitles.has(value)) ||
 		cell.type !== "title" ||
 		!cell.id?.trim() ||
 		cell.has_more !== false ||
@@ -115,12 +118,22 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 	if (!isDeepStrictEqual(snapshot, cell))
 		throw new Error("Invalid hydrated snapshot");
 	hydratedTitles.set(cell, { owner, name, snapshot });
+	hydratedProperties.set(page.properties, cell);
 	hydratedPages.set(page, cell);
 }
 function partialTitle(page: DataSourcePageRef): string | undefined {
 	const original = hydratedPages.get(page);
-	if (original && !Object.values(page.properties).includes(original)) return "";
-	for (const cell of Object.values(page.properties)) {
+	const attached = hydratedProperties.get(page.properties);
+	const registered = Object.values(page.properties).filter((cell) =>
+		hydratedTitles.has(cell),
+	);
+	if (
+		registered.length > 1 ||
+		(original && original !== registered[0]) ||
+		(attached && attached !== registered[0])
+	)
+		return "";
+	for (const cell of registered) {
 		const record = hydratedTitles.get(cell);
 		if (record) {
 			if (

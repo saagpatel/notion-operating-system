@@ -506,7 +506,7 @@ export async function fetchAllPages(
 
 		if (options.exactProjectIdentity) {
 			for (const page of pages) {
-				const original = page.properties;
+				const original = { ...page.properties };
 				for (const name of ["Local Path", "Project Key"] as const) {
 					if (!columns.has(name)) continue;
 					if (Object.hasOwn(page.properties, name)) {
@@ -520,7 +520,7 @@ export async function fetchAllPages(
 					}
 					if (!options.retainPartialSelectors)
 						throw new Error("Missing project selector cell");
-					page.properties = { ...page.properties, [name]: { type: "missing" } };
+					page.properties[name] = { type: "missing" };
 				}
 			}
 		}
