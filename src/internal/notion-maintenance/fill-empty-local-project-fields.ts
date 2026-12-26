@@ -7,6 +7,7 @@ import { recordCommandOutputSummary } from "../../cli/command-summary.js";
 import { resolveRequiredNotionToken } from "../../cli/context.js";
 import {
 	buildProjectIntelligenceDataset,
+	joinIntelligencePages,
 	type ProjectIntelligenceRow,
 } from "../../portfolio-audit/project-intelligence.js";
 import { losAngelesToday } from "../../utils/date.js";
@@ -185,7 +186,7 @@ async function main(): Promise<void> {
 	const workspaceIds = await WorkspaceIds.load();
 
 	const [
-		{ projects: intelligenceProjects },
+		{ projects: intelligenceProjects, scope },
 		pages,
 		buildPages,
 		researchPages,
@@ -222,11 +223,7 @@ async function main(): Promise<void> {
 			: Promise.resolve([]),
 	]);
 
-	const intelligenceByKey = new Map(
-		intelligenceProjects.map(
-			(project) => [normalizeKey(project.projectName), project] as const,
-		),
-	);
+	const matches = joinIntelligencePages(pages, intelligenceProjects);
 	const buildSessions = buildPages.map((page) => toBuildSessionRecord(page));
 	const research = researchPages.map((page) => toResearchLibraryRecord(page));
 	const skills = skillPages.map((page) => toSkillLibraryRecord(page));
@@ -242,9 +239,10 @@ async function main(): Promise<void> {
 	const plans: FieldPlan[] = [];
 	const failures: Array<{ title: string; error: string }> = [];
 
-	for (const page of pages) {
+	for (const [index, page] of pages.entries()) {
+		const intelligence = matches[index]?.row;
+		if (!intelligence) continue;
 		const live = readLiveProjectSnapshot(page);
-		const intelligence = intelligenceByKey.get(normalizeKey(page.title));
 		const project = toIntelligenceProjectRecord(page);
 		const summary = buildExternalSignalSummary({
 			project,
@@ -277,10 +275,6 @@ async function main(): Promise<void> {
 		const latestBuild = deriveLatestBuildEvidence({
 			buildSessions: buildSessionsByProjectId.get(page.id) ?? [],
 			workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
-			live,
-			intelligence,
-			summary,
-			today: flags.today,
 		});
 		const plan = buildFieldPlan(
 			page,
@@ -320,9 +314,14 @@ async function main(): Promise<void> {
 	}
 
 	const output = {
-		ok: true,
+		ok: failures.length === 0,
 		live: flags.live,
 		scannedProjects: pages.length,
+		sourceCoverage: scope.sourceCoverage,
+		unknownProjects: matches.filter((match) => match.state === "unknown")
+			.length,
+		ambiguousProjects: matches.filter((match) => match.state === "ambiguous")
+			.length,
 		projectsNeedingUpdates: plans.length,
 		fieldCounts: Object.fromEntries(
 			[...fieldCounts.entries()].sort((left, right) => right[1] - left[1]),
@@ -334,6 +333,7 @@ async function main(): Promise<void> {
 		})),
 	};
 
+	if (failures.length) process.exitCode = 1;
 	recordCommandOutputSummary(output);
 	console.log(JSON.stringify(output, null, 2));
 }
@@ -407,7 +407,7 @@ function buildFieldPlan(
 		updatedFields,
 		"Last Meaningful Work",
 		live.lastMeaningfulWork,
-		deriveLastMeaningfulWork(live, intelligence, today),
+		deriveLastMeaningfulWork(live, intelligence),
 	);
 	fillRichText(
 		properties,
@@ -423,13 +423,10 @@ function buildFieldPlan(
 		live.auditNotes,
 		deriveAuditNotes(live, intelligence),
 	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Local Path",
-		live.localPath,
-		intelligence?.relativePath || live.title,
-	);
+	if (!live.localPath && intelligence?.relativePath) {
+		properties["Local Path"] = richTextValue(intelligence.relativePath);
+		updatedFields.push("Local Path");
+	}
 	fillRichText(
 		properties,
 		updatedFields,
@@ -632,14 +629,14 @@ function buildFieldPlan(
 		updatedFields,
 		"Primary Tool",
 		live.primaryTool,
-		intelligence?.primaryTool || "codex",
+		intelligence?.primaryTool || "",
 	);
 	fillSelect(
 		properties,
 		updatedFields,
 		"Context Quality",
 		live.contextQuality,
-		intelligence?.contextQuality || "standard",
+		intelligence?.contextQuality || "",
 	);
 	fillSelect(
 		properties,
@@ -703,7 +700,7 @@ function buildFieldPlan(
 		updatedFields,
 		"Last Active",
 		live.lastActive,
-		intelligence?.lastActive || today,
+		intelligence?.lastActive || "",
 	);
 	fillDate(
 		properties,
@@ -724,7 +721,7 @@ function buildFieldPlan(
 		updatedFields,
 		"Latest External Activity",
 		live.latestExternalActivity,
-		summary.latestExternalActivity || intelligence?.lastActive || today,
+		summary.latestExternalActivity || "",
 	);
 	fillDate(
 		properties,
@@ -868,7 +865,11 @@ function fillRichText(
 	if (current.trim() || !fallback.trim()) {
 		return;
 	}
-	properties[name] = richTextValue(ensureSentence(fallback));
+	const literal =
+		name === "Primary Run Command" || name === "Primary Context Doc";
+	properties[name] = richTextValue(
+		literal ? fallback : ensureSentence(fallback),
+	);
 	updatedFields.push(name);
 }
 
@@ -986,9 +987,9 @@ function derivePrimaryUser(
 function deriveLastMeaningfulWork(
 	live: LiveProjectSnapshot,
 	intelligence: ProjectIntelligenceRow | undefined,
-	today: string,
 ): string {
-	const anchor = live.lastActive || intelligence?.lastActive || today;
+	const anchor = live.lastActive || intelligence?.lastActive;
+	if (!anchor) return "";
 	const state = (
 		live.currentState ||
 		intelligence?.currentState ||
@@ -1355,10 +1356,6 @@ function groupWorkflowRunsByProjectId(
 function deriveLatestBuildEvidence(input: {
 	buildSessions: ControlTowerBuildSessionRecord[];
 	workflowRuns: ExternalSignalEventRecord[];
-	live: LiveProjectSnapshot;
-	intelligence?: ProjectIntelligenceRow;
-	summary: ExternalSignalSummary;
-	today: string;
 }): LatestBuildEvidence {
 	const latestBuildSession = input.buildSessions
 		.map((session) => ({
@@ -1388,11 +1385,7 @@ function deriveLatestBuildEvidence(input: {
 	}
 
 	return {
-		date:
-			input.summary.latestExternalActivity ||
-			input.live.lastActive ||
-			input.intelligence?.lastActive ||
-			input.today,
+		date: "",
 		label: "No recorded build session yet",
 		source: "fallback",
 	};
@@ -1420,15 +1413,6 @@ function trimTrailingPeriod(value: string): string {
 
 function uniqueStrings(values: string[]): string[] {
 	return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
-}
-
-function normalizeKey(value: string): string {
-	return value
-		.toLowerCase()
-		.replace(/&/g, "and")
-		.replace(/\(.*?\)/g, "")
-		.replace(/[_-]+/g, " ")
-		.replace(/[^a-z0-9]+/g, "");
 }
 
 function humanizeTitle(value: string): string {

@@ -1,5 +1,16 @@
 import { readWorkbook } from "../workbooks/file-workbook.js";
-import { execFileSync } from "node:child_process";
+import { readPortfolioTruth } from "../portfolio-generation-reader.js";
+import {
+	indexLabels,
+	indexTruthProjects,
+	indexIdentities,
+	joinProjectPages,
+	parseRegistry,
+	registryLabel,
+	resolveTruthProject,
+	type TruthIndex,
+} from "./portfolio-truth.js";
+import type { DataSourcePageRef } from "../notion/local-portfolio-control-tower-live.js";
 import { type Dirent, type Stats, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import { homedir } from "node:os";
@@ -9,7 +20,14 @@ import type ExcelJS from "exceljs";
 
 const PROJECTS_ROOT =
 	process.env["PROJECTS_ROOT"] ?? path.join(homedir(), "Projects");
-const REPORT_PATH = path.join(PROJECTS_ROOT, "PORTFOLIO-AUDIT-REPORT.md");
+const TRUTH_PATH =
+	process.env.PORTFOLIO_TRUTH_PATH ??
+	path.join(
+		PROJECTS_ROOT,
+		"GithubRepoAuditor",
+		"output",
+		"portfolio-truth-latest.json",
+	);
 const REGISTRY_PATH = path.join(PROJECTS_ROOT, "project-registry.md");
 const WORKBOOK_PATH = path.join(PROJECTS_ROOT, "PORTFOLIO-AUDIT-REPORT.xlsx");
 
@@ -60,6 +78,10 @@ const CANONICAL_COLUMNS = [
 type CanonicalColumn = (typeof CANONICAL_COLUMNS)[number];
 
 export interface ProjectIntelligenceRow {
+	projectKey: string;
+	truthTitle: string;
+	duplicateTitle: boolean;
+	truthState: "matched" | "ambiguous" | "unknown";
 	projectName: string;
 	relativePath: string;
 	sourceGroup: string;
@@ -122,6 +144,19 @@ export interface ScopeReconciliationItem {
 }
 
 export interface ScopeReconciliation {
+	sourceCoverage: {
+		source: "generation" | "legacy";
+		truth: TruthIndex["coverage"] & {
+			matched: number;
+			outsideInventory: number;
+		};
+		registry: ReturnType<typeof parseRegistry>["coverage"] & {
+			matched: number;
+		};
+		workbook: Awaited<ReturnType<typeof loadWorkbookRows>>["coverage"] & {
+			matched: number;
+		};
+	};
 	auditedProjectCount: number;
 	discoveredDirectoryCount: number;
 	matchedProjectCount: number;
@@ -192,15 +227,25 @@ interface ProjectSignals {
 	claudeTechStack: string;
 	primaryRunCommand: string;
 	setupPrerequisites: string[];
-	gitLastActive: string;
-	filesystemLastActive: string;
 }
 
-interface ParsedSources {
-	workbookRows: Map<string, WorkbookRow>;
-	detailEntries: Map<string, DetailEntry>;
-	detailEntriesByPath: Map<string, DetailEntry>;
-	registryEntries: Map<string, RegistryEntry>;
+export function joinIntelligencePages(
+	pages: DataSourcePageRef[],
+	projects: ProjectIntelligenceRow[],
+) {
+	const index = indexIdentities(projects, (row) => ({
+		key: row.projectKey,
+		path: row.relativePath,
+		title: row.truthTitle || row.projectName,
+	}));
+	return joinProjectPages(pages, (selector) => {
+		const match = index.lookup(selector);
+		if (match.row?.duplicateTitle && !selector.key && !selector.path)
+			return { state: "ambiguous" };
+		if (match.row && match.row.truthState !== "matched")
+			return { state: match.row.truthState };
+		return match;
+	});
 }
 
 export async function buildProjectIntelligenceDataset(): Promise<{
@@ -213,27 +258,41 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 		loadParsedSources(),
 	]);
 
-	const inventoryByKey = new Map(
-		inventory.map((item) => [normalizeKey(item.projectName), item] as const),
+	let registryMatches = 0;
+	let workbookMatches = 0;
+	const labels = indexLabels(sources.truth.rows, (row) =>
+		registryLabel(sources.truth, row),
 	);
-	const detailByPath = sources.detailEntriesByPath;
-
 	const projects = await Promise.all(
 		inventory.map(async (project) => {
-			const workbookRow = sources.workbookRows.get(
-				normalizeKey(project.projectName),
-			);
-			const detail =
-				detailByPath.get(normalizePathKey(project.relativePath)) ??
-				sources.detailEntries.get(normalizeKey(project.projectName));
-			const registry =
-				sources.registryEntries.get(normalizeKey(project.projectName)) ??
-				sources.registryEntries.get(normalizeKey(detail?.headingName ?? ""));
+			const match = resolveTruthProject(sources.truth, {
+				path: project.relativePath,
+			});
+			const row = match.row;
+			const label = row && registryLabel(sources.truth, row);
+			const unique = label !== undefined && labels.get(label) === row;
+			const workbookRow = unique ? sources.workbookRows.get(label) : undefined;
+			const registry = unique ? sources.registryEntries.get(label) : undefined;
+			if (registry) registryMatches++;
+			if (workbookRow) workbookMatches++;
+			const detail: DetailEntry | undefined = row && {
+				headingName: row.identity.display_name,
+				relativePath: row.identity.path,
+				sectionName: project.sourceGroup,
+				category: row.declared.category,
+				summary: row.declared.purpose,
+				stack: row.derived.stack.join(", "),
+			};
 			const projectPath = path.join(PROJECTS_ROOT, project.relativePath);
 			const signals = await inspectProjectSignals(projectPath, detail);
 
 			return buildProjectRow({
 				inventory: project,
+				projectKey: row?.identity.project_key ?? "",
+				truthTitle: row?.identity.display_name ?? "",
+				duplicateTitle: Boolean(row && label !== row.identity.display_name),
+				truthState: match.state,
+				lastActive: row?.derived.last_meaningful_activity_at ?? "",
 				workbookRow,
 				detail,
 				registry,
@@ -242,9 +301,26 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 		}),
 	);
 
+	const matched = projects.filter(
+		(project) => project.truthState === "matched",
+	).length;
+	if (!matched)
+		throw new Error("No portfolio truth paths matched the local inventory");
 	const scope = buildScopeReconciliation({
 		auditedProjects: projects,
-		inventoryByKey,
+		sourceCoverage: {
+			source: sources.authoritative ? "generation" : "legacy",
+			truth: {
+				...sources.truth.coverage,
+				matched,
+				outsideInventory: sources.truth.coverage.usable - matched,
+			},
+			registry: {
+				...sources.registryEntries.coverage,
+				matched: registryMatches,
+			},
+			workbook: { ...sources.workbookRows.coverage, matched: workbookMatches },
+		},
 		discoveredAll,
 	});
 
@@ -518,6 +594,11 @@ export function deriveTestPosture(input: {
 
 function buildProjectRow(input: {
 	inventory: InventoryProject;
+	projectKey: string;
+	truthTitle: string;
+	duplicateTitle: boolean;
+	truthState: ProjectIntelligenceRow["truthState"];
+	lastActive: string;
 	workbookRow?: WorkbookRow;
 	detail?: DetailEntry;
 	registry?: RegistryEntry;
@@ -580,12 +661,7 @@ function buildProjectRow(input: {
 			workbookRow?.["Key Integrations"],
 			detail?.integration,
 		) ?? "";
-	const lastActive =
-		firstNonEmpty(
-			signals.gitLastActive,
-			signals.filesystemLastActive,
-			workbookRow?.["Date Updated"],
-		) ?? "";
+	const lastActive = input.lastActive;
 
 	const currentState = deriveCurrentState({
 		canonicalStatus,
@@ -713,6 +789,10 @@ function buildProjectRow(input: {
 			"claude-code/production/rag-knowledge-base";
 
 	return {
+		projectKey: input.projectKey,
+		truthTitle: input.truthTitle,
+		duplicateTitle: input.duplicateTitle,
+		truthState: input.truthState,
 		projectName: input.inventory.projectName,
 		relativePath: input.inventory.relativePath,
 		sourceGroup: input.inventory.sourceGroup,
@@ -780,56 +860,60 @@ function buildProjectRow(input: {
 	};
 }
 
-async function loadParsedSources(): Promise<ParsedSources> {
-	const [reportText, registryText, workbookRows] = await Promise.all([
-		fs.readFile(REPORT_PATH, "utf8"),
+async function loadParsedSources() {
+	const [readback, registryText, workbookRows] = await Promise.all([
+		readPortfolioTruth({ legacyPath: TRUTH_PATH }),
 		fs.readFile(REGISTRY_PATH, "utf8"),
 		loadWorkbookRows(),
 	]);
-
-	const detailEntries = parseDetailSections(reportText);
 	return {
-		workbookRows: workbookRows,
-		detailEntries: detailEntries.byName,
-		detailEntriesByPath: detailEntries.byPath,
+		authoritative: readback.authoritative,
+		truth: indexTruthProjects(readback.payload),
+		workbookRows,
 		registryEntries: parseRegistry(registryText),
 	};
 }
 
-async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
+async function loadWorkbookRows() {
 	const workbook = await readWorkbook(WORKBOOK_PATH);
 	const worksheet = workbook.getWorksheet("Projects");
-	if (!worksheet) {
-		return new Map();
-	}
-
-	const headerValues = (
-		(worksheet.getRow(1).values as ExcelJS.CellValue[]) ?? []
-	)
-		.slice(1)
-		.map((value) => String(value ?? ""));
+	if (!worksheet)
+		throw new Error("Portfolio workbook lacks the Projects sheet");
 	const headerIndex = new Map<string, number>();
-	headerValues.forEach((header, index) => headerIndex.set(header, index + 1));
-
-	const rows = new Map<string, WorkbookRow>();
+	worksheet.getRow(1).eachCell((cell: ExcelJS.Cell, index: number) => {
+		const name = cell.text.trim();
+		if (!name) return;
+		if (headerIndex.has(name))
+			throw new Error("Duplicate portfolio workbook header");
+		headerIndex.set(name, index);
+	});
+	const identityColumn = headerIndex.get("Project Name");
+	if (!identityColumn) throw new Error("Portfolio workbook lacks Project Name");
+	const rows: WorkbookRow[] = [];
+	let malformed = 0;
 	for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
 		const row = worksheet.getRow(rowIndex);
-		const projectName = String(
-			row.getCell(headerIndex.get("Project Name") ?? 1).value ?? "",
-		).trim();
-		if (!projectName) {
+		const name = row.getCell(identityColumn).value;
+		if (typeof name !== "string" || !name.trim()) {
+			malformed++;
 			continue;
 		}
 		const record = Object.fromEntries(
-			CANONICAL_COLUMNS.map((column) => [
-				column,
-				String(row.getCell(headerIndex.get(column) ?? 1).value ?? "").trim(),
-			]),
+			CANONICAL_COLUMNS.map((column) => {
+				const index = headerIndex.get(column);
+				return [
+					column,
+					index ? String(row.getCell(index).value ?? "").trim() : "",
+				];
+			}),
 		) as WorkbookRow;
-		rows.set(normalizeKey(projectName), record);
+		rows.push(record);
 	}
-
-	return rows;
+	const index = indexLabels(rows, (row) => row["Project Name"]);
+	return {
+		get: index.get,
+		coverage: { ...index.coverage, rows: rows.length + malformed, malformed },
+	};
 }
 
 async function discoverInventoryProjects(): Promise<InventoryProject[]> {
@@ -964,16 +1048,16 @@ async function discoverAllProjectDirectories(): Promise<InventoryProject[]> {
 
 function buildScopeReconciliation(input: {
 	auditedProjects: ProjectIntelligenceRow[];
-	inventoryByKey: Map<string, InventoryProject>;
+	sourceCoverage: ScopeReconciliation["sourceCoverage"];
 	discoveredAll: InventoryProject[];
 }): ScopeReconciliation {
 	const auditedKeys = new Set(
-		input.auditedProjects.map((project) => normalizeKey(project.projectName)),
+		input.auditedProjects.map((project) => project.relativePath),
 	);
 	const extraDiscovered: ScopeReconciliationItem[] = [];
 
 	for (const project of input.discoveredAll) {
-		const key = normalizeKey(project.projectName);
+		const key = project.relativePath;
 		if (auditedKeys.has(key)) {
 			continue;
 		}
@@ -1002,198 +1086,17 @@ function buildScopeReconciliation(input: {
 	}
 
 	const unmatchedAudited = input.auditedProjects
-		.filter(
-			(project) => !input.inventoryByKey.has(normalizeKey(project.projectName)),
-		)
-		.map((project) => project.projectName);
+		.filter((project) => project.truthState !== "matched")
+		.map((project) => project.relativePath);
 
 	return {
+		sourceCoverage: input.sourceCoverage,
 		auditedProjectCount: input.auditedProjects.length,
 		discoveredDirectoryCount: input.discoveredAll.length,
 		matchedProjectCount: input.auditedProjects.length - unmatchedAudited.length,
 		extraDiscovered,
 		unmatchedAudited,
 	};
-}
-
-function parseDetailSections(reportText: string): {
-	byName: Map<string, DetailEntry>;
-	byPath: Map<string, DetailEntry>;
-} {
-	const lines = reportText.split("\n");
-	const byName = new Map<string, DetailEntry>();
-	const byPath = new Map<string, DetailEntry>();
-	let currentSection = "";
-	let currentHeading = "";
-	let buffer: string[] = [];
-
-	const flush = () => {
-		if (!currentHeading) {
-			return;
-		}
-		const detail = parseDetailBlock(
-			currentSection,
-			currentHeading,
-			buffer.join("\n").trim(),
-		);
-		byName.set(normalizeKey(detail.headingName), detail);
-		if (detail.relativePath) {
-			byPath.set(normalizePathKey(detail.relativePath), detail);
-		}
-		buffer = [];
-	};
-
-	for (const line of lines) {
-		if (line.startsWith("## ")) {
-			flush();
-			currentSection = line.replace(/^##\s+/, "").trim();
-			currentHeading = "";
-			continue;
-		}
-		if (line.startsWith("### ")) {
-			flush();
-			currentHeading = line.replace(/^###\s+/, "").trim();
-			continue;
-		}
-		if (currentHeading) {
-			buffer.push(line);
-		}
-	}
-
-	flush();
-	return { byName, byPath };
-}
-
-function parseDetailBlock(
-	sectionName: string,
-	heading: string,
-	text: string,
-): DetailEntry {
-	const headingName = heading.replace(/^\d+\.?\s+/, "").trim();
-	const purposeBlock = extractSectionBlock(text, "Purpose");
-	const technicalBlock = extractSectionBlock(text, "Technical Profile");
-	const strategicBlock = extractSectionBlock(text, "Strategic Assessment");
-
-	return {
-		headingName,
-		sectionName,
-		relativePath: extractInlineField(text, "Path")?.replace(/^\.\/+/, ""),
-		category: extractInlineField(text, "Category"),
-		summary: extractInlineField(text, "Summary"),
-		problemSolved: firstNonEmpty(
-			extractListItem(purposeBlock, "Problem solved"),
-			extractInlineField(text, "Purpose"),
-		),
-		intendedUser: firstNonEmpty(
-			extractListItem(purposeBlock, "Intended user"),
-			extractInlineField(text, "Intended user"),
-		),
-		strategicValue: firstNonEmpty(
-			extractListItem(purposeBlock, "Strategic value"),
-			extractInlineField(text, "Strategic value"),
-		),
-		stack: firstNonEmpty(
-			extractListItem(technicalBlock, "Stack"),
-			extractInlineField(text, "Stack"),
-			extractInlineField(text, "Technical Profile"),
-		),
-		architecture: firstNonEmpty(
-			extractListItem(technicalBlock, "Architecture"),
-			extractInlineField(text, "Architecture"),
-		),
-		integrations: splitCommaList(
-			firstNonEmpty(
-				extractListItem(technicalBlock, "External integrations"),
-				extractInlineField(text, "Integrations"),
-			),
-		),
-		aiUsage: firstNonEmpty(
-			extractListItem(technicalBlock, "AI/LLM usage"),
-			extractInlineField(text, "AI/LLM"),
-		),
-		storage: firstNonEmpty(
-			extractListItem(technicalBlock, "Data storage"),
-			extractInlineField(text, "Storage"),
-		),
-		entryPoint: firstNonEmpty(
-			extractListItem(technicalBlock, "Entry point"),
-			extractInlineField(text, "Entry"),
-		),
-		completion: extractInlineField(text, "Completion"),
-		readiness: extractInlineField(text, "Readiness"),
-		whatWorks: firstNonEmpty(
-			extractInlineField(text, "What works"),
-			extractInlineField(text, "Works"),
-		),
-		missing: extractInlineField(text, "Missing"),
-		toMvp: extractInlineField(text, "To MVP"),
-		toShipReady: extractInlineField(text, "To ship-ready"),
-		codeQuality: extractInlineField(text, "Code Quality"),
-		operational: extractInlineField(text, "Operational"),
-		verdict: firstNonEmpty(
-			extractBulletField(strategicBlock, "Verdict"),
-			extractInlineField(text, "Verdict"),
-		),
-		priority: firstNonEmpty(
-			extractBulletTailField(strategicBlock, "Priority"),
-			extractInlineField(text, "Priority"),
-		),
-		blocker: firstNonEmpty(
-			extractBulletTailField(strategicBlock, "Blocker"),
-			extractInlineField(text, "Blocker"),
-		),
-		quickWins: firstNonEmpty(
-			extractBulletTailField(strategicBlock, "Quick wins"),
-			extractInlineField(text, "Quick wins"),
-		),
-		integration: firstNonEmpty(
-			extractBulletTailField(strategicBlock, "Integration"),
-			extractInlineField(text, "Integration"),
-		),
-	};
-}
-
-function parseRegistry(registryText: string): Map<string, RegistryEntry> {
-	const entries = new Map<string, RegistryEntry>();
-	const lines = registryText.split("\n");
-	let header: string[] | null = null;
-
-	for (const line of lines) {
-		if (!line.startsWith("|")) {
-			header = null;
-			continue;
-		}
-
-		const cells = line
-			.split("|")
-			.slice(1, -1)
-			.map((cell) => cell.trim());
-		if (cells.every((cell) => /^-+$/.test(cell))) {
-			continue;
-		}
-		if (cells.includes("Project") && cells.includes("Status")) {
-			header = cells;
-			continue;
-		}
-		if (!header || cells.length !== header.length) {
-			continue;
-		}
-
-		const row = Object.fromEntries(
-			header.map((column, index) => [column, cells[index] ?? ""]),
-		);
-		if (!row.Project) {
-			continue;
-		}
-		entries.set(normalizeKey(row.Project), {
-			status: row.Status,
-			tool: row.Tool,
-			contextQuality: row["Context Quality"],
-			notes: row.Notes,
-		});
-	}
-
-	return entries;
 }
 
 async function inspectProjectSignals(
@@ -1280,8 +1183,6 @@ async function inspectProjectSignals(
 		claudeTechStack: claudeContext.techStack,
 		primaryRunCommand: "",
 		setupPrerequisites,
-		gitLastActive: readGitDate(projectPath),
-		filesystemLastActive: safeDateFromPath(projectPath),
 	};
 }
 
@@ -1512,6 +1413,7 @@ function derivePortfolioCall(
 }
 
 function deriveMomentum(lastActive: string): string {
+	if (!lastActive || Date.parse(lastActive) > Date.now()) return "Unknown";
 	if (isRecent(lastActive, 14)) {
 		return "Hot";
 	}
@@ -1930,50 +1832,6 @@ function detectPackageManager(
 	return "npm";
 }
 
-function extractSectionBlock(text: string, label: string): string {
-	const blockMatch = text.match(
-		new RegExp(
-			`\\*\\*${escapeRegExp(label)}:\\*\\*([\\s\\S]*?)(?=\\n\\*\\*[A-Z][^\\n]*:\\*\\*|\\n---|$)`,
-		),
-	);
-	return blockMatch?.[1]?.trim() ?? "";
-}
-
-function extractInlineField(text: string, label: string): string | undefined {
-	const match = text.match(
-		new RegExp(`\\*\\*${escapeRegExp(label)}:\\*\\*\\s+(.+)`),
-	);
-	return match?.[1]?.replace(/\s+\|\s+\*\*.*$/, "").trim();
-}
-
-function extractListItem(block: string, label: string): string | undefined {
-	if (!block) {
-		return undefined;
-	}
-	const lineMatch = block.match(
-		new RegExp(`-\\s+${escapeRegExp(label)}:\\s+(.+)`),
-	);
-	if (lineMatch?.[1]) {
-		return lineMatch[1].trim();
-	}
-	return undefined;
-}
-
-function extractBulletField(text: string, label: string): string | undefined {
-	const match = text.match(
-		new RegExp(`-\\s+${escapeRegExp(label)}:\\s+\\*\\*(.+?)\\*\\*`),
-	);
-	return match?.[1]?.trim();
-}
-
-function extractBulletTailField(
-	text: string,
-	label: string,
-): string | undefined {
-	const match = text.match(new RegExp(`-\\s+${escapeRegExp(label)}:\\s+(.+)`));
-	return match?.[1]?.replace(/\*\*/g, "").trim();
-}
-
 function extractSummaryFromNotes(notes: string): string {
 	const index = notes.indexOf(" Legacy completion:");
 	const base = index >= 0 ? notes.slice(0, index) : notes;
@@ -2005,16 +1863,6 @@ function parseCompletionPercent(value?: string): number | undefined {
 	return typeof second === "number" ? Math.round((first + second) / 2) : first;
 }
 
-function splitCommaList(value?: string): string[] {
-	if (!value) {
-		return [];
-	}
-	return value
-		.split(",")
-		.map((part) => part.trim())
-		.filter(Boolean);
-}
-
 function compactText(values: Array<string | undefined>): string {
 	return values
 		.filter((value): value is string => Boolean(value && value.trim()))
@@ -2040,20 +1888,6 @@ function firstNonEmpty(
 	);
 }
 
-function normalizeKey(value: string): string {
-	return value
-		.toLowerCase()
-		.replace(/[`*_]/g, "")
-		.replace(/[^a-z0-9]+/g, "");
-}
-
-function normalizePathKey(value: string): string {
-	return value
-		.replace(/^\.\/+/, "")
-		.replace(/\\/g, "/")
-		.toLowerCase();
-}
-
 function escapeRegExp(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -2068,34 +1902,7 @@ function isRecent(dateString: string, days: number): boolean {
 	}
 	const now = new Date();
 	const delta = now.getTime() - date.getTime();
-	return delta <= days * 24 * 60 * 60 * 1000;
-}
-
-function readGitDate(projectPath: string): string {
-	if (!statExists(path.join(projectPath, ".git"))) {
-		return "";
-	}
-	try {
-		return execFileSync("git", ["log", "-1", "--format=%cs"], {
-			cwd: projectPath,
-			stdio: ["ignore", "pipe", "ignore"],
-			encoding: "utf8",
-		}).trim();
-	} catch {
-		return "";
-	}
-}
-
-function safeDateFromPath(filePath: string): string {
-	try {
-		return formatDate(statSync(filePath).mtime);
-	} catch {
-		return "";
-	}
-}
-
-function formatDate(date: Date): string {
-	return date.toISOString().slice(0, 10);
+	return delta >= 0 && delta <= days * 24 * 60 * 60 * 1000;
 }
 
 async function safeReadJson(

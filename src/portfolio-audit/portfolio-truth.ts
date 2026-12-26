@@ -1,0 +1,314 @@
+import { homedir } from "node:os";
+import path from "node:path";
+
+import type { DataSourcePageRef } from "../notion/local-portfolio-control-tower-live.js";
+
+export interface Identity {
+	key?: string;
+	path?: string;
+	title?: string;
+}
+
+export type Match<T> =
+	| { state: "matched"; row: T }
+	| { state: "ambiguous" | "unknown"; row?: undefined };
+
+export function projectPath(value: string): string {
+	const root = process.env.PROJECTS_ROOT ?? path.join(homedir(), "Projects");
+	const local = value.startsWith(root + "/")
+		? value.slice(root.length + 1)
+		: value;
+	const relative = local.replace(/^\.\//, "").replace(/\/$/, "");
+	if (
+		relative.split("/").some((part) => !part || part === "." || part === "..")
+	)
+		return "";
+	return relative;
+}
+
+export function pageIdentity(page: DataSourcePageRef): Identity {
+	const value = (name: string) =>
+		(page.properties[name]?.rich_text ?? [])
+			.map((item) => item.plain_text ?? "")
+			.join("")
+			.trim();
+	return {
+		title: page.title.trim(),
+		key: value("Project Key"),
+		path: value("Local Path"),
+	};
+}
+
+function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
+	const groups = new Map<K, T[]>();
+	for (const row of rows) {
+		const id = key(row);
+		const group = groups.get(id);
+		if (group) group.push(row);
+		else groups.set(id, [row]);
+	}
+	return groups;
+}
+
+// Keep all candidates. An exact title is a last resort only when no stable
+// selector was supplied. A stale path must never fall through to a namesake.
+export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
+	const byTitle = groupBy(rows, (row) => identify(row).title);
+	const byKey = groupBy(rows, (row) => identify(row).key);
+	const byPath = groupBy(rows, (row) => projectPath(identify(row).path ?? ""));
+	function lookup({ key, path, title }: Identity): Match<T> {
+		if (path && !projectPath(path)) return { state: "unknown" };
+		const candidates = key
+			? byKey.get(key)
+			: path
+				? byPath.get(projectPath(path))
+				: title
+					? byTitle.get(title)
+					: undefined;
+		const row = candidates?.[0];
+		if (!candidates || !row) return { state: "unknown" };
+		const id = identify(row);
+		const relative = projectPath(id.path ?? "");
+		if (
+			candidates.length !== 1 ||
+			(id.key && byKey.get(id.key)!.length !== 1) ||
+			(relative && byPath.get(relative)!.length !== 1)
+		)
+			return { state: "ambiguous" };
+		if (!relative || !id.title || (path && relative !== projectPath(path)))
+			return { state: "unknown" };
+		return { state: "matched", row };
+	}
+	return { rows, byTitle, lookup };
+}
+
+export function joinProjectPages<T>(
+	pages: DataSourcePageRef[],
+	lookup: (identity: Identity) => Match<T>,
+): Match<T>[] {
+	const titles = groupBy(pages, (page) => page.title.trim());
+	const matches = pages.map((page): Match<T> => {
+		const selector = pageIdentity(page);
+		if (
+			!selector.path &&
+			!selector.key &&
+			titles.get(page.title.trim())!.length !== 1
+		)
+			return { state: "ambiguous" };
+		return lookup(selector);
+	});
+	const targets = groupBy(matches, (match) => match.row);
+	return matches.map((match) =>
+		match.row && targets.get(match.row)!.length > 1
+			? { state: "ambiguous" }
+			: match,
+	);
+}
+
+export interface TruthProject {
+	identity: {
+		project_key: string;
+		path: string;
+		display_name: string;
+		repo_full_name: string;
+	};
+	declared: {
+		purpose: string;
+		criticality: string;
+		notes: string;
+		category: string;
+	};
+	derived: {
+		attention_state: string;
+		last_meaningful_activity_at: string | null;
+		stack: string[];
+	};
+}
+
+function object(value: unknown): Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: {};
+}
+
+function text(value: unknown): string {
+	return typeof value === "string" ? value.trim() : "";
+}
+
+export function activityDate(value: unknown): string | null {
+	if (
+		typeof value !== "string" ||
+		!/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(
+			value,
+		) ||
+		!Number.isFinite(Date.parse(value))
+	)
+		return null;
+	const day = value.slice(0, 10);
+	return new Date(day).toISOString().slice(0, 10) === day ? day : null;
+}
+
+const KNOWN_ATTENTION = new Set([
+	"active-product",
+	"active-infra",
+	"decision-needed",
+	"parked",
+	"archived",
+	"manual-only",
+	"experiment",
+	"evidence-history",
+]);
+
+function parseProject(value: unknown): TruthProject {
+	const { identity, declared, derived } = object(value);
+	const id = object(identity);
+	const fields = object(declared);
+	const signals = object(derived);
+	const attention = text(signals.attention_state);
+	return {
+		identity: {
+			project_key: text(id.project_key),
+			display_name: text(id.display_name),
+			path: projectPath(text(id.path)),
+			repo_full_name: text(id.repo_full_name),
+		},
+		declared: {
+			purpose: text(fields.purpose),
+			criticality: text(fields.criticality),
+			notes: text(fields.notes),
+			category: text(fields.category),
+		},
+		derived: {
+			attention_state: KNOWN_ATTENTION.has(attention) ? attention : "",
+			last_meaningful_activity_at: activityDate(
+				signals.last_meaningful_activity_at,
+			),
+			stack: Array.isArray(signals.stack)
+				? signals.stack.map(text).filter(Boolean)
+				: [],
+		},
+	};
+}
+
+function truthIdentity({ identity }: TruthProject): Identity {
+	return {
+		key: identity.project_key,
+		path: identity.path,
+		title: identity.display_name,
+	};
+}
+
+export function indexTruthProjects(payload: unknown) {
+	const { projects } = object(payload);
+	if (!Array.isArray(projects) || !projects.length)
+		throw new Error("Portfolio truth has no project rows");
+	const index = indexIdentities(projects.map(parseProject), truthIdentity);
+	const coverage = {
+		rows: projects.length,
+		usable: 0,
+		ambiguous: 0,
+		unknown: 0,
+		unknownActivity: 0,
+	};
+	for (const row of index.rows) {
+		const { state } = index.lookup(truthIdentity(row));
+		if (state === "matched") coverage.usable++;
+		else coverage[state]++;
+		if (!row.derived.last_meaningful_activity_at) coverage.unknownActivity++;
+	}
+	return { ...index, coverage };
+}
+
+export type TruthIndex = ReturnType<typeof indexTruthProjects>;
+
+export function resolveTruthProject(
+	index: TruthIndex,
+	selector: Identity,
+): Match<TruthProject> {
+	return index.lookup(selector);
+}
+
+// The producer qualifies duplicate display names with the exact path. Never
+// strip punctuation from the resulting label or resolve a duplicate bucket.
+export function registryLabel(index: TruthIndex, row: TruthProject): string {
+	const { display_name, path } = row.identity;
+	return index.byTitle.get(display_name)!.length > 1
+		? display_name + " [" + path + "]"
+		: display_name;
+}
+
+export function indexLabels<T>(
+	rows: T[],
+	label: (row: T) => string,
+	blocked = new Set<string>(),
+) {
+	const groups = groupBy(rows, label);
+	const ambiguous = rows.filter(
+		(row) => blocked.has(label(row)) || groups.get(label(row))!.length !== 1,
+	).length;
+	return {
+		coverage: { rows: rows.length, unique: rows.length - ambiguous, ambiguous },
+		get(name: string) {
+			if (blocked.has(name)) return undefined;
+			const matches = groups.get(name);
+			return matches?.length === 1 ? matches[0] : undefined;
+		},
+	};
+}
+
+export function parseRegistry(registryText: string) {
+	const rows: {
+		label: string;
+		status?: string;
+		tool?: string;
+		contextQuality?: string;
+		notes?: string;
+	}[] = [];
+	let header: string[] | undefined;
+	let malformed = 0;
+	const blocked = new Set<string>();
+	for (const raw of registryText.split("\n")) {
+		const line = raw.trim();
+		if (!line.startsWith("|")) {
+			header = undefined;
+			continue;
+		}
+		const cells = line
+			.slice(1)
+			.replace(/\|$/, "")
+			.split(/(?<!\\)\|/)
+			.map((cell) => cell.trim().replace(/\\\|/g, "|"));
+		if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue;
+		if (cells.includes("Project") && cells.includes("Status")) {
+			header = cells;
+			continue;
+		}
+		if (!header) continue;
+		const row = Object.fromEntries(
+			header.map((column, i) => [column, cells[i]]),
+		);
+		if (
+			!line.trim().endsWith("|") ||
+			!row.Project ||
+			!row.Status ||
+			cells.length !== header.length ||
+			new Set(header).size !== header.length
+		) {
+			malformed++;
+			if (row.Project) blocked.add(row.Project);
+			continue;
+		}
+		rows.push({
+			label: row.Project,
+			status: row.Status,
+			tool: row.Tool,
+			contextQuality: row["Context Quality"],
+			notes: row.Notes,
+		});
+	}
+	const index = indexLabels(rows, (row) => row.label, blocked);
+	return {
+		get: index.get,
+		coverage: { ...index.coverage, rows: rows.length + malformed, malformed },
+	};
+}
