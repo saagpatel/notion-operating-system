@@ -602,3 +602,22 @@ test("only omitted selectors permit title fallback and exact dotted paths win", 
 		expect(both.lookup({ path: "repo.", ...evidence }).state).toBe("unknown");
 	}
 });
+test("malformed stored keys remain unknown for every selector", async () => {
+	const { indexIdentities } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	for (const key of ["a\0b", " a", "a ", ""]) {
+		const truth = indexTruthProjects({
+			projects: [project(key, "repo", "Alpha")],
+		});
+		const direct = indexIdentities([1], () => ({
+			key,
+			path: "repo",
+			title: "Alpha",
+		}));
+		expect(truth.coverage.unknown).toBe(1);
+		for (const query of [{ key }, { path: "repo" }, { title: "Alpha" }]) {
+			expect(truth.lookup(query).state).toBe("unknown");
+			expect(direct.lookup(query).state).toBe("unknown");
+		}
+	}
+});
