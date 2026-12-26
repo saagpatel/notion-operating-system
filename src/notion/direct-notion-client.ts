@@ -210,6 +210,7 @@ export class DirectNotionClient implements NotionApi {
 				type?: string;
 				user?: { id?: string };
 				page?: { id?: string };
+				database?: { id?: string };
 			};
 		}>
 	> {
@@ -231,12 +232,14 @@ export class DirectNotionClient implements NotionApi {
 				type?: string;
 				user?: { id?: string };
 				page?: { id?: string };
+				database?: { id?: string };
 			};
 		}> = [];
 		do {
 			const params = new URLSearchParams({ page_size: "100" });
 			if (cursor) params.set("start_cursor", cursor);
 			const response = await this.http.requestJson<{
+				property_item?: { type?: string; id?: string };
 				results?: Array<{
 					type?: string;
 					title?: {
@@ -246,6 +249,7 @@ export class DirectNotionClient implements NotionApi {
 							type?: string;
 							user?: { id?: string };
 							page?: { id?: string };
+							database?: { id?: string };
 						};
 					};
 				}>;
@@ -262,6 +266,8 @@ export class DirectNotionClient implements NotionApi {
 			);
 			if (
 				!Array.isArray(response.results) ||
+				response.property_item?.type !== "title" ||
+				response.property_item.id !== propertyId ||
 				typeof response.has_more !== "boolean" ||
 				(response.request_status !== undefined &&
 					(response.request_status?.type !== "complete" ||
@@ -272,29 +278,28 @@ export class DirectNotionClient implements NotionApi {
 				if (item.type !== "title" || typeof item.title?.plain_text !== "string")
 					throw new Error("Invalid project title fragment");
 				const m = item.title.mention;
-				if (item.title.type === "mention" && !m?.type)
-					throw new Error("Missing project title mention type");
-				if (m?.type === "page" || m?.type === "user") {
-					const id = m[m.type]?.id;
-					if (typeof id !== "string" || !normalizeNotionId(id))
-						throw new Error("Missing project title reference target");
+				if (item.title.type === "text" && m === undefined) {
+					title.push({ type: "text", plain_text: item.title.plain_text });
+					continue;
 				}
+				if (
+					item.title.type !== "mention" ||
+					!m ||
+					(m.type !== "user" && m.type !== "page" && m.type !== "database")
+				)
+					throw new Error("Unsupported project title fragment");
+				const id = m[m.type]?.id;
+				if (
+					typeof id !== "string" ||
+					!/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/i.test(
+						id,
+					)
+				)
+					throw new Error("Missing project title reference target");
 				title.push({
+					type: "mention",
 					plain_text: item.title.plain_text,
-					...(item.title.mention?.type
-						? {
-								mention: {
-									type: item.title.mention.type,
-									...(item.title.mention.page
-										? { page: { id: item.title.mention.page.id } }
-										: {}),
-									...(item.title.mention.user
-										? { user: { id: item.title.mention.user.id } }
-										: {}),
-								},
-							}
-						: {}),
-					...(item.title.type ? { type: item.title.type } : {}),
+					mention: { type: m.type, [m.type]: { id } },
 				});
 			}
 			if (!response.has_more) {
