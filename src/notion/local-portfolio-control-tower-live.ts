@@ -341,18 +341,19 @@ export async function fetchAllPages(
 						title.has_more ||
 						!Array.isArray(title.title) ||
 						title.title.length >= 25 ||
-						!(["Local Path", "Project Key"] as const).some(
-							(name) =>
-								!selectorText(
-									{
-										properties: page.properties as Record<
-											string,
-											NotionPageProperty
-										>,
-									},
-									name,
-								).complete,
-						) ||
+						(!options.retainPartialSelectors &&
+							(["Local Path", "Project Key"] as const).some(
+								(name) =>
+									!selectorText(
+										{
+											properties: page.properties as Record<
+												string,
+												NotionPageProperty
+											>,
+										},
+										name,
+									).complete,
+							)) ||
 						title.title.some((item) => typeof item?.plain_text !== "string"))
 				)
 					throw new Error("Unreadable project identity");
