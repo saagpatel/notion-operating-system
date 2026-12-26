@@ -66,9 +66,19 @@ export function cappedReference(item?: {
 // Only the property reader can establish completeness beyond the inline cap.
 // Bind that evidence to this cell and invalidate it if its content changes.
 type TitleCell = DataSourcePageRef["properties"][string];
+function identitySelectors(page: PageView) {
+	return (["Project Key", "Local Path"] as const).map((name) =>
+		Object.hasOwn(page.properties, name) ? [page.properties[name]] : [],
+	);
+}
 const hydratedTitles = new WeakMap<
 	object,
-	{ owner: string; name: string; snapshot: TitleCell }
+	{
+		owner: string;
+		name: string;
+		snapshot: TitleCell;
+		selectors: ReturnType<typeof identitySelectors>;
+	}
 >();
 const hydratedProperties = new WeakMap<object, TitleCell>();
 // The marker travels with object spread. A provider JSON field cannot set it.
@@ -138,6 +148,7 @@ function intact(page: PageView) {
 		("id" in page && record.owner !== normalizedReferenceId(page.id)) ||
 		!uniqueTitle(page, cell, record.name) ||
 		!isDeepStrictEqual(record.snapshot, cell) ||
+		!isDeepStrictEqual(record.selectors, identitySelectors(page)) ||
 		("title" in page &&
 			cell.title?.map((item) => item.plain_text).join("") !== page.title)
 	)
@@ -191,6 +202,7 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 		label += item.plain_text;
 	}
 	if (label !== page.title) throw new Error("Invalid hydrated title label");
+	const selectors = structuredClone(identitySelectors(page));
 	const snapshot = structuredClone(cell);
 	if (!isDeepStrictEqual(snapshot, cell))
 		throw new Error("Invalid hydrated snapshot");
@@ -199,7 +211,7 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 		enumerable: true,
 	});
 	Object.defineProperty(page, requiredTitle, { value: cell, enumerable: true });
-	hydratedTitles.set(cell, { owner, name, snapshot });
+	hydratedTitles.set(cell, { owner, name, snapshot, selectors });
 	hydratedProperties.set(page.properties, cell);
 	hydratedPages.set(page, cell);
 }
