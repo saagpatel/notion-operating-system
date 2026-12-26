@@ -681,3 +681,41 @@ export function resolveTruthProject(
 ): Match<TruthProject> {
 	return index.lookup(selector);
 }
+
+// Bind a complete inventory once. A selector's name can corroborate
+// punctuation, but the resolved path alone determines what alias we report.
+export function withLocalOwners(
+	index: TruthIndex,
+	inventory: readonly { relativePath: string; projectName: string }[],
+): TruthIndex["lookup"] {
+	const rows = inventory.map((p) => ({
+		path: projectPath(p.relativePath),
+		title: p.projectName,
+	}));
+	if (rows.some((p) => !p.path || !exactTitle(p.title)))
+		throw new Error("Invalid local owner");
+	const paths = groupBy(rows, (p) => p.path),
+		names = groupBy(rows, (p) => p.title);
+	return (selector) => {
+		const named = selector.title ? names.get(selector.title) : undefined;
+		const match = index.lookup(
+			selector,
+			named?.length === 1 ? named[0]!.path : undefined,
+		);
+		if (match.state !== "matched") return match;
+		const path = match.identity.path!;
+		const supplied = projectPath(selector.path ?? "");
+		if (supplied && supplied !== path && paths.has(supplied))
+			return { state: "unknown" };
+		if (named && !named.some((p) => p.path === path))
+			return { state: "unknown" };
+		const owners = paths.get(path);
+		if (!owners) return { state: "unknown" };
+		if (
+			owners.length !== 1 ||
+			(!selector.key && !selector.path && named && named.length > 1)
+		)
+			return { state: "ambiguous" };
+		return { ...match, localTitle: owners[0]!.title };
+	};
+}
