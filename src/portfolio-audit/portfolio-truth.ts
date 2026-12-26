@@ -411,7 +411,8 @@ function projectRegistry(value: Record<string, unknown>) {
 		const high = count("dependabot", "high"),
 			critical = count("dependabot", "critical");
 		if (
-			(positive(high) ? high : 0) + (positive(critical) ? critical : 0) !==
+			(positive(high) ? Number(high) : 0) +
+				(positive(critical) ? Number(critical) : 0) !==
 			security.open_high_critical
 		)
 			reported.push(
