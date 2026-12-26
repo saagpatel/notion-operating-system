@@ -202,6 +202,15 @@ test("an explicit continuation requires additional fragments and stable sibling 
 	await expect(read()).rejects.toThrow(/changed during/);
 	const hydrated = (await read())[0]!;
 	expect(pageIdentity(hydrated)?.title).toBe("Alpha beta");
+	expect(Object.keys(hydrated.properties)).toEqual(["Name"]);
+	expect(Object.keys(JSON.parse(JSON.stringify(hydrated.properties)))).toEqual([
+		"Name",
+	]);
+	expect(
+		Object.values(hydrated.properties).every(
+			(cell) => typeof cell.type === "string",
+		),
+	).toBe(true);
 	const cloned = structuredClone(hydrated);
 	cloned.properties["Project Key"] = {
 		type: "rich_text",
