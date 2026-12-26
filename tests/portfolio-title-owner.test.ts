@@ -112,8 +112,9 @@ test("shallow copies cannot reuse a removed title", async () => {
 	const { page, cell } = fixture();
 	await recordHydratedTitle(page, cell);
 	const copy = { ...page };
-	Reflect.deleteProperty(page.properties, "Name");
-	expect(pageIdentity(page)).toBeUndefined();
+	expect(Reflect.deleteProperty(page.properties, "Name")).toBe(false);
+	expect(pageIdentity(page)?.title).toBe(page.title);
+	Object.assign(copy, { properties: {} });
 	expect(pageIdentity(copy)).toBeUndefined();
 });
 test("an unrelated registered cell cannot supply a key in either order", async () => {
@@ -504,8 +505,13 @@ test("a rejected frozen wrapper stays rejected when all cells change", async () 
 		properties: { Name: cell },
 	});
 	expect(pageIdentity(wrapper)).toBeUndefined();
+	expect(
+		Reflect.set(wrapper.properties, "Name", {
+			type: "title",
+			title: [{ plain_text: page.title }],
+		}),
+	).toBe(false);
 	Object.assign(wrapper.properties, {
-		Name: { type: "title", title: [{ plain_text: page.title }] },
 		"Project Key": {
 			type: "rich_text",
 			rich_text: [{ plain_text: "foreign" }],
@@ -526,8 +532,13 @@ test("a rejected frozen wrapper stays rejected when all cells change", async () 
 test("a properties-only clone cannot shed the proof requirement", async () => {
 	const { page, cell } = fixture();
 	await recordHydratedTitle(page, cell);
+	expect(
+		Reflect.set(page.properties, "Name", {
+			type: "title",
+			title: [{ plain_text: page.title }],
+		}),
+	).toBe(false);
 	Object.assign(page.properties, {
-		Name: { type: "title", title: [{ plain_text: page.title }] },
 		"Project Key": {
 			type: "rich_text",
 			rich_text: [{ plain_text: "foreign" }],
@@ -560,4 +571,26 @@ test("real properties with marker-like names stay intact", async () => {
 	expect(pageIdentity(page)?.title).toBe(page.title);
 	expect(properties[field]).toBe(real);
 	expect(properties[field + "_"]).toBe(real);
+});
+test("a frozen bag cannot prevent a mutable wrapper from retaining verification", async () => {
+	const { page, cell } = fixture();
+	await recordHydratedTitle(page, cell);
+	const wrapper = {
+		id: page.id,
+		url: "",
+		title: page.title,
+		properties: Object.freeze({ Name: cell }),
+	};
+	expect(pageIdentity(wrapper)).toBeUndefined();
+	Object.assign(wrapper, {
+		properties: {
+			Name: { type: "title", title: [{ plain_text: page.title }] },
+			"Project Key": {
+				type: "rich_text",
+				rich_text: [{ plain_text: "foreign" }],
+			},
+		},
+	});
+	for (const copy of [{ ...wrapper }, structuredClone(wrapper)])
+		expect(pageIdentity(copy)).toBeUndefined();
 });
