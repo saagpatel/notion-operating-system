@@ -676,11 +676,12 @@ test("absent columns allow remaining exact selectors and malformed fragments do 
 		projects: [project("a", "one", "Alpha"), project("b", "two", "Beta")],
 	});
 	const a = page("1", "Alpha", "one", "a");
-	for (const properties of [
+	const cases: Array<Record<string, (typeof a.properties)["Local Path"]>> = [
 		{},
 		{ "Local Path": a.properties["Local Path"] },
 		{ "Project Key": a.properties["Project Key"] },
-	]) {
+	];
+	for (const properties of cases) {
 		expect(
 			joinProjectPages([{ ...a, properties }], truth.lookup)[0]?.state,
 		).toBe("matched");
