@@ -266,7 +266,7 @@ export async function loadPortfolioAttentionAuthority(
 	if (typeof root.generated_at !== "string" || !Array.isArray(root.projects)) {
 		throw new Error("GithubRepoAuditor truth lacks generated_at or projects");
 	}
-	const truth = indexTruthProjects(root);
+	const truth = indexTruthProjects(root, undefined, { allowEmpty: true });
 	return {
 		generatedAt: root.generated_at,
 		contentSha256: readback.artifactSha256,

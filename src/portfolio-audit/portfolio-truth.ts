@@ -125,9 +125,27 @@ export function joinProjectPages<T>(
 	const paths = groupBy(pages, (page) =>
 		projectPath(claim(page, "Local Path")),
 	);
+	// Also reserve a corroborated legacy path without granting a match to
+	// a page whose other selector disagrees.
+	for (const page of pages) {
+		const path = projectPath(claim(page, "Local Path"));
+		if (!path.endsWith(".")) continue;
+		const candidate = lookup({ title: page.title.trim(), path });
+		if (
+			candidate.state === "matched" &&
+			candidate.identity.path === path.slice(0, -1)
+		) {
+			const key = candidate.identity.path;
+			const bucket = paths.get(key) ?? [];
+			bucket.push(page);
+			paths.set(key, bucket);
+		}
+	}
 	const titles = groupBy(pages, (page) => page.title.trim());
 	const pageId = (page: DataSourcePageRef) =>
-		page.id.trim().replaceAll("-", "").toLowerCase();
+		typeof page.id === "string"
+			? page.id.trim().replaceAll("-", "").toLowerCase()
+			: "";
 	const ids = groupBy(pages, pageId);
 	const selectors = pages.map(pageIdentity);
 	const matches = selectors.map((selector): Match<T> => {
@@ -270,9 +288,10 @@ function truthIdentity({ identity }: TruthProject): Identity {
 export function indexTruthProjects(
 	payload: unknown,
 	observed = losAngelesToday(),
+	{ allowEmpty = false } = {},
 ) {
 	const { projects } = object(payload);
-	if (!Array.isArray(projects) || !projects.length)
+	if (!Array.isArray(projects) || (!allowEmpty && !projects.length))
 		throw new Error("Portfolio truth has no project rows");
 	const index = indexIdentities(
 		projects.map((row: unknown) => parseProject(row, observed)),

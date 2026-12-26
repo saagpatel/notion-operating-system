@@ -266,3 +266,19 @@ test("never restores a disputed target by adding a page or repairing punctuation
 			);
 	}
 });
+
+test("reserves independently corroborated old paths even with a stale key", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("a", "lab/alpha", "Alpha")],
+	});
+	const pages = [
+		page("1", "Alpha", "lab/alpha.", "stale"),
+		page("2", "Renamed", "lab/alpha"),
+	];
+	for (const order of [pages, [...pages].reverse()])
+		expect(joinProjectPages(order, truth.lookup).every((m) => !m.row)).toBe(
+			true,
+		);
+});
