@@ -439,7 +439,7 @@ test("rich text reads verify the property, every cursor and the complete second 
 		has_more: more,
 		next_cursor: more ? "next" : null,
 	});
-	const read = () => client.retrieveFullRichText("page", "block");
+	const read = () => client.retrieveRichTextIdentity("page", "block");
 	for (let i = 0; i < 2; i++)
 		requestJson
 			.mockResolvedValueOnce(response("a", true))
@@ -455,7 +455,12 @@ test("rich text reads verify the property, every cursor and the complete second 
 		{ ...response("a"), results: [{ ...item("a"), id: "other" }] },
 		{ ...response("a"), results: [{ ...item("a"), title: {} }] },
 	]) {
-		requestJson.mockResolvedValueOnce(bad);
-		await expect(read()).rejects.toThrow();
+		requestJson.mockReset().mockResolvedValue(bad);
+		await expect(read()).rejects.toThrow(
+			bad.property_item.type === "title"
+				? /Incomplete project title response/
+				: /Invalid project title fragment/,
+		);
+		expect(requestJson).toHaveBeenCalledTimes(1);
 	}
 });

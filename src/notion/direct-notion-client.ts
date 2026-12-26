@@ -193,8 +193,12 @@ export class DirectNotionClient implements NotionApi {
 			propertyId,
 		);
 	}
-	public async retrieveFullRichText(pageId: string, propertyId: string) {
-		return new PageIdentityReader(this.http).retrieveFullRichText(
+	/** Plain text and reference identity for snapshot fields. Formatting is not exported. */
+	public async retrieveRichTextIdentity(
+		pageId: string,
+		propertyId: string,
+	): Promise<TitleItem[]> {
+		return new PageIdentityReader(this.http).retrieveRichTextIdentity(
 			pageId,
 			propertyId,
 		);
@@ -674,7 +678,11 @@ export class PageIdentityReader {
 			throw new Error("Project changed during title hydration");
 		return first;
 	}
-	public async retrieveFullRichText(pageId: string, propertyId: string) {
+	/** Plain text and reference identity for snapshot fields. Formatting is not exported. */
+	public async retrieveRichTextIdentity(
+		pageId: string,
+		propertyId: string,
+	): Promise<TitleItem[]> {
 		const read = () => this.readTitleItems(pageId, propertyId, "rich_text");
 		const first = await read();
 		if (!isDeepStrictEqual(first, await read()))
