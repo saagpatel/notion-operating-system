@@ -1,8 +1,25 @@
 import { DirectNotionClient } from "../src/notion/direct-notion-client.js";
 import { expect, test, vi } from "vitest";
+const baseFields = {
+	"Build Session Count": {
+		type: "rollup",
+		id: "field-0",
+		rollup: { type: "number", number: 0, function: "count" },
+	},
+	"Needs Review": { type: "checkbox", id: "field-1", checkbox: false },
+	"Current State": { type: "select", id: "state", select: null },
+	"Portfolio Call": { type: "select", id: "field-3", select: null },
+	Category: { type: "select", id: "field-4", select: null },
+	"Ship Readiness": { type: "select", id: "field-5", select: null },
+	"Runs Locally": { type: "select", id: "field-6", select: null },
+	"Setup Friction": { type: "select", id: "field-7", select: null },
+	"Last Active": { type: "date", id: "field-8", date: null },
+	"Last Build Session Date": { type: "date", id: "field-9", date: null },
+	"Biggest Blocker": { type: "rich_text", id: "field-10", rich_text: [] },
+};
 const projectSchema = {
 	id: "5".repeat(32),
-	properties: { Name: { id: "title", type: "title" } },
+	properties: { ...baseFields, Name: { id: "title", type: "title" } },
 };
 function withColumns(...names: string[]) {
 	return {
@@ -39,6 +56,7 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 		in_trash: false,
 		url: "",
 		properties: {
+			...baseFields,
 			Name: { type: "title", id: "title", title: [{ plain_text: "Same" }] },
 			"Current State": { id: "state", type: "select", select: { name } },
 		},
@@ -121,6 +139,7 @@ test("snapshot pagination compares original selector cells even when both cells 
 		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		properties: {
+			...baseFields,
 			Name: { id: "title", type: "title", title: [] },
 			"Project Key": {
 				type: "rich_text",
@@ -132,6 +151,7 @@ test("snapshot pagination compares original selector cells even when both cells 
 	const selected = (name: string) => ({
 		...anonymous("B"),
 		properties: {
+			...baseFields,
 			...anonymous("B").properties,
 			"Project Key": { type: "select", id: "Project Key", select: { name } },
 		},
@@ -183,6 +203,7 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 			parent: { data_source_id: projectSchema.id },
 			in_trash: false,
 			properties: {
+				...baseFields,
 				Name: {
 					id: "title",
 					type: "title",
@@ -197,6 +218,7 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 			...page,
 			id: char.repeat(32),
 			properties: {
+				...baseFields,
 				Name: { type: "title", id: "title", title: [{ plain_text: title }] },
 			},
 		});
@@ -307,6 +329,7 @@ test("only snapshot reads issue receipts and refresh must agree on raw selectors
 		change = false;
 	let emojiMismatch = false;
 	const properties = (name: string) => ({
+		...baseFields,
 		Name: {
 			type: "title",
 			id: "title",
@@ -410,6 +433,7 @@ test("snapshot ignores artwork but compares even unsupported database cells exac
 			parent: { data_source_id: projectSchema.id },
 			in_trash: false,
 			properties: {
+				...baseFields,
 				Name: { id: "title", type: "title", title: [] },
 				"Project Key": cell,
 			},

@@ -6,6 +6,7 @@ import {
 	buildProjectSnapshot,
 	runExportProjectSnapshotCommand,
 } from "../src/notion/export-project-snapshot.js";
+const schemaDrift = vi.hoisted(() => ({ omit: false }));
 const revision = vi.hoisted(() => vi.fn());
 const hydrate = vi.hoisted(() => vi.fn());
 const query = vi.hoisted(() => vi.fn());
@@ -28,7 +29,19 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				id,
 				properties: {
 					"Current State": { id: "state", type: "select" },
-					"Build Session Count": { id: "count", type: "rollup" },
+					...(schemaDrift.omit
+						? {}
+						: { "Build Session Count": { id: "count", type: "rollup" } }),
+					...{
+						"Needs Review": { type: "checkbox", id: "field-0" },
+						"Portfolio Call": { type: "select", id: "field-1" },
+						Category: { type: "select", id: "field-2" },
+						"Ship Readiness": { type: "select", id: "field-3" },
+						"Runs Locally": { type: "select", id: "field-4" },
+						"Setup Friction": { type: "select", id: "field-5" },
+						"Last Active": { type: "date", id: "field-6" },
+						"Last Build Session Date": { type: "date", id: "field-7" },
+					},
 					"Biggest Blocker": { id: "block", type: "rich_text" },
 					Name: { id: "title", type: "title" },
 					"Local Path": { id: "path", type: "rich_text" },
@@ -89,11 +102,29 @@ test("export preserves pages and withholds disputed attention even with incomple
 				last_edited_time: "2026-01-01T00:00:00Z",
 				url: "",
 				properties: {
+					...{
+						"Needs Review": {
+							type: "checkbox",
+							id: "field-0",
+							checkbox: false,
+						},
+						"Portfolio Call": { type: "select", id: "field-1", select: null },
+						Category: { type: "select", id: "field-2", select: null },
+						"Ship Readiness": { type: "select", id: "field-3", select: null },
+						"Runs Locally": { type: "select", id: "field-4", select: null },
+						"Setup Friction": { type: "select", id: "field-5", select: null },
+						"Last Active": { type: "date", id: "field-6", date: null },
+						"Last Build Session Date": {
+							type: "date",
+							id: "field-7",
+							date: null,
+						},
+					},
 					"Current State": { id: "state", type: "select", select: null },
 					"Build Session Count": {
 						id: "count",
 						type: "rollup",
-						rollup: { type: "number", number: 0 },
+						rollup: { function: "count", type: "number", number: 0 },
 					},
 					"Biggest Blocker": { id: "block", type: "rich_text", rich_text: [] },
 					Name: { id: "title", type: "title", title: [{ plain_text: name }] },
@@ -231,7 +262,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 				const count = (number: number) => ({
 					id: "count",
 					type: "rollup",
-					rollup: { type: "number", number },
+					rollup: { function: "count", type: "number", number },
 				});
 				Object.assign(capped.properties, { "Build Session Count": count(1) });
 				Object.assign(current.properties, { "Build Session Count": count(1) });
@@ -453,6 +484,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 			},
 		});
 		for (const rollup of [
+			{ function: "sum", type: "number", number: 1 },
 			{ type: "incomplete" },
 			{ type: "unsupported" },
 			{ type: "number", number: null },
@@ -460,7 +492,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 		]) {
 			query
 				.mockResolvedValueOnce({
-					results: [counted({ type: "number", number: 0 })],
+					results: [counted({ function: "count", type: "number", number: 0 })],
 					has_more: true,
 					next_cursor: "next",
 				})
@@ -485,14 +517,14 @@ test("export preserves pages and withholds disputed attention even with incomple
 				"Build Session Count": {
 					id: "changed",
 					type: "rollup",
-					rollup: { type: "number", number: 0 },
+					rollup: { function: "count", type: "number", number: 0 },
 				},
 			},
 			{
 				"Related Research Count": {
 					id: "new",
 					type: "rollup",
-					rollup: { type: "number", number: 0 },
+					rollup: { function: "count", type: "number", number: 0 },
 				},
 			},
 			{ "Current State": { id: "changed", type: "select", select: null } },
@@ -505,6 +537,24 @@ test("export preserves pages and withholds disputed attention even with incomple
 			await expect(run()).rejects.toThrow(/Unverified snapshot/);
 			expect(await readFile(output)).toEqual(prior);
 		}
+		query.mockResolvedValueOnce({
+			results: [counted({ type: "number", number: 7, function: "count" })],
+			has_more: false,
+		});
+		await run();
+		const nonzero = await readFile(output);
+		expect(JSON.parse(nonzero.toString()).projects[0].build_session_count).toBe(
+			7,
+		);
+		const calls = query.mock.calls.length;
+		schemaDrift.omit = true;
+		try {
+			await expect(run()).rejects.toThrow(/Missing snapshot column/);
+		} finally {
+			schemaDrift.omit = false;
+		}
+		expect(query).toHaveBeenCalledTimes(calls);
+		expect(await readFile(output)).toEqual(nonzero);
 		const undated = { ...a, last_edited_time: undefined };
 		for (const results of [[undated], [undated, other]]) {
 			query.mockResolvedValueOnce({ results, has_more: false });

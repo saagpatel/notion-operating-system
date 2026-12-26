@@ -248,6 +248,31 @@ export async function fetchAllPages(
 			uniqueCellId(properties, expected.id)
 		);
 	}
+	// The command exports these fields directly or derives queue and freshness
+	// from them. Missing columns cannot silently become zero or false.
+	if (options.snapshotOnly) {
+		for (const [name, type] of Object.entries({
+			"Build Session Count": "rollup",
+			"Needs Review": "checkbox",
+			"Current State": "select",
+			"Portfolio Call": "select",
+			Category: "select",
+			"Ship Readiness": "select",
+			"Runs Locally": "select",
+			"Setup Friction": "select",
+			"Last Active": "date",
+			"Last Build Session Date": "date",
+			"Biggest Blocker": "rich_text",
+		})) {
+			const column = schema?.properties[name];
+			if (
+				!column?.id ||
+				(column.type !== type &&
+					!(type === "select" && column.type === "status"))
+			)
+				throw new Error("Missing snapshot column: " + name);
+		}
+	}
 	function verifySnapshotFields(input: unknown) {
 		if (!options.snapshotOnly) return;
 		const bag = input as Record<string, NotionPageProperty> | undefined;
@@ -269,6 +294,7 @@ export async function fetchAllPages(
 				"incomplete" in cell ||
 				"unsupported" in cell ||
 				result?.type !== "number" ||
+				result.function !== "count" ||
 				"incomplete" in result ||
 				"unsupported" in result ||
 				typeof result.number !== "number" ||
