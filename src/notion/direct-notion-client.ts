@@ -41,6 +41,9 @@ export interface NotionBlockChild {
 }
 
 export interface DirectNotionPageState {
+	inTrash?: boolean;
+	archived?: boolean;
+	parentType?: string;
 	id: string;
 	url: string;
 	title?: string;
@@ -187,7 +190,9 @@ export class DirectNotionClient implements NotionApi {
 			id: string;
 			url: string;
 			last_edited_time?: string;
-			parent?: { page_id?: string; data_source_id?: string };
+			in_trash?: boolean;
+			archived?: boolean;
+			parent?: { type?: string; page_id?: string; data_source_id?: string };
 			properties?: Record<
 				string,
 				{ type?: string; title?: Array<{ plain_text?: string }> }
@@ -198,6 +203,9 @@ export class DirectNotionClient implements NotionApi {
 			id: normalizeNotionId(response.id),
 			url: response.url,
 			title,
+			inTrash: response.in_trash,
+			archived: response.archived,
+			parentType: response.parent?.type,
 			parent: normalizePageParent(response.parent),
 			parentDataSourceId: response.parent?.data_source_id
 				? normalizeNotionId(response.parent.data_source_id)
