@@ -30,6 +30,18 @@ test("count aggregates follow cursors and reject unfinished or mismatched respon
 	expect(requestJson.mock.calls[1]![0]).toContain(
 		"/pages/page/properties/count?page_size=100&start_cursor=step",
 	);
+	requestJson
+		.mockReset()
+		.mockResolvedValueOnce({
+			...more,
+			property_item: {
+				...base,
+				rollup: { function: "count", type: "number", number: 25 },
+			},
+		})
+		.mockResolvedValueOnce(done);
+	expect(await read()).toBe(37);
+	expect(requestJson).toHaveBeenCalledTimes(2);
 	requestJson.mockReset().mockResolvedValue(more);
 	await expect(read()).rejects.toThrow(/pagination/);
 	expect(requestJson).toHaveBeenCalledTimes(2);

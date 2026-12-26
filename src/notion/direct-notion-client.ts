@@ -702,8 +702,14 @@ export class PageIdentityReader {
 			}
 			const next = response.next_cursor;
 			if (
-				rollup.type !== "incomplete" ||
-				"number" in rollup ||
+				!(
+					(rollup.type === "incomplete" && !("number" in rollup)) ||
+					(rollup.type === "number" &&
+						!("incomplete" in rollup) &&
+						typeof rollup.number === "number" &&
+						Number.isSafeInteger(rollup.number) &&
+						rollup.number >= 0)
+				) ||
 				typeof next !== "string" ||
 				!next.trim() ||
 				seen.has(next)
