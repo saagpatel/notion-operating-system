@@ -39,6 +39,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 	request
 		.mockResolvedValueOnce(part)
 		.mockResolvedValueOnce({ results: [page], has_more: false });
+	request.mockResolvedValueOnce({ results: [page], has_more: false });
 	expect((await read())[0]?.title).toBe("Alpha ");
 	const capped = Array.from({ length: 25 }, (_, i) => ({
 		plain_text: i === 0 ? "Alpha" : "",

@@ -77,6 +77,34 @@ test("export preserves pages and withholds disputed attention even with incomple
 		});
 		const a = page(1, "team-alpha", { "Local Path": rich("team-alpha") });
 		const other = page(2, "other", { "Local Path": rich("other") });
+		for (const marker of ["incomplete", "unsupported"]) {
+			query.mockResolvedValueOnce({
+				results: [
+					page(4, "", {
+						Name: {
+							type: "title",
+							title: [{ plain_text: "Alpha" }],
+							[marker]: {},
+						},
+					}),
+				],
+				has_more: false,
+			});
+			await expect(run()).rejects.toThrow(/Invalid inline/);
+			await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
+		}
+		const changed = page(1, "team-alpha", { "Project Key": rich("other") });
+		for (const first of [a, changed]) {
+			query
+				.mockResolvedValueOnce({
+					results: [first],
+					has_more: true,
+					next_cursor: "cursor",
+				})
+				.mockResolvedValueOnce({ results: [other], has_more: false });
+		}
+		await expect(run()).rejects.toThrow(/inventory changed/);
+		await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
 		for (const full of ["team-alpha", "team-alpha-long"]) {
 			hydrate.mockResolvedValueOnce(full);
 			const capped = page(4, "", {
