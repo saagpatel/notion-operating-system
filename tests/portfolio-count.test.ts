@@ -399,7 +399,7 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 
 		{
 			type: "title",
-			title: { plain_text: "entry" },
+			title: { type: "text", text: { content: "entry" }, plain_text: "entry" },
 			rollup: { function: "count", type: "number", number: 3 },
 		},
 		{ type: "title" },
@@ -434,7 +434,11 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 				{
 					object: "property_item",
 					type: "title",
-					title: { plain_text: "entry" },
+					title: {
+						type: "text",
+						text: { content: "entry" },
+						plain_text: "entry",
+					},
 				},
 			],
 			has_more: false,
@@ -644,6 +648,37 @@ test("count results retain one source property across pages", async () => {
 			},
 		},
 	});
+	for (const row of [
+		number("cost"),
+		{ type: "title", title: { plain_text: "entry" } },
+		{
+			id: "title",
+			type: "title",
+			title: { type: "text", plain_text: "entry" },
+		},
+	]) {
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce(response([row], "next"))
+			.mockResolvedValueOnce(response([row], null));
+		await expect(
+			client.retrieveRollupCount("page", "count", "title"),
+		).rejects.toThrow(/rollup/);
+		expect(requestJson).toHaveBeenCalledTimes(1);
+	}
+	for (const id of ["0123456789abcdef0123456789abcdef", "bad"]) {
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce(
+				response(
+					[{ type: "relation", id: "link%3Aid", relation: { id } }],
+					null,
+				),
+			);
+		const actual = client.retrieveRollupCount("page", "count", "link:id");
+		if (id === "bad") await expect(actual).rejects.toThrow(/rollup/);
+		else await expect(actual).resolves.toBe(2);
+	}
 	for (const next of [
 		number("cost"),
 		number("hours%3Aworked"),
