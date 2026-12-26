@@ -24,6 +24,17 @@ const excludedEntries = new Set([
 	"var",
 ]);
 
+// GitHub runs `make check` in another job, from a checkout that is just as fresh. There, and only
+// there, this check leaves out the typecheck, the tests and the mutation check:
+//   node scripts/fresh-clone-verify.mjs --without-tests
+const [flag, ...others] = process.argv.slice(2);
+if ((flag !== undefined && flag !== "--without-tests") || others.length > 0) {
+	throw new Error("Usage: fresh-clone-verify.mjs [--without-tests]");
+}
+const verifyScripts = flag
+	? ["smoke:built-cli", "smoke:packed-install", "smoke:git-install"]
+	: ["verify"];
+
 await run();
 
 async function run() {
@@ -40,7 +51,9 @@ async function run() {
 
 	await runCommand(npmBin, ["ci"], workspace);
 	await runCommand(npmBin, ["run", "build"], workspace);
-	await runCommand(npmBin, ["run", "verify"], workspace);
+	for (const script of verifyScripts) {
+		await runCommand(npmBin, ["run", script], workspace);
+	}
 
 	const scrubbedEnv = { ...process.env };
 	for (const key of [
@@ -86,7 +99,9 @@ async function run() {
 		);
 	}
 
-	process.stdout.write("Fresh clone verification passed.\n");
+	process.stdout.write(
+		`Fresh clone verification passed (${verifyScripts.join(", ")}).\n`,
+	);
 }
 
 async function copyWorkspace(sourceDir, targetDir) {

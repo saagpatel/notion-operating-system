@@ -2,11 +2,19 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
+# A newer push to a pull request stops the older run. Other runs never stop each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# main requires all three jobs. `quality-gates` runs every check. `fresh-clone-verify` repeats only what
+# a fresh clone can break: install, build, the three install smokes and the doctor.
 jobs:
   workflow-lint:
     runs-on: ubuntu-latest
@@ -83,4 +91,4 @@ jobs:
         run: npm install --global "npm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
 
       - name: Verify from a fresh workspace copy
-        run: npm run verify:fresh-clone
+        run: npm run verify:fresh-clone -- --without-tests
