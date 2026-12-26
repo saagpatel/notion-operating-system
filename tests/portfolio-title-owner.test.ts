@@ -469,3 +469,28 @@ test("equal replacement cells do not inherit or transfer proof", async () => {
 			.complete,
 	).toBe(false);
 });
+test("verified wrappers stay restricted when cloned after a property swap", async () => {
+	const { page, cell } = fixture();
+	await recordHydratedTitle(page, cell);
+	const { id, title, url, properties } = page;
+	const wrapper = { id, title, url, properties };
+	expect(pageIdentity(wrapper)?.title).toBe(title);
+	Object.assign(wrapper, {
+		properties: {
+			Name: { type: "title", title: [{ plain_text: title }] },
+			"Project Key": {
+				type: "rich_text",
+				rich_text: [{ plain_text: "foreign" }],
+			},
+		},
+	});
+	const clone = structuredClone(wrapper);
+	expect(pageIdentity(clone)).toBeUndefined();
+	const { lookup } = indexIdentities(
+		[{ title, path: "demo", key: "foreign" }],
+		(x) => x,
+	);
+	const result = joinProjectPages([clone], lookup);
+	expect(result).toHaveLength(1);
+	expect(result[0]?.state).not.toBe("matched");
+});
