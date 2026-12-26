@@ -425,3 +425,26 @@ test("a winning title marker cannot acquire a missing selector from another page
 		expect(result[0]?.state).not.toBe("matched");
 	}
 });
+
+test("an ordinary page cannot borrow a verified selector", () => {
+	for (const name of ["Project Key", "Local Path"] as const) {
+		const { page, cell } = fixture();
+		const foreign = {
+			type: "rich_text",
+			rich_text: [{ plain_text: "foreign" }],
+		};
+		Object.assign(page.properties, { [name]: foreign });
+		recordHydratedTitle(page, cell);
+		const target = {
+			id: "b".repeat(32),
+			url: "",
+			title: "Short",
+			properties: {
+				Name: { type: "title", title: [{ plain_text: "Short" }] },
+				[name]: foreign,
+			},
+		};
+		expect(selectorText(target, name).complete).toBe(false);
+		expect(pageIdentity(target)).toBeUndefined();
+	}
+});
