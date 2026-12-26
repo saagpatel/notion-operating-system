@@ -817,7 +817,9 @@ async function loadParsedSources(): Promise<ParsedSources> {
 		workbookRows: workbookRows,
 		detailEntries: detailEntries.byName,
 		detailEntriesByPath: detailEntries.byPath,
-		truth: indexTruthProjects(readback.payload),
+		truth: indexTruthProjects(readback.payload, undefined, {
+			allowEmpty: true,
+		}),
 	};
 }
 
@@ -847,10 +849,20 @@ async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
 	const seen = new Set<string>();
 	for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
 		const row = worksheet.getRow(rowIndex);
-		const projectName = row.getCell(nameColumn).value;
-		if (typeof projectName !== "string" || !projectName.trim()) {
+		const cell = row.getCell(nameColumn);
+		const value = cell.value;
+		if (value == null) continue;
+		const projectName = cell.text;
+		if (
+			typeof value !== "string" &&
+			!(typeof value === "object" && "richText" in value)
+		) {
+			if (!projectName.trim()) return new Map();
+			seen.add(projectName);
+			rows.delete(projectName);
 			continue;
 		}
+		if (!projectName.trim()) continue;
 		const record = Object.fromEntries(
 			CANONICAL_COLUMNS.map((column) => [
 				column,

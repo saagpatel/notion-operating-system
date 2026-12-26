@@ -222,6 +222,23 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			expect(planRegistryBackfill(await read([keyed]), dataset)).toEqual([
 				undefined,
 			]);
+			await mkdir(join(root, "Beta"), { recursive: true });
+			await writeFile(file, JSON.stringify({ projects: [pair[0]] }));
+			const partial = await buildProjectIntelligenceDataset();
+			const foreign = page("d", left);
+			foreign.title = "Beta";
+			foreign.properties.Name.title = [{ plain_text: "Beta" }];
+			expect(planRegistryBackfill(await read([foreign]), partial)).toEqual([
+				undefined,
+			]);
+			await writeFile(file, JSON.stringify({ projects: [] }));
+			const empty = await buildProjectIntelligenceDataset();
+			expect(planRegistryBackfill(pages, empty)).toEqual([
+				undefined,
+				undefined,
+			]);
+			await writeFile(file, JSON.stringify({ projects }));
+			await rm(join(root, "Beta"), { recursive: true });
 			const disputed = await read([page("a", left), page("b", left + ".")]);
 			for (const group of [disputed, [...disputed].reverse()])
 				expect(
@@ -269,6 +286,9 @@ test("dataset publishes separate registry values for namesakes in both input ord
 				workflowRuns: [],
 			});
 			expect(linkedBuildPlan(missing[0]!, evidence)?.properties).toEqual({
+				"Last Build Session Date": { date: { start: "2025-01-01" } },
+			});
+			expect(linkedBuildPlan(pages[0]!, evidence)?.properties).toEqual({
 				"Last Build Session Date": { date: { start: "2025-01-01" } },
 			});
 			for (const order of [pages, [...pages].reverse()]) {
@@ -337,6 +357,29 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			const exact = header === "Project Name" && name === "A+B";
 			expect(result.canonicalStatus === "Foreign").toBe(exact);
 			expect(result.canonicalNotes.includes("sample evidence")).toBe(exact);
+		}
+		const mixed = [
+			["A+B", "Foreign", "duplicate evidence"],
+			[
+				{ richText: [{ text: "A+" }, { text: "B", font: { bold: true } }] },
+				"Foreign",
+				"duplicate evidence",
+			],
+		];
+		for (const order of [mixed, [...mixed].reverse()]) {
+			const sample = createWorkbook();
+			sample
+				.addWorksheet("Projects")
+				.addRows([["Project Name", "Status", "Notes"], ...order]);
+			await writeWorkbookFile(
+				sample,
+				join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+			);
+			const result = (await buildProjectIntelligenceDataset()).projects.find(
+				(x) => x.relativePath === "A+B",
+			)!;
+			expect(result.canonicalStatus).not.toBe("Foreign");
+			expect(result.canonicalNotes).not.toContain("duplicate evidence");
 		}
 	} finally {
 		vi.unstubAllEnvs();

@@ -27,6 +27,22 @@ export function planRegistryBackfill(
 			dataset.projects.some((p) => p.relativePath === supplied)
 		)
 			return { state: "unknown" };
+		if (
+			resolved.row &&
+			selector.title &&
+			selector.title !== resolved.row.identity.display_name &&
+			dataset.projects.some(
+				(p) =>
+					p.projectName === selector.title &&
+					p.relativePath !== resolved.row!.identity.path,
+			) &&
+			!dataset.projects.some(
+				(p) =>
+					p.projectName === selector.title &&
+					p.relativePath === resolved.row!.identity.path,
+			)
+		)
+			return { state: "unknown" };
 		return resolved;
 	};
 	const matches = joinProjectPages(pages, lookupLocal);
