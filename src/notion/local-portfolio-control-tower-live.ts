@@ -111,6 +111,7 @@ export async function fetchAllPages(
 	titlePropertyName: string,
 	options: FetchAllPagesOptions = {},
 ): Promise<DataSourcePageRef[]> {
+	const titles = new WeakMap<DataSourcePageRef, unknown>();
 	const first = await enumerate();
 	if (!options.exactProjectIdentity || !first.multiple) return first.pages;
 	const second = await enumerate();
@@ -120,6 +121,7 @@ export async function fetchAllPages(
 				page.id,
 				{
 					title: page.title,
+					fragments: titles.get(page),
 					key: selectorText(page, "Project Key"),
 					path: selectorText(page, "Local Path"),
 					edited: page.lastEditedTime,
@@ -223,7 +225,11 @@ export async function fetchAllPages(
 				let title = (
 					page.properties as Record<string, NotionPageProperty> | undefined
 				)?.[titlePropertyName];
-				if (options.exactProjectIdentity) titleEvidence(title);
+				const preview = options.exactProjectIdentity
+					? titleEvidence(title)
+					: undefined;
+				let verified: unknown;
+
 				if (
 					options.exactProjectIdentity &&
 					options.retainPartialSelectors &&
@@ -278,6 +284,7 @@ export async function fetchAllPages(
 							title.title.filter(cappedReference).length < 25)
 					)
 						throw new Error("Inconsistent project title length");
+					verified = verifiedTitle(complete);
 					let mentions = 0;
 					for (const [i, item] of title.title.entries()) {
 						const resolved = complete[i];
@@ -333,6 +340,8 @@ export async function fetchAllPages(
 						title.title.some((item) => typeof item?.plain_text !== "string"))
 				)
 					throw new Error("Unreadable project identity");
+				if (options.exactProjectIdentity && !verified)
+					verified = verifiedTitle(title!.title!);
 				pages.push({
 					id: normalizeNotionId(page.id),
 					url: page.url,
@@ -346,6 +355,8 @@ export async function fetchAllPages(
 						NotionPageProperty
 					>,
 				});
+				if (options.exactProjectIdentity)
+					titles.set(pages[pages.length - 1]!, [preview, verified]);
 				if (
 					options.maxResults !== undefined &&
 					pages.length >= options.maxResults
@@ -687,4 +698,18 @@ function mentionTarget(item: {
 	if (m?.type !== "user" && m?.type !== "page") return undefined;
 	const id = m[m.type]?.id;
 	return id === undefined ? undefined : normalizeNotionId(id);
+}
+
+function verifiedTitle(fragments: NonNullable<NotionPageProperty["title"]>) {
+	return fragments.map((item) => {
+		if (
+			typeof item?.plain_text !== "string" ||
+			(item.type === "mention" && !item.mention?.type)
+		)
+			throw new Error("Invalid project title fragment");
+		const target = mentionTarget(item);
+		if (cappedReference(item) && !target)
+			throw new Error("Missing project title reference target");
+		return [item.type, item.mention?.type, target, item.plain_text];
+	});
 }

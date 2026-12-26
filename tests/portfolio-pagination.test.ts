@@ -221,7 +221,10 @@ test("an explicit continuation requires additional fragments and stable sibling 
 	await expect(read()).rejects.toThrow(/Inconsistent project title length/);
 	const mixed = Array.from({ length: 26 }, (_, i) => ({
 		type: "mention",
-		mention: { type: i === 25 ? "user" : "date" },
+		mention: {
+			type: i === 25 ? "user" : "date",
+			...(i === 25 ? { user: { id: "4".repeat(32) } } : {}),
+		},
 		plain_text: i === 25 ? "Anonymous" : "date",
 	}));
 	const properties = { Name: { type: "title", id: "title", title: mixed } };
@@ -293,4 +296,46 @@ test("hydration respects explicit completion and concrete reference targets", as
 			else await expect(read).rejects.toThrow(/changed during|Inconsistent/);
 		}
 	}
+});
+test("hydrated mention targets are mandatory and stable across inventory reads", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const prefix = Array.from({ length: 25 }, () => ({
+		type: "text",
+		plain_text: "a",
+	}));
+	const page = {
+		id: "1".repeat(32),
+		last_edited_time: "2026-01-01",
+		properties: {
+			Name: { id: "title", type: "title", title: prefix, has_more: true },
+		},
+	};
+	const mention = (id?: string) => ({
+		type: "mention",
+		plain_text: "Untitled",
+		mention: { type: "page", page: { id } },
+	});
+	const hydrate = vi.fn();
+	Object.assign(client, {
+		queryDataSourcePages: async () => ({ results: [page], has_more: false }),
+		retrieveFullTitle: hydrate,
+		retrievePageState: async () => ({
+			id: page.id,
+			lastEditedTime: page.last_edited_time,
+			properties: page.properties,
+		}),
+	});
+	const read = () =>
+		fetchAllPages(client, "source", "Name", {
+			exactProjectIdentity: true,
+			retainPartialSelectors: true,
+		});
+	hydrate.mockResolvedValue([...prefix, mention()]);
+	await expect(read()).rejects.toThrow(/reference target/);
+	hydrate.mockResolvedValue([...prefix, mention("2".repeat(32))]);
+	expect((await read())[0]?.title).toBe("a".repeat(25) + "Untitled");
+	hydrate.mockResolvedValueOnce([...prefix, mention("3".repeat(32))]);
+	await expect(read()).rejects.toThrow(/inventory changed/);
 });
