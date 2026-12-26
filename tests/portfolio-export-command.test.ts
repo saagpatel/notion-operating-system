@@ -110,7 +110,16 @@ test("export preserves pages and withholds disputed attention even with incomple
 			"team-alpha-long",
 			"team-alpha resolved",
 		]) {
-			hydrate.mockResolvedValueOnce(full);
+			const parts = Array.from({ length: 25 }, (_, i) => ({
+				plain_text: i === 0 ? "team-alpha" : "",
+				...(full.endsWith(" resolved") ? { type: "mention" } : {}),
+			}));
+			if (full !== "team-alpha")
+				parts.push({
+					plain_text: full.slice(10),
+					...(full.endsWith(" resolved") ? { type: "mention" } : {}),
+				});
+			hydrate.mockResolvedValueOnce(parts);
 			const capped = page(4, "", {
 				Name: {
 					type: "title",
@@ -147,7 +156,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 				await expect(readFile(output)).rejects.toMatchObject({
 					code: "ENOENT",
 				});
-				hydrate.mockResolvedValueOnce(full);
+				hydrate.mockResolvedValueOnce(parts);
 			}
 			if (full === "team-alpha-long") {
 				const file = (url: string) => ({
@@ -159,7 +168,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 				Object.assign(current.properties, { "Local Path": file("new") });
 			}
 			revision.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
-			hydrate.mockResolvedValueOnce(full);
+			hydrate.mockResolvedValueOnce(parts);
 			query.mockResolvedValueOnce({
 				results: [capped, other],
 				has_more: false,
@@ -184,6 +193,25 @@ test("export preserves pages and withholds disputed attention even with incomple
 			]);
 		}
 		const before = await readFile(output, "utf8");
+		const literal = Array.from({ length: 26 }, (_, i) => ({
+			type: "text",
+			plain_text: i === 25 ? "-production" : "a",
+		}));
+		const mismatch = page(5, "", {
+			Name: { id: "title", type: "title", title: literal },
+		});
+		query.mockResolvedValueOnce({ results: [mismatch], has_more: false });
+		revision.mockResolvedValueOnce({
+			id: mismatch.id,
+			properties: mismatch.properties,
+			lastEditedTime: mismatch.last_edited_time,
+		});
+		hydrate.mockResolvedValueOnce([
+			...literal.slice(0, 25),
+			{ type: "text", plain_text: "-sandbox" },
+		]);
+		await expect(run()).rejects.toThrow(/Inconsistent project title/);
+		expect(await readFile(output, "utf8")).toBe(before);
 		const long = page(6, "", {
 			Name: {
 				type: "title",
@@ -201,7 +229,10 @@ test("export preserves pages and withholds disputed attention even with incomple
 				results: [long, sibling],
 				has_more: false,
 			});
-			hydrate.mockResolvedValueOnce("team-alpha");
+			hydrate.mockResolvedValueOnce([
+				{ plain_text: "team-" },
+				{ plain_text: "alpha" },
+			]);
 			revision.mockResolvedValueOnce({
 				id: long.id,
 				lastEditedTime: long.last_edited_time,

@@ -13,8 +13,8 @@ export interface NotionPageProperty {
 	id?: string;
 	type: string;
 	has_more?: boolean;
-	title?: Array<{ plain_text?: string }>;
-	rich_text?: Array<{ plain_text?: string }>;
+	title?: Array<{ plain_text?: string; type?: string }>;
+	rich_text?: Array<{ plain_text?: string; type?: string }>;
 	select?: { name?: string | null } | null;
 	status?: { name?: string | null } | null;
 	multi_select?: Array<{ name?: string }>;
@@ -253,22 +253,28 @@ export async function fetchAllPages(
 						)
 					)
 						throw new Error("Project changed during title hydration");
-					if (
-						!title.title.every(
-							(item) => typeof item?.plain_text === "string",
-						) ||
-						!complete.startsWith(
-							title.title
-								.slice(0, 25)
-								.map((item) => item.plain_text)
-								.join(""),
-						)
-					)
-						throw new Error("Inconsistent project title");
+					let mentions = 0;
+					for (const [i, item] of title.title.entries()) {
+						const resolved = complete[i];
+						if (!resolved || resolved.type !== item.type)
+							throw new Error("Inconsistent project title");
+						const placeholder =
+							item.type === "mention" &&
+							++mentions > 25 &&
+							["Anonymous", "Untitled"].includes(item.plain_text ?? "");
+						if (!placeholder && resolved.plain_text !== item.plain_text)
+							throw new Error("Inconsistent project title");
+					}
 					title = {
 						...title,
 						has_more: false,
-						title: [{ plain_text: complete }],
+						title: [
+							{
+								plain_text: complete
+									.map((fragment) => fragment.plain_text)
+									.join(""),
+							},
+						],
 					};
 					page.properties = { ...page.properties, [titlePropertyName]: title };
 				}
@@ -631,6 +637,6 @@ function titleEvidence(input: unknown) {
 	return [
 		cell.id,
 		cell.has_more ?? false,
-		cell.title.map((item) => item.plain_text).join(""),
+		cell.title.map((item) => [item.type, item.plain_text]),
 	];
 }

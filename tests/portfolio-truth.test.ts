@@ -947,3 +947,30 @@ test("malformed rich text keeps its readable prefix in either selector column", 
 		}
 	}
 });
+test("a hidden mention cannot erase a competing prefix", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("team-alpha", "team-alpha", "Alpha")],
+	});
+	const a = page("1", "Alpha", "team-alpha");
+	for (const column of ["Project Key", "Local Path"]) {
+		const bad = page("2", "Old");
+		Object.assign(bad.properties, {
+			[column]: {
+				type: "rich_text",
+				rich_text: Array.from({ length: 26 }, (_, i) => ({
+					type: "mention",
+					plain_text: i === 0 ? "team-" : i === 25 ? "Anonymous" : "",
+				})),
+			},
+		});
+		for (const pair of [
+			[a, bad],
+			[bad, a],
+		])
+			expect(joinProjectPages(pair, truth.lookup)[pair.indexOf(a)]?.state).toBe(
+				"ambiguous",
+			);
+	}
+});

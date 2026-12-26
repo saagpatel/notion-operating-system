@@ -95,7 +95,10 @@ test("reads every title fragment and rejects stalled property pagination", async
 			has_more: false,
 			next_cursor: null,
 		});
-	expect(await client.retrieveFullTitle("page", "title")).toBe("team-alpha");
+	expect(await client.retrieveFullTitle("page", "title")).toEqual([
+		{ plain_text: "team-" },
+		{ plain_text: "alpha" },
+	]);
 	expect(requestJson.mock.calls[1]![0]).toContain("start_cursor=cursor");
 	for (const suffix of ["alpha", "beta"])
 		requestJson
