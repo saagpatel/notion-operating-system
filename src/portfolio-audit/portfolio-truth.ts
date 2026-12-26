@@ -78,7 +78,7 @@ const requiredTitle = Symbol("verified title required");
 const hydratedPages = new WeakMap<object, TitleCell>();
 type PageView = Pick<DataSourcePageRef, "properties"> &
 	Partial<DataSourcePageRef>;
-function marker(page: PageView) {
+function marker(page: object) {
 	return (page as PageView & { [requiredTitle]?: TitleCell })[requiredTitle];
 }
 function hasHydration(page: PageView) {
@@ -92,6 +92,7 @@ function hasHydration(page: PageView) {
 	);
 }
 function retainRequirement(page: object, cell: TitleCell | null) {
+	if (requiredTitle in page && marker(page) !== cell) return false;
 	seenHydration.add(page);
 	const descriptor = Object.getOwnPropertyDescriptor(page, requiredTitle);
 	if (
@@ -124,7 +125,8 @@ function intact(page: PageView) {
 		hydratedProperties.get(page.properties) ??
 		(cells.length === 1 ? cell : null);
 	if (!retainRequirement(page, required ?? null)) return false;
-	if (!retainRequirement(page.properties, required ?? null)) return false;
+	if (requiredTitle in page.properties && marker(page.properties) !== cell)
+		return false;
 	if (cells.length !== 1 || !cell) return false;
 	const record = hydratedTitles.get(cell);
 	if (
@@ -145,6 +147,7 @@ function intact(page: PageView) {
 		(!("id" in page) && hydratedProperties.get(page.properties) !== cell)
 	)
 		return false;
+	if (!retainRequirement(page.properties, cell)) return false;
 	hydratedPages.set(page, cell);
 	hydratedProperties.set(page.properties, cell);
 	return true;
@@ -165,6 +168,8 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 		(key) => page.properties[key] === cell,
 	);
 	if (
+		!Object.isExtensible(page) ||
+		!Object.isExtensible(page.properties) ||
 		!owner ||
 		!name ||
 		hasHydration(page) ||
