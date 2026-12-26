@@ -621,3 +621,25 @@ test("malformed stored keys remain unknown for every selector", async () => {
 		}
 	}
 });
+test("invalid stored keys cannot alias a canonical one and present selectors are validated", () => {
+	const a = project("a", "repo", "Alpha"),
+		b = project(" a", "bad", "Bad");
+	for (const projects of [
+		[a, b],
+		[b, a],
+	]) {
+		const truth = indexTruthProjects({ projects });
+		expect(truth.coverage).toMatchObject({
+			usable: 1,
+			unknown: 1,
+			ambiguous: 0,
+		});
+		expect(truth.lookup({ key: "a" }).state).toBe("matched");
+		expect(truth.lookup({ path: "repo" }).state).toBe("matched");
+		for (const field of ["key", "path"])
+			expect(truth.lookup({ title: "Alpha", [field]: undefined }).state).toBe(
+				"unknown",
+			);
+		expect(truth.lookup({ title: "Alpha" }).state).toBe("matched");
+	}
+});
