@@ -246,6 +246,37 @@ test("canonical paths and target properties survive destination parsing", async 
 	) as DirectNotionClient;
 	Object.assign(client, { http: { requestJson } });
 	expect(await client.retrieveRollupCount("page", "A:B")).toBe(26);
+	requestJson.mockResolvedValueOnce({
+		results: [],
+		has_more: false,
+		property_item: {
+			id: "A:B",
+			type: "rollup",
+			rollup: { type: "number", function: "count", number: 26 },
+		},
+	});
+	expect(await client.retrieveRollupCount("page", "A%3AB")).toBe(26);
+	for (const [path] of requestJson.mock.calls)
+		expect(path).toBe("/pages/page/properties/A%3AB?page_size=100");
+	for (const type of ["title", "rich_text"]) {
+		const read = () =>
+			type === "title"
+				? client.retrieveFullTitle("page", "A%3AB")
+				: client.retrieveRichTextIdentity("page", "A%3AB");
+		for (const id of ["A%3AB", "other"]) {
+			requestJson.mockReset().mockResolvedValue({
+				property_item: { id: "A:B", type },
+				results: [{ id, type, [type]: { plain_text: "value" } }],
+				has_more: false,
+			});
+			if (id === "other") await expect(read()).rejects.toThrow(/fragment/);
+			else await expect(read()).resolves.toHaveLength(1);
+			expect(requestJson.mock.calls[0]![0]).toBe(
+				"/pages/page/properties/A%3AB?page_size=100",
+			);
+		}
+	}
+	requestJson.mockReset();
 	const id = "1".repeat(32);
 	requestJson.mockResolvedValueOnce({
 		id,
@@ -277,6 +308,26 @@ test("canonical paths and target properties survive destination parsing", async 
 	}).schemaSnapshot!;
 	expect(properties["Count"]?.rollup?.relation_property_id).toBe("a");
 	expect(properties["Sessions"]?.id).toBe("a");
+	const { markedPayload } = await import("../src/notion/property-evidence.js");
+	for (const warning of [
+		{ incomplete: true },
+		{ unsupported: {} },
+		{ request_status: { type: "incomplete" } },
+	]) {
+		const count = schemaSnapshot.properties["Count"]!;
+		const parsed = DestinationSchema.parse({
+			...destination,
+			schemaSnapshot: {
+				...schemaSnapshot,
+				properties: {
+					Count: { ...count, rollup: { ...count.rollup, ...warning } },
+				},
+			},
+		});
+		expect(markedPayload(parsed.schemaSnapshot?.properties["Count"])).toBe(
+			true,
+		);
+	}
 	const old = { name: "Name", type: "title", writable: true };
 	expect(
 		DestinationSchema.parse({
