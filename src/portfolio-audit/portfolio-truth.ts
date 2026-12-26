@@ -71,6 +71,15 @@ function identitySelectors(page: PageView) {
 		Object.hasOwn(page.properties, name) ? [page.properties[name]] : [],
 	);
 }
+// A clone can retain a requirement, never the proof that satisfies it.
+const needsProof = "__requiresVerifiedPortfolioIdentity";
+function marked(value: unknown) {
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		Object.hasOwn(value, needsProof)
+	);
+}
 const selectorOwners = new WeakMap<object, TitleCell>();
 const hydratedTitles = new WeakMap<
 	object,
@@ -94,13 +103,15 @@ function marker(page: object) {
 }
 function hasHydration(page: PageView) {
 	return (
+		marked(page) ||
 		seenHydration.has(page) ||
 		requiredTitle in page ||
 		requiredTitle in page.properties ||
 		hydratedPages.has(page) ||
 		hydratedProperties.has(page.properties) ||
 		Object.values(page.properties).some(
-			(value) => hydratedTitles.has(value) || selectorOwners.has(value),
+			(value) =>
+				marked(value) || hydratedTitles.has(value) || selectorOwners.has(value),
 		)
 	);
 }
@@ -146,7 +157,8 @@ function intact(page: PageView) {
 		!record ||
 		Object.values(page.properties).some(
 			(value) =>
-				selectorOwners.has(value) && selectorOwners.get(value) !== cell,
+				((marked(value) && value !== cell) || selectorOwners.has(value)) &&
+				selectorOwners.get(value) !== cell,
 		) ||
 		(requiredTitle in page && marker(page) !== cell) ||
 		(hydratedPages.has(page) && hydratedPages.get(page) !== cell) ||
@@ -209,10 +221,25 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 		label += item.plain_text;
 	}
 	if (label !== page.title) throw new Error("Invalid hydrated title label");
-	const selectors = structuredClone(identitySelectors(page));
+	const originals = identitySelectors(page);
+	const targets = new Set([
+		page,
+		cell,
+		...originals.flat().filter((x) => x && typeof x === "object"),
+	]);
+	if ([...targets].some((target) => !Object.isExtensible(target)))
+		throw new Error("Cannot mark verified identity");
+	const selectors = structuredClone(originals);
 	const snapshot = structuredClone(cell);
 	if (!isDeepStrictEqual(snapshot, cell))
 		throw new Error("Invalid hydrated snapshot");
+	if (!isDeepStrictEqual(selectors, originals))
+		throw new Error("Invalid selector snapshot");
+	for (const target of targets)
+		Object.defineProperty(target, needsProof, {
+			value: true,
+			enumerable: true,
+		});
 	Object.defineProperty(page.properties, requiredTitle, {
 		value: cell,
 		enumerable: true,
@@ -221,7 +248,12 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 	for (const selector of identitySelectors(page).flat())
 		if (selector && typeof selector === "object")
 			selectorOwners.set(selector, cell);
-	hydratedTitles.set(cell, { owner, name, snapshot, selectors });
+	hydratedTitles.set(cell, {
+		owner,
+		name,
+		snapshot: structuredClone(cell),
+		selectors: structuredClone(originals),
+	});
 	hydratedProperties.set(page.properties, cell);
 	hydratedPages.set(page, cell);
 }

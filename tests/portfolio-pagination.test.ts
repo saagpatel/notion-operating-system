@@ -165,6 +165,12 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	const hydrated = (await read())[0]!;
 	expect(pageIdentity(hydrated)?.title).toBe("Alpha beta");
+	const cloned = structuredClone(hydrated);
+	cloned.properties["Project Key"] = {
+		type: "rich_text",
+		rich_text: [{ plain_text: "foreign" }],
+	};
+	expect(pageIdentity(cloned)).toBeUndefined();
 	const wrong = {
 		id: "other",
 		type: "rich_text",

@@ -448,3 +448,18 @@ test("an ordinary page cannot borrow a verified selector", () => {
 		expect(pageIdentity(target)).toBeUndefined();
 	}
 });
+
+test("equal replacement cells do not inherit or transfer proof", () => {
+	const { page, cell } = fixture();
+	const key = { type: "rich_text", rich_text: [{ plain_text: "alpha" }] };
+	Object.assign(page.properties, { "Project Key": key });
+	recordHydratedTitle(page, cell);
+	expect(pageIdentity(page)?.key).toBe("alpha");
+	const replacement = structuredClone(key);
+	Object.assign(page.properties, { "Project Key": replacement });
+	expect(pageIdentity(page)).toBeUndefined();
+	expect(
+		selectorText({ properties: { "Project Key": replacement } }, "Project Key")
+			.complete,
+	).toBe(false);
+});
