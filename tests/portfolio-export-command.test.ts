@@ -8,6 +8,9 @@ import {
 } from "../src/notion/export-project-snapshot.js";
 const schemaDrift = vi.hoisted(() => ({ omit: false }));
 const revision = vi.hoisted(() => vi.fn());
+const hydrateBlocker = vi.hoisted(() =>
+	vi.fn().mockRejectedValue(new Error("Unverified snapshot blocker")),
+);
 const hydrate = vi.hoisted(() => vi.fn());
 const query = vi.hoisted(() => vi.fn());
 vi.mock("../src/cli/command-summary.js", () => ({
@@ -52,6 +55,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 		}
 		retrievePageState = revision;
 		retrieveFullTitle = hydrate;
+		retrieveFullRichText = hydrateBlocker;
 		queryDataSourcePages = query;
 	},
 }));
@@ -555,6 +559,43 @@ test("export preserves pages and withholds disputed attention even with incomple
 		}
 		expect(query).toHaveBeenCalledTimes(calls);
 		expect(await readFile(output)).toEqual(nonzero);
+		const mentions = Array.from({ length: 25 }, () => ({
+			type: "mention",
+			plain_text: "A",
+			mention: { type: "page", page: { id: "1".repeat(32) } },
+		}));
+		const cappedBlock = page(1, "team-alpha", {
+			"Biggest Blocker": {
+				type: "rich_text",
+				id: "block",
+				rich_text: mentions,
+			},
+		});
+		const refreshedBlock = {
+			id: cappedBlock.id,
+			parentDataSourceId,
+			inTrash: false,
+			lastEditedTime: cappedBlock.last_edited_time,
+			properties: cappedBlock.properties,
+		};
+		for (let i = 0; i < 2; i++) {
+			query.mockResolvedValueOnce({ results: [cappedBlock], has_more: false });
+			hydrateBlocker.mockResolvedValueOnce(mentions);
+			revision.mockResolvedValueOnce(refreshedBlock);
+		}
+		await run();
+		const stableBlocker = await readFile(output);
+		expect(
+			JSON.parse(stableBlocker.toString()).projects[0].biggest_blocker,
+		).toBe("A".repeat(25));
+		query.mockResolvedValueOnce({ results: [cappedBlock], has_more: false });
+		hydrateBlocker.mockResolvedValueOnce(mentions);
+		revision.mockResolvedValueOnce({
+			...refreshedBlock,
+			lastEditedTime: "2026-01-02T00:00:00Z",
+		});
+		await expect(run()).rejects.toThrow(/changed during/);
+		expect(await readFile(output)).toEqual(stableBlocker);
 		const undated = { ...a, last_edited_time: undefined };
 		for (const results of [[undated], [undated, other]]) {
 			query.mockResolvedValueOnce({ results, has_more: false });

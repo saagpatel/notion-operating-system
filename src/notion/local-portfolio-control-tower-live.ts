@@ -325,15 +325,16 @@ export async function fetchAllPages(
 				!matchesColumn(bag, name, cell) ||
 				"unsupported" in cell ||
 				"incomplete" in cell ||
-				(cell.has_more !== undefined && cell.has_more !== false)
+				(cell.has_more !== undefined &&
+					cell.has_more !== false &&
+					!(name === "Biggest Blocker" && cell.has_more === true))
 			)
 				throw fail();
 			if (name === "Biggest Blocker") {
 				if (
 					cell.type !== "rich_text" ||
 					!Array.isArray(cell.rich_text) ||
-					cell.rich_text.some((item) => !validReference(item)) ||
-					cell.rich_text.filter(cappedReference).length >= 25
+					cell.rich_text.some((item) => !validReference(item))
 				)
 					throw fail();
 			} else if (name === "Needs Review") {
@@ -620,20 +621,54 @@ export async function fetchAllPages(
 					(!page.id || !snapshotRevision(page.last_edited_time)) &&
 					(title?.has_more || (title?.title?.length ?? 0) >= 25);
 
+				const blocker = options.snapshotOnly
+					? (page.properties as DataSourcePageRef["properties"])[
+							"Biggest Blocker"
+						]
+					: undefined;
+				const needsBlocker =
+					blocker &&
+					(blocker.has_more ||
+						blocker.rich_text!.filter(cappedReference).length >= 25);
+				if (
+					needsBlocker &&
+					(!page.id || !snapshotRevision(page.last_edited_time))
+				)
+					throw new Error("Unverified snapshot blocker revision");
+				const needsTitle = title?.has_more || (title?.title?.length ?? 0) >= 25;
+				let fullBlocker: IdentityFragment[] | undefined;
 				if (
 					options.exactProjectIdentity &&
 					!previewOnly &&
 					title?.type === "title" &&
 					title.id &&
 					Array.isArray(title.title) &&
-					(title.has_more || title.title.length >= 25)
+					(needsTitle || needsBlocker)
 				) {
 					hydrated = true;
-					hydratedCell = true;
+					hydratedCell = needsTitle;
 					const client = reader();
-					const complete = await client.retrieveFullTitle(page.id, title.id);
+					const complete = needsTitle
+						? await client.retrieveFullTitle(page.id, title.id)
+						: undefined;
+					if (needsBlocker) {
+						fullBlocker = await client.retrieveFullRichText(
+							page.id,
+							blocker.id!,
+						);
+						if (
+							alignPreview(blocker.rich_text!, fullBlocker, blocker.has_more)
+								.length !== blocker.rich_text!.length
+						)
+							throw new Error("Unverified snapshot blocker preview");
+					}
 					const refreshed = await client.retrievePageState(page.id);
 					verifySnapshotFields(refreshed.properties);
+					if (
+						options.snapshotOnly &&
+						!isDeepStrictEqual(blocker, refreshed.properties["Biggest Blocker"])
+					)
+						throw new Error("Project changed during blocker hydration");
 					const projected = (properties: unknown) =>
 						toControlTowerProjectRecord({
 							id: page.id,
@@ -711,19 +746,33 @@ export async function fetchAllPages(
 						)
 					)
 						throw new Error("Project changed during title hydration");
-					if (title.has_more && complete.length <= title.title.length)
-						throw new Error("Incomplete project title hydration");
-					verified = verifiedTitle(complete);
-					const visible = alignPreview(title.title, complete, title.has_more);
-					if (visible.length !== title.title.length)
-						throw new Error("Inconsistent project title length");
-					title = {
-						...title,
-						has_more: false,
-						title: complete,
-					};
+					if (fullBlocker)
+						page.properties = {
+							...page.properties,
+							"Biggest Blocker": {
+								...blocker!,
+								rich_text: fullBlocker,
+								has_more: false,
+							},
+						};
+					if (complete) {
+						if (title.has_more && complete.length <= title.title.length)
+							throw new Error("Incomplete project title hydration");
+						verified = verifiedTitle(complete);
+						const visible = alignPreview(title.title, complete, title.has_more);
+						if (visible.length !== title.title.length)
+							throw new Error("Inconsistent project title length");
+						title = {
+							...title,
+							has_more: false,
+							title: complete,
+						};
 
-					page.properties = { ...page.properties, [titlePropertyName]: title };
+						page.properties = {
+							...page.properties,
+							[titlePropertyName]: title,
+						};
+					}
 				}
 				if (
 					options.exactProjectIdentity &&
@@ -785,6 +834,7 @@ export async function fetchAllPages(
 					titles.set(pages[pages.length - 1]!, [
 						original,
 						originalSelectors,
+						fullBlocker,
 						options.snapshotOnly
 							? [
 									Object.hasOwn(raw, "last_edited_time"),
