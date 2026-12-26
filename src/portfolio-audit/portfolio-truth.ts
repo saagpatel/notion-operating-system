@@ -144,6 +144,9 @@ export function joinProjectPages<T>(
 			if (!value || typeof value !== "object" || seen.has(value)) continue;
 			seen.add(value);
 			if (Array.isArray(value)) {
+				// Text arrays are handled as a single concatenated value below. For
+				// all other lists a capped response can hide any additional claim.
+				if (value.length >= 25) prefixes.push("");
 				for (const item of value) pending.push(item);
 				continue;
 			}
@@ -156,8 +159,7 @@ export function joinProjectPages<T>(
 			if (typeof cell.start === "string") result.push(cell.start);
 			if (typeof cell.number === "number" && typeof cell.prefix === "string")
 				result.push(cell.prefix + "-" + String(cell.number));
-			if (Array.isArray(cell.array) && cell.array.length >= 25)
-				prefixes.push("");
+
 			if (cell.type === "incomplete" || cell.incomplete !== undefined)
 				prefixes.push("");
 			if (
@@ -192,26 +194,30 @@ export function joinProjectPages<T>(
 							.join(""),
 					);
 			}
-			for (const key of [
-				"name",
-				"plain_text",
-				"string",
-				"select",
-				"multi_select",
-				"status",
-				"formula",
-				"rollup",
-				"array",
-				"url",
-				"email",
-				"phone_number",
-				"date",
-				"unique_id",
-				"people",
-				"created_by",
-				"last_edited_by",
-			]) {
-				if (Object.hasOwn(cell, key)) pending.push(cell[key]);
+			// Walk nested containers (including files, people and rollups)
+			// without treating schema metadata as displayed selector text.
+			for (const [field, nested] of Object.entries(cell)) {
+				if (field === "rich_text" || field === "title") continue;
+				if (nested && typeof nested === "object") pending.push(nested);
+				else if (
+					typeof nested === "string" &&
+					[
+						"name",
+						"plain_text",
+						"string",
+						"url",
+						"email",
+						"phone_number",
+						"end",
+						"created_time",
+						"last_edited_time",
+						"content",
+					].includes(field)
+				)
+					result.push(nested);
+			}
+			if (typeof cell.id === "string" && !cell.type && !cell.name) {
+				result.push(cell.id, cell.id.replaceAll("-", ""));
 			}
 		}
 		return result;

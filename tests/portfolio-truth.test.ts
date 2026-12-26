@@ -352,6 +352,13 @@ test("reserves nested rollup options and incomplete rich-text prefixes in either
 				],
 			},
 		},
+		{
+			type: "rollup",
+			rollup: {
+				type: "array",
+				array: [{ type: "files", files: [{ name: "team-alpha" }] }],
+			},
+		},
 		{ type: "path" },
 	]) {
 		const incomplete = page("1", "Unclear");
@@ -501,5 +508,31 @@ test("numeric claims can veto but never receive authority", async () => {
 		);
 		expect(matches.slice(0, 2).every((m) => !m.row)).toBe(true);
 		expect(matches[2]?.state).toBe("matched");
+	}
+});
+test("capped nested lists and people cannot rule out a competing selector", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({ projects: [first] });
+	const a = page("1", "Twin", "A-B");
+	const people = {
+		type: "people",
+		people: Array.from({ length: 25 }, (_, i) => ({ name: "other-" + i })),
+	};
+	for (const field of [
+		people,
+		{ type: "rollup", rollup: { type: "array", array: [people] } },
+	]) {
+		for (const column of ["Project Key", "Local Path"]) {
+			const other = page("2", "Old");
+			Object.assign(other.properties, { [column]: field });
+			for (const pair of [
+				[a, other],
+				[other, a],
+			])
+				expect(joinProjectPages(pair, truth.lookup).every((m) => !m.row)).toBe(
+					true,
+				);
+		}
 	}
 });
