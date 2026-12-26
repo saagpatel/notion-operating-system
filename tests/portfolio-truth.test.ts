@@ -319,3 +319,46 @@ test("disputed keys and malformed cells cannot gain authority by fallback", asyn
 		"matched",
 	);
 });
+
+test("reserves formula and multi-value claims without treating them as authority", async () => {
+	const config = await loadLocalPortfolioControlTowerConfig(
+		"./config/local-portfolio-control-tower.json",
+	);
+	const truth = indexTruthProjects({
+		projects: [project("a", "alpha", " Alpha ", "active-infra")],
+	});
+	expect(truth.lookup({ title: "Alpha" }).state).toBe("unknown");
+	expect(truth.lookup({ title: " Alpha " }).state).toBe("matched");
+	const build = (pages: ReturnType<typeof page>[]) =>
+		buildProjectSnapshot({
+			pages,
+			config,
+			dataSourceId: "demo",
+			today: "2026-01-01",
+			attentionAuthority: {
+				generatedAt: "2026-01-01",
+				contentSha256: "fixture",
+				truth,
+			},
+		}).projects.map((row) => row.attention_authority.state);
+	expect(build([page("one", "Alpha")])).toEqual([null]);
+	expect(build([page("one", " Alpha ")])).toEqual(["active-infra"]);
+	for (const property of [
+		{ type: "formula", formula: { type: "string", string: "a" } },
+		{ type: "multi_select", multi_select: [{ name: "z" }, { name: "a" }] },
+	]) {
+		const stale = page("a", "Alpha");
+		Object.assign(stale.properties, { "Project Key": property });
+		const other = page("b", "Novel", "alpha");
+		for (const order of [
+			[stale, other],
+			[other, stale],
+		])
+			expect(build(order)).toEqual([null, null]);
+	}
+	const registry = parseRegistry(
+		"| Project | Status |\n|---|---|\n| Alpha | active |\n| Beta | active |\n\n| Project | Project | Status |\n|---|---|---|\n| Alpha | Beta | parked |",
+	);
+	for (const label of ["Alpha", "Beta"])
+		expect(registry.get(label)).toBeUndefined();
+});

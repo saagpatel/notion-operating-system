@@ -47,7 +47,7 @@ export function pageIdentity(page: DataSourcePageRef): Identity | undefined {
 		local = value("Local Path");
 	if (key === undefined || local === undefined || key !== key.trim())
 		return undefined;
-	return { title: text(page.title), key, path: local };
+	return { title: exactTitle(page.title), key, path: local };
 }
 
 function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
@@ -120,37 +120,79 @@ export function joinProjectPages<T>(
 	lookup: (identity: Identity) => Match<T>,
 ): Match<T>[] {
 	// Reserve both selectors even if the other one is stale or unreadable.
-	function claim(page: DataSourcePageRef, name: string) {
-		const cell = page.properties[name];
-		if (!Array.isArray(cell?.rich_text))
-			return typeof cell?.select?.name === "string" ? cell.select.name : "";
-		return cell.rich_text
-			.map((item) =>
-				typeof item?.plain_text === "string" ? item.plain_text : "",
-			)
-			.join("");
+	// The set of readable claims is deliberately wider than the set of
+	// writable rich-text identities. A formula result may veto, never grant.
+	function claims(value: unknown, depth = 0): string[] {
+		if (depth > 5) return [];
+		if (typeof value === "string") return [value];
+		if (Array.isArray(value)) return value.flatMap((v) => claims(v, depth + 1));
+		const cell = object(value);
+		const result: string[] = [];
+		for (const key of ["rich_text", "title"]) {
+			const fragments = cell[key];
+			if (Array.isArray(fragments))
+				result.push(
+					fragments
+						.map((item) => {
+							const part = object(item);
+							return (
+								exactFragment(part.plain_text) ||
+								exactFragment(object(part.text).content)
+							);
+						})
+						.join(""),
+				);
+		}
+		for (const key of [
+			"name",
+			"plain_text",
+			"string",
+			"select",
+			"multi_select",
+			"status",
+			"formula",
+			"rollup",
+			"array",
+			"url",
+			"email",
+			"phone_number",
+		]) {
+			if (Object.hasOwn(cell, key))
+				result.push(...claims(cell[key], depth + 1));
+		}
+		return result;
 	}
-	const keys = groupBy(pages, (page) => claim(page, "Project Key").trim());
-	const paths = groupBy(pages, (page) =>
-		projectPath(claim(page, "Local Path")),
-	);
-	// Also reserve a corroborated legacy path without granting a match to
-	// a page whose other selector disagrees.
+	function exactFragment(value: unknown) {
+		return typeof value === "string" ? value : "";
+	}
+	const keys = new Map<string, Set<DataSourcePageRef>>();
+	const paths = new Map<string, Set<DataSourcePageRef>>();
+	function reserve(index: typeof keys, key: string, page: DataSourcePageRef) {
+		if (!key) return;
+		const owners = index.get(key) ?? new Set<DataSourcePageRef>();
+		owners.add(page);
+		index.set(key, owners);
+	}
 	for (const page of pages) {
-		const path = projectPath(claim(page, "Local Path"));
-		if (!path.endsWith(".")) continue;
-		const candidate = lookup({ title: text(page.title), path });
-		if (
-			candidate.state === "matched" &&
-			candidate.identity.path === path.slice(0, -1)
-		) {
-			const key = candidate.identity.path;
-			const bucket = paths.get(key) ?? [];
-			bucket.push(page);
-			paths.set(key, bucket);
+		for (const key of claims(page.properties["Project Key"]))
+			reserve(keys, key.trim(), page);
+		for (const raw of claims(page.properties["Local Path"])) {
+			const path = projectPath(raw);
+			reserve(paths, path, page);
+			if (!path.endsWith(".")) continue;
+			const candidate = lookup({ title: exactTitle(page.title), path });
+			if (
+				candidate.state === "matched" &&
+				candidate.identity.path === path.slice(0, -1)
+			)
+				reserve(paths, candidate.identity.path, page);
 		}
 	}
-	const titles = groupBy(pages, (page) => text(page.title));
+	function disputed(index: typeof keys, key: string, page: DataSourcePageRef) {
+		const owners = index.get(key);
+		return owners && (owners.size > 1 || !owners.has(page));
+	}
+	const titles = groupBy(pages, (page) => exactTitle(page.title));
 	const pageId = (page: DataSourcePageRef) =>
 		typeof page.id === "string"
 			? page.id.trim().replaceAll("-", "").toLowerCase()
@@ -174,14 +216,14 @@ export function joinProjectPages<T>(
 			ids.get(pageId(page))!.length !== 1 ||
 			(!selector.path &&
 				!selector.key &&
-				titles.get(text(page.title))!.length !== 1) ||
-			(suppliedPath && paths.get(suppliedPath)!.length !== 1)
+				titles.get(exactTitle(page.title))!.length !== 1) ||
+			(suppliedPath && disputed(paths, suppliedPath, page))
 		)
 			return { state: "ambiguous" };
 		const { key, path } = match.identity;
 		if (
-			(key && keys.get(key)?.some((other) => other !== page)) ||
-			(path && paths.get(projectPath(path))?.some((other) => other !== page))
+			(key && disputed(keys, key, page)) ||
+			(path && disputed(paths, projectPath(path), page))
 		)
 			return { state: "ambiguous" };
 		return match;
@@ -215,6 +257,9 @@ function object(value: unknown): Record<string, unknown> {
 		: {};
 }
 
+function exactTitle(value: unknown): string {
+	return typeof value === "string" && value.trim() ? value : "";
+}
 function text(value: unknown): string {
 	return typeof value === "string" ? value.trim() : "";
 }
@@ -262,7 +307,7 @@ function parseProject(value: unknown, observed: string): TruthProject {
 			invalidKey:
 				Object.hasOwn(id, "project_key") &&
 				(!text(id.project_key) || text(id.project_key) !== id.project_key),
-			display_name: text(id.display_name),
+			display_name: exactTitle(id.display_name),
 			path: projectPath(typeof id.path === "string" ? id.path : ""),
 			repo_full_name: text(id.repo_full_name),
 		},
@@ -412,7 +457,10 @@ export function parseRegistry(registryText: string) {
 			new Set(header).size !== header.length
 		) {
 			malformed++;
-			if (row.Project) blocked.add(row.Project);
+			header.forEach((column, i) => {
+				const label = cells[i];
+				if (column === "Project" && label) blocked.add(label);
+			});
 			continue;
 		}
 		rows.push({
