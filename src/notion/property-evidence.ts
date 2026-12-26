@@ -74,7 +74,7 @@ export function exclusiveRollupPayload(result: {
 }) {
 	return (
 		(result.type === "number" || result.type === "incomplete") &&
-		(!("incomplete" in result) ||
+		(result.type === "number" ||
 			(result.type === "incomplete" &&
 				!!result.incomplete &&
 				typeof result.incomplete === "object" &&

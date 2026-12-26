@@ -130,6 +130,28 @@ test("session pages enforce membership and complete pagination", async () => {
 	Object.assign(client, { http: { requestJson } });
 	const read = () => client.retrieveSessionIds("page", "sessions");
 	const prop = { type: "relation", id: "sessions" };
+	for (const bad of [
+		{
+			property_item: { ...prop, relation: { id: "1".repeat(32) } },
+			results: [],
+		},
+		{
+			property_item: prop,
+			results: [
+				{
+					...prop,
+					next_url:
+						"https://api.notion.com/v1/pages/page/properties/sessions?start_cursor=x",
+					relation: { id: "1".repeat(32) },
+				},
+			],
+		},
+	]) {
+		requestJson.mockReset().mockResolvedValueOnce({ ...bad, has_more: false });
+		await expect(read()).rejects.toThrow(/session/);
+		expect(requestJson).toHaveBeenCalledTimes(1);
+	}
+	requestJson.mockReset();
 	const page = (n: string, next: string | null) => ({
 		property_item: prop,
 		results: [{ ...prop, relation: { id: n.repeat(32) } }],
@@ -236,6 +258,31 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 		await import("../src/notion/direct-notion-client.js");
 	const requestJson = vi.fn();
 	const reader = new PageIdentityReader({ requestJson });
+	requestJson
+		.mockResolvedValueOnce({
+			results: [],
+			has_more: true,
+			next_cursor: "second",
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "incomplete" },
+			},
+		})
+		.mockResolvedValueOnce({
+			results: [],
+			has_more: false,
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+			},
+		});
+	await expect(reader.retrieveRollupCount("page", "count")).rejects.toThrow(
+		/rollup/,
+	);
+	expect(requestJson).toHaveBeenCalledTimes(1);
+	requestJson.mockReset();
 	for (const [object, formula, ok] of [
 		["property_item", { type: "number", number: 3 }, true],
 		["list", { type: "number", number: 3 }, false],

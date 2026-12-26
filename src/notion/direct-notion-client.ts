@@ -728,7 +728,21 @@ function propertyList(response: object) {
 		)
 	);
 }
-function exclusiveItem(item: object, type: string) {
+function exclusiveDescriptor(item: object, type: string) {
+	if (!exclusiveItem(item, type, true)) return false;
+	const payload = (item as Record<string, unknown>)[type];
+	return (
+		!Object.hasOwn(item, type) ||
+		(!!payload &&
+			typeof payload === "object" &&
+			!Array.isArray(payload) &&
+			Object.keys(payload).length === 0)
+	);
+}
+function exclusiveItem(item: object, type: string, descriptor = false) {
+	if (!descriptor && "next_url" in item && item.next_url != null) return false;
+	if ("id" in item && (typeof item.id !== "string" || !item.id.trim()))
+		return false;
 	if ("object" in item && item.object !== "property_item") return false;
 	return Object.keys(item).every((key) =>
 		["object", "id", "type", "request_status", "next_url", type].includes(key),
@@ -831,7 +845,7 @@ export class PageIdentityReader {
 				markedPayload(prop) ||
 				marked(page.request_status) ||
 				prop?.type !== "relation" ||
-				!exclusiveItem(prop, "relation") ||
+				!exclusiveDescriptor(prop, "relation") ||
 				!same(prop.id) ||
 				!Array.isArray(page.results) ||
 				typeof page.has_more !== "boolean" ||
@@ -915,7 +929,7 @@ export class PageIdentityReader {
 				incompleteEnvelope(item) ||
 				marked(response.request_status) ||
 				item?.type !== "rollup" ||
-				!exclusiveItem(item, "rollup") ||
+				!exclusiveItem(item, "rollup", true) ||
 				typeof item.id !== "string" ||
 				encodeNotionPathSegment(item.id) !==
 					encodeNotionPathSegment(propertyId) ||
@@ -1068,7 +1082,7 @@ export class PageIdentityReader {
 				incompleteEnvelope(response) ||
 				markedPayload(response.property_item) ||
 				response.property_item?.type !== field ||
-				!exclusiveItem(response.property_item, field) ||
+				!exclusiveDescriptor(response.property_item, field) ||
 				propertyKey(response.property_item.id) !== propertyKey(propertyId) ||
 				typeof response.has_more !== "boolean" ||
 				(response.request_status !== undefined &&
