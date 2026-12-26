@@ -244,3 +244,53 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		.mockResolvedValueOnce({ results: [], has_more: false });
 	await expect(read()).rejects.toThrow(/inventory changed/);
 });
+test("hydration respects explicit completion and concrete reference targets", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	for (const type of ["page", "user"]) {
+		const ref = (n: number, plain_text: string) => ({
+			type: "mention",
+			mention: { type, [type]: { id: String(n).repeat(32) } },
+			plain_text,
+		});
+		const prefix = Array.from({ length: 25 }, () => ref(1, "a"));
+		const preview = ref(1, type === "page" ? "Untitled" : "Anonymous");
+		for (const conflict of ["complete", "target", "ok"]) {
+			const Name = {
+				id: "title",
+				type: "title",
+				title: conflict === "complete" ? prefix : [...prefix, preview],
+			};
+			const page = {
+				id: "3".repeat(32),
+				last_edited_time: "2026-01-01",
+				properties: { Name },
+			};
+			Object.assign(client, {
+				queryDataSourcePages: async () => ({
+					results: [page],
+					has_more: false,
+				}),
+				retrieveFullTitle: async () => [
+					...prefix,
+					ref(conflict === "target" ? 2 : 1, "resolved"),
+				],
+				retrievePageState: async () => ({
+					id: page.id,
+					lastEditedTime: page.last_edited_time,
+					properties: {
+						Name: conflict === "complete" ? { ...Name, has_more: false } : Name,
+					},
+				}),
+			});
+			const read = fetchAllPages(client, "source", "Name", {
+				exactProjectIdentity: true,
+				retainPartialSelectors: true,
+			});
+			if (conflict === "ok")
+				expect((await read)[0]?.title).toBe("a".repeat(25) + "resolved");
+			else await expect(read).rejects.toThrow(/changed during|Inconsistent/);
+		}
+	}
+});

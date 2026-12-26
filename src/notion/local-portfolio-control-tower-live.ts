@@ -19,12 +19,12 @@ export interface NotionPageProperty {
 	title?: Array<{
 		plain_text?: string;
 		type?: string;
-		mention?: { type?: string };
+		mention?: { type?: string; user?: { id?: string }; page?: { id?: string } };
 	}>;
 	rich_text?: Array<{
 		plain_text?: string;
 		type?: string;
-		mention?: { type?: string };
+		mention?: { type?: string; user?: { id?: string }; page?: { id?: string } };
 	}>;
 	select?: { name?: string | null } | null;
 	status?: { name?: string | null } | null;
@@ -284,7 +284,9 @@ export async function fetchAllPages(
 						if (
 							!resolved ||
 							resolved.type !== item.type ||
-							resolved.mention?.type !== item.mention?.type
+							resolved.mention?.type !== item.mention?.type ||
+							(mentionTarget(item) !== undefined &&
+								mentionTarget(resolved) !== mentionTarget(item))
 						)
 							throw new Error("Inconsistent project title");
 						const placeholder =
@@ -668,7 +670,21 @@ function titleEvidence(input: unknown) {
 		throw new Error("Invalid inline project title");
 	return [
 		cell.id,
-		cell.has_more ?? false,
-		cell.title.map((item) => [item.type, item.mention?.type, item.plain_text]),
+		cell.has_more,
+		cell.title.map((item) => [
+			item.type,
+			item.mention?.type,
+			mentionTarget(item),
+			item.plain_text,
+		]),
 	];
+}
+
+function mentionTarget(item: {
+	mention?: { type?: string; user?: { id?: string }; page?: { id?: string } };
+}) {
+	const m = item.mention;
+	if (m?.type !== "user" && m?.type !== "page") return undefined;
+	const id = m[m.type]?.id;
+	return id === undefined ? undefined : normalizeNotionId(id);
 }

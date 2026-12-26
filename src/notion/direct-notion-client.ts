@@ -203,7 +203,15 @@ export class DirectNotionClient implements NotionApi {
 		pageId: string,
 		propertyId: string,
 	): Promise<
-		Array<{ plain_text: string; type?: string; mention?: { type?: string } }>
+		Array<{
+			plain_text: string;
+			type?: string;
+			mention?: {
+				type?: string;
+				user?: { id?: string };
+				page?: { id?: string };
+			};
+		}>
 	> {
 		const first = await this.readTitleItems(pageId, propertyId);
 		if (
@@ -219,7 +227,11 @@ export class DirectNotionClient implements NotionApi {
 		const title: Array<{
 			plain_text: string;
 			type?: string;
-			mention?: { type?: string };
+			mention?: {
+				type?: string;
+				user?: { id?: string };
+				page?: { id?: string };
+			};
 		}> = [];
 		do {
 			const params = new URLSearchParams({ page_size: "100" });
@@ -230,7 +242,11 @@ export class DirectNotionClient implements NotionApi {
 					title?: {
 						plain_text?: string;
 						type?: string;
-						mention?: { type?: string };
+						mention?: {
+							type?: string;
+							user?: { id?: string };
+							page?: { id?: string };
+						};
 					};
 				}>;
 				has_more?: boolean;
@@ -258,7 +274,17 @@ export class DirectNotionClient implements NotionApi {
 				title.push({
 					plain_text: item.title.plain_text,
 					...(item.title.mention?.type
-						? { mention: { type: item.title.mention.type } }
+						? {
+								mention: {
+									type: item.title.mention.type,
+									...(item.title.mention.page
+										? { page: { id: item.title.mention.page.id } }
+										: {}),
+									...(item.title.mention.user
+										? { user: { id: item.title.mention.user.id } }
+										: {}),
+								},
+							}
 						: {}),
 					...(item.title.type ? { type: item.title.type } : {}),
 				});
