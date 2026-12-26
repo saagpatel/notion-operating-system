@@ -1,0 +1,59 @@
+import { DirectNotionClient } from "../src/notion/direct-notion-client.js";
+import { expect, test, vi } from "vitest";
+test("count aggregates follow cursors and reject unfinished or mismatched responses", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const read = () => client.retrieveRollupCount("page", "count");
+	const base = { type: "rollup", id: "count" };
+	const more = {
+		results: [],
+		has_more: true,
+		next_cursor: "step",
+		property_item: {
+			...base,
+			rollup: { function: "count", type: "incomplete", incomplete: {} },
+		},
+	};
+	const done = {
+		results: [],
+		has_more: false,
+		property_item: {
+			...base,
+			rollup: { function: "count", type: "number", number: 37 },
+		},
+	};
+	requestJson.mockResolvedValueOnce(more).mockResolvedValueOnce(done);
+	expect(await read()).toBe(37);
+	expect(requestJson.mock.calls[1]![0]).toContain(
+		"/pages/page/properties/count?page_size=100&start_cursor=step",
+	);
+	requestJson.mockReset().mockResolvedValue(more);
+	await expect(read()).rejects.toThrow(/pagination/);
+	expect(requestJson).toHaveBeenCalledTimes(2);
+	for (const bad of [
+		{ ...done, property_item: { ...done.property_item, id: "other" } },
+		{ ...done, property_item: more.property_item },
+		{
+			...done,
+			property_item: {
+				...base,
+				rollup: { ...done.property_item.rollup, function: "sum" },
+			},
+		},
+		{ ...done, next_cursor: "stale" },
+		{
+			...more,
+			property_item: {
+				...more.property_item,
+				next_url: "https://example.invalid/?start_cursor=different",
+			},
+		},
+	]) {
+		requestJson.mockReset().mockResolvedValue(bad);
+		await expect(read()).rejects.toThrow(/count|rollup/);
+		expect(requestJson).toHaveBeenCalledTimes(1);
+	}
+});
