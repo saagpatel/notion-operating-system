@@ -311,7 +311,7 @@ export async function runExportProjectSnapshotCommand(options: {
 		api,
 		config.database.dataSourceId,
 		schema.titlePropertyName,
-		{ exactProjectIdentity: true },
+		{ exactProjectIdentity: true, retainPartialSelectors: true },
 	);
 	const attentionAuthority = await loadPortfolioAttentionAuthority();
 

@@ -48,6 +48,7 @@ interface RelationPropertyItemClient {
 
 export interface FetchAllPagesOptions {
 	exactProjectIdentity?: boolean;
+	retainPartialSelectors?: boolean;
 	filter?: Record<string, unknown>;
 	sorts?: Array<Record<string, unknown>>;
 	pageSize?: number;
@@ -187,14 +188,17 @@ export async function fetchAllPages(
 					title.has_more ||
 					!Array.isArray(title.title) ||
 					title.title.length >= 25 ||
-					["Local Path", "Project Key"].some((name) => {
-						const field = (
-							page.properties as Record<string, NotionPageProperty> | undefined
-						)?.[name];
-						return (
-							field && (field.has_more || (field.rich_text?.length ?? 0) >= 25)
-						);
-					}) ||
+					(!options.retainPartialSelectors &&
+						["Local Path", "Project Key"].some((name) => {
+							const field = (
+								page.properties as
+									Record<string, NotionPageProperty> | undefined
+							)?.[name];
+							return (
+								field &&
+								(field.has_more || (field.rich_text?.length ?? 0) >= 25)
+							);
+						})) ||
 					title.title.some((item) => typeof item?.plain_text !== "string"))
 			)
 				throw new Error("Unreadable project identity");

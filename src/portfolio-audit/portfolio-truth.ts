@@ -197,8 +197,12 @@ export function joinProjectPages<T>(
 			["Local Path", partialPaths],
 		] as const) {
 			const cell = page.properties[column];
-			if (!cell || (!cell.has_more && (cell.rich_text?.length ?? 0) < 25))
+			if (!cell) continue;
+			if (cell.type === "rollup" && cell.rollup?.type === "incomplete") {
+				prefixes.push("");
 				continue;
+			}
+			if (!cell.has_more && (cell.rich_text?.length ?? 0) < 25) continue;
 			// A truncated list can contain entirely unseen choices. Rich text
 			// provides a usable prefix only if every visible fragment is readable.
 			const fragments = cell.rich_text;
@@ -257,7 +261,7 @@ export function joinProjectPages<T>(
 		)
 			return { state: "ambiguous" };
 		const { key, path } = match.identity;
-		if (key && partialKeys.some((prefix) => key.startsWith(prefix)))
+		if (partialKeys.some((prefix) => !prefix || key?.startsWith(prefix)))
 			return { state: "ambiguous" };
 		if (
 			path &&
