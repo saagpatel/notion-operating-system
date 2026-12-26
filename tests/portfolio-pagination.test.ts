@@ -2237,3 +2237,67 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 		}
 	}
 });
+
+test("only snapshot reads issue receipts and refresh must agree on raw selectors", async () => {
+	const { fetchProjectInventory, snapshotPages } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const id = "a".repeat(32);
+	const properties = (name: string) => ({
+		Name: {
+			type: "title",
+			id: "title",
+			title: Array.from({ length: 25 }, () => ({ plain_text: "a" })),
+		},
+		"Project Key": { type: "select", id: "Project Key", select: { name } },
+	});
+	let revision = "   ",
+		value = "alpha";
+	const refresh = vi.fn(async () => ({
+		id,
+		parentDataSourceId: projectSchema.id,
+		inTrash: false,
+		lastEditedTime: revision,
+		properties: properties(value),
+	}));
+	Object.assign(client, {
+		queryDataSourcePages: async () => ({
+			results: [
+				{
+					id,
+					in_trash: false,
+					parent: { data_source_id: projectSchema.id },
+					properties: properties("alpha"),
+					last_edited_time: revision,
+				},
+			],
+			has_more: false,
+		}),
+		retrieveFullTitle: async () => properties("alpha").Name.title,
+		retrievePageState: refresh,
+	});
+	const read = (mode?: "snapshot") =>
+		fetchProjectInventory(
+			client,
+			projectSchema.id,
+			"Name",
+			withColumns("Project Key"),
+			true,
+			mode,
+		);
+	const maintenance = await read();
+	expect(() => snapshotPages(maintenance, projectSchema.id)).toThrow(
+		/requested source/,
+	);
+	expect(refresh).toHaveBeenCalledTimes(1);
+	revision = "2026-03-01T01:01:01Z";
+	expect(snapshotPages(await read("snapshot"), projectSchema.id)).toHaveLength(
+		1,
+	);
+	value = "beta";
+	await expect(read("snapshot")).rejects.toThrow(
+		/changed during title hydration/,
+	);
+});

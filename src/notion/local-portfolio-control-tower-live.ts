@@ -174,10 +174,11 @@ export async function fetchProjectInventory(
 		retainPartialSelectors,
 		snapshotOnly: mode === "snapshot",
 	});
-	issuedInventories.set(pages, {
-		source: normalizeNotionId(dataSourceId),
-		members: pages.slice(),
-	});
+	if (mode === "snapshot")
+		issuedInventories.set(pages, {
+			source: normalizeNotionId(dataSourceId),
+			members: pages.slice(),
+		});
 	return pages;
 }
 
@@ -376,15 +377,12 @@ export async function fetchAllPages(
 				)
 					throw new Error("Invalid project page id");
 				const anonymousRow = options.exactProjectIdentity && !raw.id?.trim();
+				const rawCells = (bag: unknown) =>
+					["Project Key", "Local Path", titlePropertyName].map(
+						(name) => (bag as Record<string, unknown> | undefined)?.[name],
+					);
 				const originalSelectors = options.snapshotOnly
-					? structuredClone(
-							["Project Key", "Local Path", titlePropertyName].map(
-								(name) =>
-									(raw.properties as Record<string, unknown> | undefined)?.[
-										name
-									],
-							),
-						)
+					? structuredClone(rawCells(raw.properties))
 					: undefined;
 				const original =
 					options.snapshotOnly && anonymousRow
@@ -468,6 +466,11 @@ export async function fetchAllPages(
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
 					if (
+						(options.snapshotOnly &&
+							!isDeepStrictEqual(
+								originalSelectors,
+								rawCells(refreshed.properties),
+							)) ||
 						!singleTitle(refreshed.properties, titlePropertyName) ||
 						!uniqueCellId(refreshed.properties, title.id) ||
 						(["Local Path", "Project Key"] as const).some((name) => {
