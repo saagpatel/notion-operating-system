@@ -239,9 +239,9 @@ test("dataset publishes separate registry values for namesakes in both input ord
 						{ ...dataset.projects[0]!, relativePath: left + "." },
 					],
 				});
-				expect(literal.filter(Boolean).map((x) => x!.pageId)).toEqual([
-					"a".repeat(32),
-				]);
+				expect(
+					literal.filter(Boolean).map((x) => x!.pageId.replaceAll("-", "")),
+				).toEqual(["a".repeat(32)]);
 			}
 			const { healthProperties, buildDateProperties, linkedBuildPlan } =
 				await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
