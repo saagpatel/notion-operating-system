@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { validReference } from "../notion/identity-fragment.js";
 import { losAngelesToday } from "../utils/date.js";
 import { homedir } from "node:os";
@@ -58,6 +59,14 @@ export function cappedReference(item?: {
 		(item.mention?.type === "user" || item.mention?.type === "page")
 	);
 }
+// Only the property reader can establish completeness beyond the inline cap.
+// Bind that evidence to this cell and invalidate it if its content changes.
+const hydratedTitles = new WeakMap<object, unknown>();
+export function recordHydratedTitle(
+	cell: DataSourcePageRef["properties"][string],
+) {
+	hydratedTitles.set(cell, structuredClone(cell));
+}
 function partialTitle(page: DataSourcePageRef): string | undefined {
 	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title") continue;
@@ -68,6 +77,13 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 			(cell.has_more !== undefined && typeof cell.has_more !== "boolean")
 		)
 			return "";
+		if (
+			hydratedTitles.has(cell) &&
+			isDeepStrictEqual(hydratedTitles.get(cell), cell) &&
+			cell.has_more === false &&
+			cell.title.map((item) => item.plain_text).join("") === page.title
+		)
+			continue;
 		let prefix = "";
 		let mentions = 0;
 		for (const fragment of cell.title) {

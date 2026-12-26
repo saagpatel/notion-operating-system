@@ -1031,7 +1031,11 @@ test("the property endpoint and inventory share rich text validation", async () 
 			exactProjectIdentity: true,
 			projectSchema,
 		});
-	expect((await read())[0]?.title).toBe("A".repeat(25));
+	const row = (await read())[0]!;
+	expect(row.title).toBe("A".repeat(25));
+	expect(
+		row.properties.Name?.title?.find((item) => item.href)?.text?.link?.url,
+	).toBe("https://example.invalid/linked");
 	expect(requestJson).toHaveBeenCalledTimes(4);
 	for (const bad of [
 		mention("date", {}),
@@ -1740,4 +1744,49 @@ test("a short title cannot excuse missing query membership", async () => {
 		}),
 	).rejects.toThrow(/parent/);
 	expect(client.retrievePageState).not.toHaveBeenCalled();
+});
+
+test("emoji asset rotation preserves identity but changing the emoji does not", async () => {
+	for (const next of ["1", "2"]) {
+		let count = 0;
+		const request = vi.fn(async ({ body }) => {
+			if (body.start_cursor) return { results: [], has_more: false };
+			const id = (count++ === 0 ? "1" : next).repeat(32);
+			const fragment = {
+				plain_text: "Icon",
+				type: "mention",
+				mention: {
+					type: "custom_emoji",
+					custom_emoji: { id, url: "https://example.invalid/" + count },
+				},
+			};
+			return {
+				results: [
+					{
+						id: "1".repeat(32),
+						parent: { data_source_id: projectSchema.id },
+						archived: false,
+						properties: {
+							Name: { id: "title", type: "title", title: [] },
+							"Project Key": {
+								id: "Project Key",
+								type: "rich_text",
+								rich_text: [fragment],
+							},
+						},
+					},
+				],
+				has_more: true,
+				next_cursor: "two",
+			};
+		});
+		const result = fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			projectSchema.id,
+			"Name",
+			{ exactProjectIdentity: true, projectSchema: withColumns("Project Key") },
+		);
+		if (next === "1") expect(await result).toHaveLength(1);
+		else await expect(result).rejects.toThrow(/inventory changed/);
+	}
 });

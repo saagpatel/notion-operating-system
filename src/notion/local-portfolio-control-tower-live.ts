@@ -1,5 +1,6 @@
 import {
 	cappedReference,
+	recordHydratedTitle,
 	selectorText,
 } from "../portfolio-audit/portfolio-truth.js";
 import {
@@ -383,14 +384,9 @@ export async function fetchAllPages(
 					title = {
 						...title,
 						has_more: false,
-						title: [
-							{
-								plain_text: complete
-									.map((fragment) => fragment.plain_text)
-									.join(""),
-							},
-						],
+						title: complete,
 					};
+					recordHydratedTitle(title);
 					page.properties = { ...page.properties, [titlePropertyName]: title };
 				}
 				if (
@@ -399,7 +395,7 @@ export async function fetchAllPages(
 						title?.type !== "title" ||
 						title.has_more ||
 						!Array.isArray(title.title) ||
-						title.title.length >= 25 ||
+						(!verified && title.title.length >= 25) ||
 						(!options.retainPartialSelectors &&
 							(["Local Path", "Project Key"] as const).some(
 								(name) =>
@@ -446,9 +442,9 @@ export async function fetchAllPages(
 					titles.set(pages[pages.length - 1]!, [
 						preview,
 						verified,
-						...["Project Key", "Local Path"].map((name) => [
+						...(["Project Key", "Local Path"] as const).map((name) => [
 							Object.hasOwn(page.properties!, name),
-							page.properties![name],
+							selectorEvidence(pages[pages.length - 1]!, name),
 						]),
 					]);
 				if (
