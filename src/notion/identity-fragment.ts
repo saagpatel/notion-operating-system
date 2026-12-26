@@ -176,7 +176,7 @@ function matchingDestination(
 			/^\/(?:api|v\d+|users|pricing|settings|login|help|templates|integrations|image|icons|file|s|share|oauth|product|marketplace)\//i.test(
 				url.pathname,
 			) ||
-			/(?:^|\/)(?:\.|%2e){1,2}\//i.test(href)
+			/(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(href.split(/[?#]/, 1)[0]!)
 		)
 			return false;
 		const pageIds = kind === "page" ? url.searchParams.getAll("p") : [];
@@ -282,4 +282,14 @@ export function normalizedReferenceId(id: unknown) {
 	))
 		return undefined;
 	return id.replaceAll("-", "").toLowerCase();
+}
+
+export function dateTarget(
+	date: NonNullable<IdentityFragment["mention"]>["date"],
+) {
+	return {
+		start: date?.start,
+		end: date?.end ?? undefined,
+		time_zone: date?.time_zone ?? undefined,
+	};
 }
