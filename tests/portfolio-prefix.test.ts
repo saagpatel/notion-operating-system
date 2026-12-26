@@ -130,17 +130,25 @@ test("the resolver decides whether blank-title dotted prefixes can claim a path"
 			{ identity: { project_key: "k", path: "repo", display_name: "Alpha" } },
 		],
 	});
-	for (const pages of [
-		[a, b],
-		[b, a],
-	]) {
-		const result = joinProjectPages(pages, (selector) =>
-			truth.lookup(selector, "repo"),
-		);
-		expect(result[pages.indexOf(a)]?.state).toBe("ambiguous");
-		expect(result[pages.indexOf(b)]?.state).toBe("unknown");
-		expect(joinProjectPages(pages, truth.lookup)[pages.indexOf(a)]?.state).toBe(
-			"matched",
-		);
+	for (const variant of ["blank", "partial", "both"]) {
+		b.title = variant === "blank" ? "" : "O";
+		Object.assign(b.properties.Name, {
+			has_more: variant !== "blank",
+			title: [{ plain_text: b.title }],
+		});
+		b.properties["Local Path"].has_more = variant !== "partial";
+		for (const pages of [
+			[a, b],
+			[b, a],
+		]) {
+			const result = joinProjectPages(pages, (selector) =>
+				truth.lookup(selector, "repo"),
+			);
+			expect(result[pages.indexOf(a)]?.state).toBe("ambiguous");
+			expect(result[pages.indexOf(b)]?.state).toBe("unknown");
+			expect(
+				joinProjectPages(pages, truth.lookup)[pages.indexOf(a)]?.state,
+			).toBe("matched");
+		}
 	}
 });
