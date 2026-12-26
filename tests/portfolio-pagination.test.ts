@@ -2238,6 +2238,20 @@ test("unversioned title previews can reserve but cannot identify a project", asy
 	}
 });
 
+const mismatchedEmoji = (url: string) => ({
+	type: "rich_text",
+	id: "wrong",
+	rich_text: [
+		{
+			type: "mention",
+			plain_text: "Icon",
+			mention: {
+				type: "custom_emoji",
+				custom_emoji: { id: "1".repeat(32), url },
+			},
+		},
+	],
+});
 test("only snapshot reads issue receipts and refresh must agree on raw selectors", async () => {
 	const { fetchProjectInventory, snapshotPages } =
 		await import("../src/notion/local-portfolio-control-tower-live.js");
@@ -2245,13 +2259,16 @@ test("only snapshot reads issue receipts and refresh must agree on raw selectors
 		DirectNotionClient.prototype,
 	) as DirectNotionClient;
 	const id = "a".repeat(32);
+	let emojiMismatch = false;
 	const properties = (name: string) => ({
 		Name: {
 			type: "title",
 			id: "title",
 			title: Array.from({ length: 25 }, () => ({ plain_text: "a" })),
 		},
-		"Project Key": { type: "select", id: "Project Key", select: { name } },
+		"Project Key": emojiMismatch
+			? mismatchedEmoji(name)
+			: { type: "select", id: "Project Key", select: { name } },
 	});
 	let revision = "   ",
 		value = "alpha";
@@ -2297,6 +2314,10 @@ test("only snapshot reads issue receipts and refresh must agree on raw selectors
 		1,
 	);
 	value = "beta";
+	await expect(read("snapshot")).rejects.toThrow(
+		/changed during title hydration/,
+	);
+	emojiMismatch = true;
 	await expect(read("snapshot")).rejects.toThrow(
 		/changed during title hydration/,
 	);
@@ -2394,6 +2415,9 @@ test("snapshot ignores artwork but compares even unsupported database cells exac
 				{ file: { url: "https://example.invalid/download?policy=" + v } },
 			],
 		});
+		await expect(
+			read(mismatchedEmoji("a"), mismatchedEmoji("b")),
+		).rejects.toThrow(/changed during pagination/);
 		await expect(read(policy("alpha"), policy("beta"))).rejects.toThrow(
 			/changed during pagination/,
 		);

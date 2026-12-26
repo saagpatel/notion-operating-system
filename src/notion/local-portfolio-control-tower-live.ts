@@ -378,8 +378,8 @@ export async function fetchAllPages(
 				// Artwork is not exported. Compare all anonymous database properties
 				// and retain unsupported selectors verbatim, even if only a link changes.
 				const rawCells = (bag: unknown) =>
-					["Project Key", "Local Path"].map((name) =>
-						snapshotCell((bag as Record<string, unknown> | undefined)?.[name]),
+					["Project Key", "Local Path"].map(
+						(name) => (bag as Record<string, unknown> | undefined)?.[name],
 					);
 				const originalSelectors = options.snapshotOnly
 					? structuredClone(rawCells(raw.properties))
@@ -391,12 +391,6 @@ export async function fetchAllPages(
 									Object.entries(raw).filter(
 										([key]) => key !== "cover" && key !== "icon",
 									),
-								),
-								properties: Object.fromEntries(
-									Object.entries(raw.properties ?? {}).map(([name, cell]) => [
-										name,
-										snapshotCell(cell),
-									]),
 								),
 							})
 						: undefined;
@@ -959,30 +953,6 @@ function colorize(
 
 function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
 	return item.href ?? null;
-}
-
-function snapshotCell(cell: unknown): unknown {
-	if (!cell || typeof cell !== "object" || !("type" in cell)) return cell;
-	if (cell.type === "rich_text" || cell.type === "title") {
-		const field = cell.type;
-		const input = (cell as Record<string, unknown>)[field];
-		if (!Array.isArray(input)) return cell;
-		return {
-			...cell,
-			[field]: input.map((item: IdentityFragment) => {
-				if (
-					!validReference(item) ||
-					item.mention?.type !== "custom_emoji" ||
-					!normalizedReferenceId(item.mention.custom_emoji?.id)
-				)
-					return item;
-				const icon: Record<string, unknown> = { ...item.mention.custom_emoji };
-				if (typeof icon.url === "string" && icon.url.trim()) delete icon.url;
-				return { ...item, mention: { ...item.mention, custom_emoji: icon } };
-			}),
-		};
-	}
-	return cell;
 }
 
 function snapshotRevision(value: unknown): boolean {
