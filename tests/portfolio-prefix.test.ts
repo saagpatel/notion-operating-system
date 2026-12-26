@@ -17,7 +17,14 @@ test("literals after the reference cap cannot exclude an omitted competitor", ()
 			},
 		],
 	});
-	const a = { id: "1", title: "team-alpha", url: "", properties: {} };
+	const a = {
+		id: "1",
+		title: "team-alpha",
+		url: "",
+		properties: {
+			Name: { type: "title", title: [{ plain_text: "team-alpha" }] },
+		},
+	};
 	for (const name of ["Project Key", "Local Path", "Name"]) {
 		const fragments = [
 			...Array.from({ length: 25 }, (_, i) => ({

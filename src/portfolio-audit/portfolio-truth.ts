@@ -85,12 +85,13 @@ function hasHydration(page: PageView) {
 	return (
 		seenHydration.has(page) ||
 		requiredTitle in page ||
+		requiredTitle in page.properties ||
 		hydratedPages.has(page) ||
 		hydratedProperties.has(page.properties) ||
 		Object.values(page.properties).some((value) => hydratedTitles.has(value))
 	);
 }
-function retainRequirement(page: PageView, cell: TitleCell | null) {
+function retainRequirement(page: object, cell: TitleCell | null) {
 	seenHydration.add(page);
 	const descriptor = Object.getOwnPropertyDescriptor(page, requiredTitle);
 	if (
@@ -123,6 +124,7 @@ function intact(page: PageView) {
 		hydratedProperties.get(page.properties) ??
 		(cells.length === 1 ? cell : null);
 	if (!retainRequirement(page, required ?? null)) return false;
+	if (!retainRequirement(page.properties, required ?? null)) return false;
 	if (cells.length !== 1 || !cell) return false;
 	const record = hydratedTitles.get(cell);
 	if (
@@ -187,6 +189,10 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 	const snapshot = structuredClone(cell);
 	if (!isDeepStrictEqual(snapshot, cell))
 		throw new Error("Invalid hydrated snapshot");
+	Object.defineProperty(page.properties, requiredTitle, {
+		value: cell,
+		enumerable: true,
+	});
 	Object.defineProperty(page, requiredTitle, { value: cell, enumerable: true });
 	hydratedTitles.set(cell, { owner, name, snapshot });
 	hydratedProperties.set(page.properties, cell);
@@ -197,7 +203,7 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 		return intact(page) && "id" in page && "title" in page ? undefined : "";
 	if (
 		Object.values(page.properties).filter((cell) => cell?.type === "title")
-			.length > 1
+			.length !== 1
 	)
 		return "";
 	for (const cell of Object.values(page.properties)) {
