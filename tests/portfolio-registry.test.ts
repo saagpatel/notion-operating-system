@@ -121,6 +121,7 @@ test("dataset publishes separate registry values for namesakes in both input ord
 		book.addWorksheet("Projects").addRows([
 			["Project Name", "Status", "Notes"],
 			["Twin", "Paused", "wrong twin evidence"],
+			["AB", "Foreign", "wrong punctuation"],
 		]);
 		await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
 		const { planRegistryBackfill } =
@@ -181,6 +182,11 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			expect(single.lookup({ title: "Twin", path: left + "." }).state).toBe(
 				"matched",
 			);
+			const recovered = planRegistryBackfill(
+				await read([page("a", left + ".")]),
+				{ ...dataset, lookupTruth: single.lookup },
+			);
+			expect(recovered[0]?.row.relativePath).toBe(left);
 			const disputed = await read([page("a", left), page("b", left + ".")]);
 			for (const group of [disputed, [...disputed].reverse()])
 				expect(
@@ -246,6 +252,17 @@ test("dataset publishes separate registry values for namesakes in both input ord
 				),
 			).toEqual({ [left]: "active", [right]: "parked" });
 		}
+		await mkdir(join(root, "A+B"));
+		await writeFile(
+			file,
+			JSON.stringify({ projects: [row("A+B", "A+B", "active")] }),
+		);
+		const only = (await buildProjectIntelligenceDataset()).projects.find(
+			(x) => x.relativePath === "A+B",
+		);
+		expect(only).toBeDefined();
+		expect(only?.canonicalNotes).not.toContain("wrong punctuation");
+		expect(only?.status).not.toBe("Foreign");
 	} finally {
 		vi.unstubAllEnvs();
 		vi.resetModules();

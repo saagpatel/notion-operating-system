@@ -21,7 +21,7 @@ export function planRegistryBackfill(
 		if (!match.row || !selector) return undefined;
 		const path = match.row.identity.path;
 		const candidates = dataset.projects.filter((p) => p.relativePath === path);
-		if (candidates.length !== 1 || projectPath(selector.path ?? "") !== path)
+		if (candidates.length !== 1 || !projectPath(selector.path ?? ""))
 			return undefined;
 		const row = candidates[0]!;
 		const properties: Record<string, unknown> = {};

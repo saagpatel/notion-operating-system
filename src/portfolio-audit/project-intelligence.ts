@@ -233,13 +233,13 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 	const detailByPath = sources.detailEntriesByPath;
 	const titleCounts = new Map<string, number>();
 	for (const item of inventory) {
-		const key = normalizeKey(item.projectName);
+		const key = item.projectName;
 		titleCounts.set(key, (titleCounts.get(key) ?? 0) + 1);
 	}
 
 	const projects = await Promise.all(
 		inventory.map(async (project) => {
-			const label = normalizeKey(project.projectName);
+			const label = project.projectName;
 			const unique = label !== "" && titleCounts.get(label) === 1;
 			const workbookRow = unique ? sources.workbookRows.get(label) : undefined;
 			const named = unique ? sources.detailEntries.get(label) : undefined;
@@ -849,7 +849,7 @@ async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
 				String(row.getCell(headerIndex.get(column) ?? 1).value ?? "").trim(),
 			]),
 		) as WorkbookRow;
-		const key = normalizeKey(projectName);
+		const key = projectName;
 		if (seen.has(key)) rows.delete(key);
 		else {
 			seen.add(key);
@@ -1066,7 +1066,7 @@ function parseDetailSections(reportText: string): {
 			currentHeading,
 			buffer.join("\n").trim(),
 		);
-		const key = normalizeKey(detail.headingName);
+		const key = detail.headingName;
 		if (seenNames.has(key)) byName.delete(key);
 		else {
 			seenNames.add(key);
