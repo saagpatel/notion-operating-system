@@ -204,3 +204,51 @@ test("checks each item identity and linked text destination", async () => {
 	await expect(read()).rejects.toThrow(/changed during/);
 	expect((await read())[0]?.href).toBe("https://example.invalid/b");
 });
+test("property items reject missing destinations and invalid date ranges", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const read = () => client.retrieveFullTitle("page", "title");
+	const wrap = (fragment: unknown) => ({
+		property_item: { type: "title", id: "title" },
+		results: [{ id: "title", type: "title", title: fragment }],
+		has_more: false,
+	});
+	const date = (start: string, end?: string, time_zone?: string) => ({
+		type: "mention",
+		plain_text: "day",
+		mention: { type: "date", date: { start, end, time_zone } },
+	});
+	for (const fragment of [
+		date("not-a-date"),
+		date("2026-02-29"),
+		date("2026-01-01", "bad"),
+		date("2026-01-01", "2025-12-31"),
+		date("2026-01-01T25:00:00Z"),
+		{
+			type: "mention",
+			plain_text: "A",
+			href: "https://www.notion.com/pricing",
+			mention: { type: "page", page: { id: "1".repeat(32) } },
+		},
+	]) {
+		requestJson.mockResolvedValueOnce(wrap(fragment));
+		await expect(read()).rejects.toThrow();
+	}
+	for (const fragment of [
+		date("2024-02-29"),
+		date("2026-01-01T12:30:00.000-08:00", "2026-01-01T21:00:00Z"),
+		date("2026-01-01T12:00:00", undefined, "America/Los_Angeles"),
+		{ type: "equation", plain_text: "a", equation: { expression: "a" } },
+		{
+			type: "mention",
+			plain_text: "a",
+			mention: { type: "custom_emoji", custom_emoji: { id: "1".repeat(32) } },
+		},
+	]) {
+		requestJson.mockResolvedValue(wrap(fragment));
+		expect(await read()).toHaveLength(1);
+	}
+});
