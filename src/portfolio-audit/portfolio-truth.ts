@@ -180,7 +180,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		return !id.invalidKey && validKey(id.key) ? id.key : undefined;
 	});
 	const byPath = groupBy(rows, (row) => projectPath(identify(row).path ?? ""));
-	function lookup(selector: Identity): Match<T> {
+	function lookup(selector: Identity, uniqueLocalPath?: string): Match<T> {
 		const { key, title, invalidKey } = selector;
 		let { path } = selector;
 		if (invalidKey) return { state: "unknown" };
@@ -195,15 +195,18 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		// recover with independent evidence and no exact dotted path.
 		if (path?.endsWith(".") && !byPath.has(path)) {
 			const repaired = path.slice(0, -1);
+			const localPath = projectPath(uniqueLocalPath ?? "");
+			if (localPath === path) return { state: "unknown" };
 			const independent = key
 				? byKey.get(key)
 				: title
 					? byTitle.get(title)
 					: undefined;
 			if (
-				independent?.length === 1 &&
-				projectPath(identify(independent[0]!).path ?? "") ===
-					projectPath(repaired)
+				(!key && localPath && localPath === repaired) ||
+				(independent?.length === 1 &&
+					projectPath(identify(independent[0]!).path ?? "") ===
+						projectPath(repaired))
 			)
 				path = repaired;
 		}

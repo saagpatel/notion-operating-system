@@ -65,3 +65,21 @@ test("literals after the reference cap cannot exclude an omitted competitor", ()
 			).toBe("ambiguous");
 	}
 });
+
+test("local literal ownership vetoes legacy punctuation repair", () => {
+	const truth = indexTruthProjects({
+		projects: [
+			{ identity: { project_key: "key", path: "repo", display_name: "Alpha" } },
+		],
+	});
+	for (const selector of [
+		{ title: "Alpha", path: "repo." },
+		{ key: "key", path: "./repo./" },
+	]) {
+		for (const local of ["repo.", "./repo./"])
+			expect(truth.lookup(selector, local).state).toBe("unknown");
+		expect(truth.lookup(selector, "./repo/").state).toBe("matched");
+	}
+	expect(truth.lookup({ path: "repo." }, "./repo/").state).toBe("matched");
+	expect(truth.lookup({ path: "repo." }, "").state).toBe("unknown");
+});
