@@ -242,3 +242,27 @@ test("rejects duplicate targets before discarding the weaker claim", async () =>
 		]);
 	expect(joinProjectPages([pages[0]!], index.lookup)[0]?.state).toBe("matched");
 });
+
+test("never restores a disputed target by adding a page or repairing punctuation", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [
+			project("a", "lab/alpha", "Alpha"),
+			project("b", "beta", "Beta"),
+		],
+	});
+	for (const pages of [
+		[page("1", "Alpha"), page("2", "Alpha"), page("3", "Renamed", "", "a")],
+		[
+			page("1", "Alpha", "lab/alpha.", "a"),
+			page("2", "Other", "lab/alpha.", "stale"),
+		],
+		[page("1234-5678", "Alpha", "", "a"), page("12345678", "Beta", "", "b")],
+	]) {
+		for (const order of [pages, [...pages].reverse()])
+			expect(joinProjectPages(order, truth.lookup).every((m) => !m.row)).toBe(
+				true,
+			);
+	}
+});

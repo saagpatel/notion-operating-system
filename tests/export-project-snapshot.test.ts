@@ -35,7 +35,10 @@ function stableJson(value: unknown): string {
 	return JSON.stringify(value);
 }
 
-async function writePortfolioGenerationFixture(root: string): Promise<{
+async function writePortfolioGenerationFixture(
+	root: string,
+	duplicate = false,
+): Promise<{
 	generationDir: string;
 	truthSha: string;
 }> {
@@ -52,6 +55,7 @@ async function writePortfolioGenerationFixture(root: string): Promise<{
 			},
 		],
 	};
+	if (duplicate) truth.projects.push(truth.projects[0]!);
 	const truthBytes = Buffer.from(JSON.stringify(truth));
 	const truthSha = createHash("sha256").update(truthBytes).digest("hex");
 	const core = {
@@ -474,4 +478,35 @@ describe("project snapshot provenance", () => {
 		expect(snapshot.live_read_receipt.page_count).toBe(0);
 		expect(snapshot.attention_authority_receipt.state).toBe("unavailable");
 	});
+});
+
+test("retains fresh pages if every identity in the verified generation is disputed", async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), "disputed-"));
+	try {
+		await writePortfolioGenerationFixture(root, true);
+		const attentionAuthority = await loadPortfolioAttentionAuthority(
+			path.join(root, "missing.json"),
+			root,
+		);
+		expect(attentionAuthority.truth.coverage.usable).toBe(0);
+		const config = await loadLocalPortfolioControlTowerConfig(
+			"./config/local-portfolio-control-tower.json",
+		);
+		const snapshot = buildProjectSnapshot({
+			pages: [
+				{ id: "fresh", url: "", title: "Generated Project", properties: {} },
+			],
+			today: "2026-08-27",
+			dataSourceId: "fixture",
+			config,
+			attentionAuthority,
+		});
+		expect(snapshot.project_count).toBe(1);
+		expect(snapshot.projects[0]?.attention_authority).toMatchObject({
+			status: "authority_unavailable",
+			state: null,
+		});
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
 });

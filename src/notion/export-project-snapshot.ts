@@ -267,8 +267,6 @@ export async function loadPortfolioAttentionAuthority(
 		throw new Error("GithubRepoAuditor truth lacks generated_at or projects");
 	}
 	const truth = indexTruthProjects(root);
-	if (!truth.coverage.usable)
-		throw new Error("Portfolio truth has no usable project identities");
 	return {
 		generatedAt: root.generated_at,
 		contentSha256: readback.artifactSha256,

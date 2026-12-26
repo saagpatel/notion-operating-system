@@ -126,15 +126,12 @@ export function joinProjectPages<T>(
 		projectPath(claim(page, "Local Path")),
 	);
 	const titles = groupBy(pages, (page) => page.title.trim());
-	const matches = pages.map((page): Match<T> => {
-		const selector = pageIdentity(page);
+	const pageId = (page: DataSourcePageRef) =>
+		page.id.trim().replaceAll("-", "").toLowerCase();
+	const ids = groupBy(pages, pageId);
+	const selectors = pages.map(pageIdentity);
+	const matches = selectors.map((selector): Match<T> => {
 		if (!selector) return { state: "unknown" };
-		if (
-			!selector.path &&
-			!selector.key &&
-			titles.get(page.title.trim())!.length !== 1
-		)
-			return { state: "ambiguous" };
 		return lookup(selector);
 	});
 	// A partial conflict must not make the other candidate appear unique.
@@ -143,6 +140,17 @@ export function joinProjectPages<T>(
 		if (match.state !== "matched") return match;
 		if (targets.get(match.row)!.length > 1) return { state: "ambiguous" };
 		const page = pages[index]!;
+		const selector = selectors[index]!;
+		const suppliedPath = projectPath(selector.path ?? "");
+		if (
+			!pageId(page) ||
+			ids.get(pageId(page))!.length !== 1 ||
+			(!selector.path &&
+				!selector.key &&
+				titles.get(page.title.trim())!.length !== 1) ||
+			(suppliedPath && paths.get(suppliedPath)!.length !== 1)
+		)
+			return { state: "ambiguous" };
 		const { key, path } = match.identity;
 		if (
 			(key && keys.get(key)?.some((other) => other !== page)) ||
