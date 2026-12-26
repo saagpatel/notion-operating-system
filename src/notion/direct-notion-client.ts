@@ -219,10 +219,15 @@ export class DirectNotionClient implements NotionApi {
 			propertyId,
 		);
 	}
-	public async retrieveRollupCount(pageId: string, propertyId: string) {
+	public async retrieveRollupCount(
+		pageId: string,
+		propertyId: string,
+		expectedSourceId?: string,
+	) {
 		return new PageIdentityReader(this.http).retrieveRollupCount(
 			pageId,
 			propertyId,
+			expectedSourceId,
 		);
 	}
 	public async retrievePagePropertyItems(input: {
@@ -790,7 +795,10 @@ function singularResult(value: unknown): boolean {
 	)
 		return false;
 	const part = payload as IdentityFragment;
-	if (part.type === "text" && typeof part.text?.content !== "string")
+	if (
+		!part.type ||
+		(part.type === "text" && typeof part.text?.content !== "string")
+	)
 		return false;
 	return (
 		Object.keys(payload).every((k) =>
@@ -885,9 +893,16 @@ export class PageIdentityReader {
 	public async retrieveRollupCount(
 		pageId: string,
 		propertyId: string,
+		expectedSourceId?: string,
 	): Promise<number> {
+		if (
+			expectedSourceId !== undefined &&
+			(typeof expectedSourceId !== "string" || !expectedSourceId.trim())
+		)
+			throw new Error("Invalid rollup source");
 		let largest = 0;
-		let sourceId: string | undefined, sourceType: string | undefined;
+		let sourceId = propertyKey(expectedSourceId),
+			sourceType: string | undefined;
 		const seen = new Set<string>();
 		let cursor: string | undefined;
 		const path =
