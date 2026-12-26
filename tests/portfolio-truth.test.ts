@@ -917,3 +917,33 @@ test("absent columns allow remaining exact selectors and malformed fragments do 
 		expect(result[pages.indexOf(b)]?.state).toBe("matched");
 	}
 });
+test("malformed rich text keeps its readable prefix in either selector column", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [
+			project("alpha", "alpha", "Alpha"),
+			project("beta", "beta", "Beta"),
+		],
+	});
+	const a = page("1", "Alpha", "alpha"),
+		b = page("2", "Beta", "beta");
+	for (const column of ["Project Key", "Local Path"]) {
+		const bad = page("3", "Old");
+		Object.assign(bad.properties, {
+			[column]: {
+				type: "rich_text",
+				rich_text: [{ plain_text: "al" }, { plain_text: 42 }],
+			},
+		});
+		for (const pages of [
+			[a, b, bad],
+			[bad, b, a],
+		]) {
+			const matches = joinProjectPages(pages, truth.lookup);
+			expect(matches[pages.indexOf(a)]?.state).toBe("ambiguous");
+			expect(matches[pages.indexOf(b)]?.state).toBe("matched");
+			expect(matches[pages.indexOf(bad)]?.state).toBe("unknown");
+		}
+	}
+});
