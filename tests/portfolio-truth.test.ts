@@ -33,7 +33,11 @@ function page(id: string, title: string, path = "", key = "") {
 		id,
 		title,
 		url: "",
-		properties: { "Local Path": rich(path), "Project Key": rich(key) },
+		properties: {
+			Name: { type: "title", title: [{ plain_text: title }] },
+			"Local Path": rich(path),
+			"Project Key": rich(key),
+		},
 	};
 }
 
@@ -683,7 +687,10 @@ test("absent columns allow remaining exact selectors and malformed fragments do 
 	];
 	for (const properties of cases) {
 		expect(
-			joinProjectPages([{ ...a, properties }], truth.lookup)[0]?.state,
+			joinProjectPages(
+				[{ ...a, properties: { ...properties, Name: a.properties.Name } }],
+				truth.lookup,
+			)[0]?.state,
 		).toBe("matched");
 	}
 	const malformed = page("3", "Al");
@@ -702,5 +709,24 @@ test("absent columns allow remaining exact selectors and malformed fragments do 
 		expect(result[1]?.state).toBe("unknown");
 		expect(result[pages.indexOf(a)]?.state).toBe("ambiguous");
 		expect(result[pages.indexOf(b)]?.state).toBe("matched");
+	}
+});
+
+test("a flattened title alone cannot prove a page match", async () => {
+	const { pageIdentity, joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("a", "one", "Alpha")],
+	});
+	const full = page("1", "Alpha");
+	for (const properties of [
+		{},
+		{ ...full.properties, Other: full.properties.Name },
+	]) {
+		const detached = { ...full, properties };
+		expect(pageIdentity(detached)).toBeUndefined();
+		expect(joinProjectPages([detached], truth.lookup)[0]?.state).not.toBe(
+			"matched",
+		);
 	}
 });

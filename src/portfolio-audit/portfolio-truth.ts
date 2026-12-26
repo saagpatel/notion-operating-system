@@ -59,6 +59,11 @@ export function cappedReference(item?: {
 	);
 }
 function partialTitle(page: DataSourcePageRef): string | undefined {
+	if (
+		Object.values(page.properties).filter((cell) => cell?.type === "title")
+			.length !== 1
+	)
+		return "";
 	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title") continue;
 		if (
