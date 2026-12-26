@@ -108,13 +108,11 @@ function intact(page: PageView) {
 			cell.title?.map((item) => item.plain_text).join("") !== page.title)
 	)
 		return false;
-	if (!("id" in page) || !("title" in page)) {
-		return (
-			!("id" in page) &&
-			!("title" in page) &&
-			hydratedProperties.get(page.properties) === cell
-		);
-	}
+	if (
+		"id" in page !== "title" in page ||
+		(!("id" in page) && hydratedProperties.get(page.properties) !== cell)
+	)
+		return false;
 	const descriptor = Object.getOwnPropertyDescriptor(page, requiredTitle);
 	if (
 		!descriptor?.enumerable ||
