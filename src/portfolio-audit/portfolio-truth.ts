@@ -401,7 +401,7 @@ export function joinProjectPages<T>(
 								name?.startsWith(truncated),
 							);
 				return candidates.some((name) => {
-					if (!name) return false;
+					if (name === undefined) return false;
 					const dotted = lookup({ title: name, path: path + "." });
 					return (
 						dotted.state === "matched" &&

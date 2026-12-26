@@ -103,3 +103,44 @@ test("a partial title reserves a possible repair unless a literal path owns the 
 		}
 	}
 });
+
+test("the resolver decides whether blank-title dotted prefixes can claim a path", () => {
+	const page = (
+		id: string,
+		title: string,
+		path: string,
+		has_more: boolean,
+	) => ({
+		id,
+		title,
+		url: "",
+		properties: {
+			Name: { type: "title", title: [{ plain_text: title }] },
+			"Local Path": {
+				type: "rich_text",
+				rich_text: [{ plain_text: path }],
+				has_more,
+			},
+		},
+	});
+	const a = page("a", "Alpha", "repo", false);
+	const b = page("b", "", "repo.", true);
+	const truth = indexTruthProjects({
+		projects: [
+			{ identity: { project_key: "k", path: "repo", display_name: "Alpha" } },
+		],
+	});
+	for (const pages of [
+		[a, b],
+		[b, a],
+	]) {
+		const result = joinProjectPages(pages, (selector) =>
+			truth.lookup(selector, "repo"),
+		);
+		expect(result[pages.indexOf(a)]?.state).toBe("ambiguous");
+		expect(result[pages.indexOf(b)]?.state).toBe("unknown");
+		expect(joinProjectPages(pages, truth.lookup)[pages.indexOf(a)]?.state).toBe(
+			"matched",
+		);
+	}
+});
