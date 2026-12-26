@@ -284,3 +284,37 @@ test("verified selector views carry the same requirement on spread", () => {
 		expect(selectorText(detached, name)).toEqual({ complete: false, text: "" });
 	}
 });
+
+test("rejecting a wrapper cannot make its next read or spread ordinary", () => {
+	const { page, cell } = fixture();
+	recordHydratedTitle(page, cell);
+	const wrong = {
+		id: "b".repeat(32),
+		url: "",
+		title: page.title,
+		properties: page.properties,
+	};
+	expect(pageIdentity(wrong)).toBeUndefined();
+	Object.assign(wrong, { properties: {} });
+	const { lookup } = indexIdentities(
+		[{ path: "demo", title: page.title }],
+		(x) => x,
+	);
+	for (const candidate of [wrong, { ...wrong }]) {
+		expect(pageIdentity(candidate)).toBeUndefined();
+		expect(joinProjectPages([candidate], lookup)[0]?.state).not.toBe("matched");
+	}
+	for (const name of ["Project Key", "Local Path"] as const) {
+		const properties = {
+			[name]: {
+				id: "title",
+				type: "rich_text",
+				rich_text: [{ plain_text: "foreign" }],
+			},
+		};
+		expect(selectorText({ properties }, name)).toEqual({
+			complete: false,
+			text: "",
+		});
+	}
+});
