@@ -165,6 +165,28 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	const hydrated = (await read())[0]!;
 	expect(pageIdentity(hydrated)?.title).toBe("Alpha beta");
+	const wrong = {
+		id: "other",
+		type: "rich_text",
+		rich_text: [{ plain_text: "foreign" }],
+	};
+	Object.assign(page.properties, { "Project Key": wrong });
+	const [normalized] = await fetchAllPages(client, projectSchema.id, "Name", {
+		exactProjectIdentity: true,
+		projectSchema: withColumns("Project Key"),
+		retainPartialSelectors: true,
+	});
+	expect(normalized!.properties["Project Key"]?.type).toBe("missing");
+	const { selectorText } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	expect(selectorText(normalized!, "Local Path").complete).toBe(true);
+	expect(
+		pageIdentity({
+			...normalized!,
+			properties: { ...normalized!.properties, "Project Key": wrong },
+		}),
+	).toBeUndefined();
+	Reflect.deleteProperty(page.properties, "Project Key");
 	hydrated.title = "Alpha";
 	expect(pageIdentity(hydrated)).toBeUndefined();
 	hydrated.properties.Name!.title!.pop();

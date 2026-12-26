@@ -225,6 +225,7 @@ export async function fetchAllPages(
 	return second.pages;
 	async function enumerate() {
 		let hydrated = false;
+		const completed = new Map<number, NotionPageProperty>();
 		const pages: DataSourcePageRef[] = [];
 		const columns = new Set(Object.keys(schema?.properties ?? {}));
 		const seenPageIds = new Set<string>();
@@ -479,7 +480,7 @@ export async function fetchAllPages(
 					>,
 				});
 				if (options.exactProjectIdentity && title && hydratedCell)
-					recordHydratedTitle(pages[pages.length - 1]!, title);
+					completed.set(pages.length - 1, title);
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [
 						preview,
@@ -524,6 +525,8 @@ export async function fetchAllPages(
 				}
 			}
 		}
+		for (const [index, cell] of completed)
+			recordHydratedTitle(pages[index]!, cell);
 		return { pages, multiple: hydrated || seenCursors.size > 0 };
 	}
 }

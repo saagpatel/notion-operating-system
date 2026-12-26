@@ -71,6 +71,7 @@ function identitySelectors(page: PageView) {
 		Object.hasOwn(page.properties, name) ? [page.properties[name]] : [],
 	);
 }
+const selectorOwners = new WeakMap<object, TitleCell>();
 const hydratedTitles = new WeakMap<
 	object,
 	{
@@ -98,7 +99,9 @@ function hasHydration(page: PageView) {
 		requiredTitle in page.properties ||
 		hydratedPages.has(page) ||
 		hydratedProperties.has(page.properties) ||
-		Object.values(page.properties).some((value) => hydratedTitles.has(value))
+		Object.values(page.properties).some(
+			(value) => hydratedTitles.has(value) || selectorOwners.has(value),
+		)
 	);
 }
 function retainRequirement(page: object, cell: TitleCell | null) {
@@ -141,6 +144,10 @@ function intact(page: PageView) {
 	const record = hydratedTitles.get(cell);
 	if (
 		!record ||
+		Object.values(page.properties).some(
+			(value) =>
+				selectorOwners.has(value) && selectorOwners.get(value) !== cell,
+		) ||
 		(requiredTitle in page && marker(page) !== cell) ||
 		(hydratedPages.has(page) && hydratedPages.get(page) !== cell) ||
 		(hydratedProperties.has(page.properties) &&
@@ -211,6 +218,9 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 		enumerable: true,
 	});
 	Object.defineProperty(page, requiredTitle, { value: cell, enumerable: true });
+	for (const selector of identitySelectors(page).flat())
+		if (selector && typeof selector === "object")
+			selectorOwners.set(selector, cell);
 	hydratedTitles.set(cell, { owner, name, snapshot, selectors });
 	hydratedProperties.set(page.properties, cell);
 	hydratedPages.set(page, cell);
