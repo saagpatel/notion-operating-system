@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import path from "node:path";
 import { vi } from "vitest";
 // These unit tests exercise inline matching. Reader tests verify issuance.
 vi.mock("../src/portfolio-audit/project-page-proof.js", () => ({
@@ -167,11 +169,20 @@ test("the resolver decides whether shared or blank-title dotted prefixes can cla
 			[a, b],
 			[b, a],
 		]) {
-			const result = joinProjectPages(pages, (selector) =>
-				truth.lookup(selector, "repo"),
-			);
-			expect(result[pages.indexOf(a)]?.state).toBe("ambiguous");
-			expect(result[pages.indexOf(b)]?.state).toBe("unknown");
+			for (const spelling of [
+				"repo",
+				"./repo/",
+				path.resolve(
+					process.env.PROJECTS_ROOT ?? path.join(homedir(), "Projects"),
+					"repo",
+				),
+			]) {
+				const result = joinProjectPages(pages, (selector) =>
+					truth.lookup(selector, spelling),
+				);
+				expect(result[pages.indexOf(a)]?.state).toBe("ambiguous");
+				expect(result[pages.indexOf(b)]?.state).toBe("unknown");
+			}
 			expect(
 				joinProjectPages(pages, truth.lookup)[pages.indexOf(a)]?.state,
 			).toBe("matched");
@@ -211,9 +222,9 @@ test("a complete dotted path can only reserve its literal and corroborated repai
 	});
 	const exact = page("a", "Published", "repo"),
 		tools = page("b", "Tools", "repo.tools");
-	for (const prefix of ["Loc", "Other"])
+	for (const prefix of ["Loc", "Local", "Other"])
 		for (const partial of [true, false]) {
-			const claim = page("c", prefix, "repo.", true, partial);
+			const claim = page("c", prefix, "repo.", prefix !== "Local", partial);
 			for (const pages of [
 				[claim, exact, tools],
 				[tools, exact, claim],
@@ -227,9 +238,11 @@ test("a complete dotted path can only reserve its literal and corroborated repai
 						? { ...m, localTitle: "Local" }
 						: m;
 				});
-				expect(result[pages.indexOf(claim)]?.state).toBe("unknown");
+				expect(result[pages.indexOf(claim)]?.state).toBe(
+					prefix === "Local" && !partial ? "ambiguous" : "unknown",
+				);
 				expect(result[pages.indexOf(exact)]?.state).toBe(
-					prefix === "Loc" ? "ambiguous" : "matched",
+					prefix !== "Other" ? "ambiguous" : "matched",
 				);
 				expect(result[pages.indexOf(tools)]?.state).toBe(
 					partial ? "ambiguous" : "matched",
