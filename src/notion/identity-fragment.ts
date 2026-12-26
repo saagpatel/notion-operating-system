@@ -181,7 +181,7 @@ function matchingDestination(
 			/^\/(?:api|v\d+|users|pricing|settings|login|help|templates|integrations|image|icons|file|s|share|oauth|product|marketplace)\//i.test(
 				url.pathname,
 			) ||
-			/(?:^|\/)(?:\.|%2e){1,2}\//i.test(href)
+			/(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(href.split(/[?#]/, 1)[0]!)
 		)
 			return false;
 		const pageIds = kind === "page" ? url.searchParams.getAll("p") : [];

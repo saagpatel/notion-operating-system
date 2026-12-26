@@ -81,3 +81,20 @@ test("only complete dates and consistent web links supply evidence", () => {
 		).toBe(false);
 	}
 });
+test("only path traversal changes the target and view links cannot identify two resources", () => {
+	const id = "1".repeat(32),
+		view = "2".repeat(32),
+		page = "3".repeat(32);
+	const database = (href: string) =>
+		validReference({
+			type: "mention",
+			plain_text: "Alpha",
+			mention: { type: "database", database: { id } },
+			href,
+		});
+	const url = "https://www.notion.so/" + id + "?v=" + view;
+	expect(database(url)).toBe(true);
+	expect(database(url + "&p=" + page)).toBe(false);
+	expect(database(url + "&utm_content=docs/../roadmap")).toBe(true);
+	expect(database("https://www.notion.so/docs/../" + id)).toBe(false);
+});
