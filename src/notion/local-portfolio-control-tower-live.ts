@@ -412,10 +412,16 @@ export async function fetchAllPages(
 					: undefined;
 				let verified: unknown;
 				let hydratedCell = false;
+				// A missing ID or revision cannot bind hydrated fragments to this read.
+				// Retain the validated inline claim for conflict detection only.
+				const previewOnly =
+					options.snapshotOnly &&
+					(!page.id || !page.last_edited_time) &&
+					(title?.has_more || (title?.title?.length ?? 0) >= 25);
 
 				if (
 					options.exactProjectIdentity &&
-					page.id &&
+					!previewOnly &&
 					title?.type === "title" &&
 					title.id &&
 					Array.isArray(title.title) &&
@@ -501,9 +507,9 @@ export async function fetchAllPages(
 					options.exactProjectIdentity &&
 					((!options.snapshotOnly && !page.id?.trim()) ||
 						title?.type !== "title" ||
-						(page.id && title.has_more) ||
+						(!previewOnly && title.has_more) ||
 						!Array.isArray(title.title) ||
-						(page.id && !verified && title.title.length >= 25) ||
+						(!previewOnly && !verified && title.title.length >= 25) ||
 						(!options.retainPartialSelectors &&
 							(["Local Path", "Project Key"] as const).some(
 								(name) =>
@@ -531,7 +537,7 @@ export async function fetchAllPages(
 							},
 							name,
 						);
-				if (options.exactProjectIdentity && !verified)
+				if (options.exactProjectIdentity && !verified && !previewOnly)
 					verified = verifiedTitle(title!.title!);
 				pages.push({
 					id:

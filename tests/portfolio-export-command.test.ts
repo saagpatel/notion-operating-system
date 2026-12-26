@@ -407,6 +407,47 @@ test("export preserves pages and withholds disputed attention even with incomple
 					p.attention_authority.state,
 			),
 		).toEqual([null, null, "parked"]);
+		const fragments = Array.from({ length: 26 }, (_, i) => ({
+			type: "mention",
+			mention:
+				i === 25
+					? { type: "user" }
+					: { type: "user", user: { id: "4".repeat(32) } },
+			plain_text: i === 0 ? "team-" : i === 25 ? "Anonymous" : "",
+		}));
+		for (const variation of [
+			{ id: undefined },
+			{ last_edited_time: undefined },
+			{ id: undefined, last_edited_time: undefined },
+		]) {
+			const capped = {
+				...page(7, "", {
+					Name: {
+						type: "title",
+						id: "title",
+						title: fragments,
+						has_more: true,
+					},
+				}),
+				...variation,
+			};
+			query.mockResolvedValueOnce({
+				results: [capped, a, other],
+				has_more: false,
+			});
+			await run();
+			const snapshot = JSON.parse(await readFile(output, "utf8"));
+			expect(snapshot.source.watermark).toBe(other.last_edited_time);
+			expect(snapshot.projects[0].source_last_edited_at).toBe(
+				capped.last_edited_time ?? null,
+			);
+			expect(
+				snapshot.projects.map(
+					(p: { attention_authority: { state: string | null } }) =>
+						p.attention_authority.state,
+				),
+			).toEqual([null, null, "parked"]);
+		}
 	} finally {
 		log.mockRestore();
 		vi.unstubAllEnvs();
