@@ -262,7 +262,7 @@ test("dataset publishes separate registry values for namesakes in both input ord
 		);
 		expect(only).toBeDefined();
 		expect(only?.canonicalNotes).not.toContain("wrong punctuation");
-		expect(only?.status).not.toBe("Foreign");
+		expect(only?.canonicalStatus).not.toBe("Foreign");
 	} finally {
 		vi.unstubAllEnvs();
 		vi.resetModules();
