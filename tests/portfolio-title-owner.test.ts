@@ -221,3 +221,42 @@ test("the first lookup of a detached spread copy cannot use stale text", () => {
 		});
 	}
 });
+
+test("a reused wrapper must carry the requirement through its first spread", () => {
+	const { page, cell } = fixture();
+	recordHydratedTitle(page, cell);
+	const { id, url, title, properties } = page;
+	const wrapper = { id, url, title, properties };
+	expect(pageIdentity(Object.freeze({ ...wrapper }))).toBeUndefined();
+	expect(pageIdentity(wrapper)?.title).toBe(title);
+	const detached = { ...wrapper, properties: {} };
+	expect(pageIdentity(detached)).toBeUndefined();
+	const { lookup } = indexIdentities([{ path: "demo", title }], (x) => x);
+	expect(joinProjectPages([detached], lookup)[0]?.state).not.toBe("matched");
+});
+test("selector-only views cannot establish title ownership", () => {
+	const { page, cell } = fixture();
+	recordHydratedTitle(page, cell);
+	for (const name of ["Project Key", "Local Path"] as const) {
+		const properties = {
+			Name: cell,
+			[name]: {
+				id: "key",
+				type: "rich_text",
+				rich_text: [{ plain_text: "alpha" }],
+			},
+		};
+		expect(
+			pageIdentity({ ...page, id: "b".repeat(32), properties }),
+		).toBeUndefined();
+		expect(selectorText({ properties }, name)).toEqual({
+			complete: false,
+			text: "",
+		});
+		expect(pageIdentity({ ...page, properties })?.title).toBe(page.title);
+		expect(selectorText({ properties }, name)).toEqual({
+			complete: true,
+			text: "alpha",
+		});
+	}
+});
