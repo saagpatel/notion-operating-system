@@ -201,7 +201,12 @@ export function joinProjectPages<T>(
 			// references. Complete multi-select options are not paginated.
 			for (const field of ["people", "relation", "array"]) {
 				const list = cell[field];
-				if (Array.isArray(list) && list.length >= 25) prefixes.push("");
+				if (
+					Array.isArray(list) &&
+					list.length >= 25 &&
+					!(field === "relation" && cell.has_more === false)
+				)
+					prefixes.push("");
 			}
 			if (
 				cell.type === "unsupported" ||
@@ -299,6 +304,17 @@ export function joinProjectPages<T>(
 	for (const page of pages) {
 		const keyPrefixes: string[] = [],
 			pathPrefixes: string[] = [];
+		for (const [name, prefixes] of [
+			["Project Key", keyPrefixes],
+			["Local Path", pathPrefixes],
+		] as const) {
+			const cell = page.properties[name];
+			if (
+				Object.hasOwn(page.properties, name) &&
+				(!cell || typeof cell !== "object" || !cell.type)
+			)
+				prefixes.push("");
+		}
 		const keyClaims = claims(page.properties["Project Key"], keyPrefixes, true);
 		const pathClaims = claims(
 			page.properties["Local Path"],
@@ -346,19 +362,12 @@ export function joinProjectPages<T>(
 		return lookup(selector);
 	});
 	// A partial conflict must not make the other candidate appear unique.
-	const unresolvedTitles = new Set(
-		pages.flatMap((page, i) =>
-			titleOnly.has(page) && matches[i]?.state !== "matched"
-				? [exactTitle(page.title)]
-				: [],
-		),
-	);
 	const targets = groupBy(matches, (match) =>
 		match.state === "matched"
 			? projectPath(match.identity.path ?? "")
 			: undefined,
 	);
-	return matches.map((match, index): Match<T> => {
+	const checked = matches.map((match, index): Match<T> => {
 		if (match.state !== "matched") return match;
 		const target = projectPath(match.identity.path ?? "");
 		if (!target || match.identity.invalidKey) return { state: "unknown" };
@@ -379,9 +388,7 @@ export function joinProjectPages<T>(
 				(prefix) =>
 					page.title.startsWith(prefix) ||
 					match.identity.title?.startsWith(prefix),
-			) ||
-			unresolvedTitles.has(exactTitle(page.title)) ||
-			(match.identity.title && unresolvedTitles.has(match.identity.title))
+			)
 		)
 			return { state: "ambiguous" };
 		if (
@@ -427,6 +434,23 @@ export function joinProjectPages<T>(
 		if (
 			(key && disputed(keys, key, page)) ||
 			(path && disputed(paths, projectPath(path), page))
+		)
+			return { state: "ambiguous" };
+		return match;
+	});
+	const unresolvedTitles = new Set(
+		pages.flatMap((page, i) =>
+			titleOnly.has(page) && checked[i]?.state !== "matched"
+				? [exactTitle(page.title)]
+				: [],
+		),
+	);
+	return checked.map((match, i): Match<T> => {
+		if (match.state !== "matched") return match;
+		const page = pages[i]!;
+		if (
+			unresolvedTitles.has(exactTitle(page.title)) ||
+			(match.identity.title && unresolvedTitles.has(match.identity.title))
 		)
 			return { state: "ambiguous" };
 		return match;

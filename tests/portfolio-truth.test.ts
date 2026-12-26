@@ -654,3 +654,41 @@ test("blank titles never grant matches in the direct index", async () => {
 	expect(index.lookup({ title: "Alpha" }).state).toBe("unknown");
 	expect(index.lookup({ title: "Alpha " }).state).toBe("matched");
 });
+test("apply title disputes after target disputes and honor explicit relation completeness", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("a", "a", "Alpha"), project("b", "b", "Beta")],
+	});
+	const lookup = (id: Parameters<typeof truth.lookup>[0]) =>
+		id.key ? truth.lookup({ key: id.key }) : truth.lookup(id);
+	const a = page("1", "Alpha", "", "a"),
+		b = page("2", "Alpha", "", "b"),
+		title = page("3", "Alpha");
+	for (const pages of [
+		[a, b, title],
+		[title, b, a],
+	])
+		expect(
+			joinProjectPages(pages, lookup).every((m) => m.state === "ambiguous"),
+		).toBe(true);
+	const relation = Array.from({ length: 25 }, (_, i) => ({ id: "other" + i }));
+	for (const cell of [
+		null,
+		{ type: "relation", relation, has_more: false },
+		{ type: "relation", relation, has_more: true },
+	]) {
+		const other = page("4", "Old");
+		Object.assign(other.properties, { "Local Path": cell });
+		for (const pair of [
+			[a, other],
+			[other, a],
+		])
+			expect(joinProjectPages(pair, truth.lookup)[pair.indexOf(a)]?.state).toBe(
+				cell?.has_more === false ? "matched" : "ambiguous",
+			);
+	}
+	expect(
+		joinProjectPages([{ ...title, properties: {} }], truth.lookup)[0]?.state,
+	).toBe("matched");
+});
