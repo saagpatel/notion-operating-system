@@ -134,6 +134,7 @@ test("dataset publishes separate registry values for namesakes in both input ord
 				url: "",
 				title: "Twin",
 				properties: {
+					Name: { type: "title", title: [{ plain_text: "Twin" }] },
 					"Local Path": {
 						type: "rich_text",
 						rich_text: [{ plain_text: path }],
