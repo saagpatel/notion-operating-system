@@ -354,7 +354,7 @@ test("export preserves pages and withholds disputed attention even with incomple
 			);
 		}
 		const prior = await readFile(output);
-		const changed = (name: string) => ({
+		const stateRow = (name: string) => ({
 			...a,
 			last_edited_time: undefined,
 			properties: {
@@ -364,13 +364,13 @@ test("export preserves pages and withholds disputed attention even with incomple
 		});
 		query
 			.mockResolvedValueOnce({
-				results: [changed("Paused")],
+				results: [stateRow("Paused")],
 				has_more: true,
 				next_cursor: "more",
 			})
 			.mockResolvedValueOnce({ results: [other], has_more: false })
 			.mockResolvedValueOnce({
-				results: [other, changed("Active")],
+				results: [other, stateRow("Active")],
 				has_more: false,
 			});
 		await expect(run()).rejects.toThrow(/changed during pagination/);
