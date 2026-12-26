@@ -62,6 +62,7 @@ interface RelationPropertyItemClient {
 
 export interface FetchAllPagesOptions {
 	exactProjectIdentity?: boolean;
+	projectSchema?: { id: string; properties: Record<string, { type: string }> };
 	retainPartialSelectors?: boolean;
 	filter?: Record<string, unknown>;
 	sorts?: Array<Record<string, unknown>>;
@@ -119,6 +120,14 @@ export async function fetchAllPages(
 		throw new Error(
 			"Incomplete project inventory: filters and limits are not allowed",
 		);
+	const schema = options.projectSchema;
+	if (
+		options.exactProjectIdentity &&
+		(!schema ||
+			normalizeNotionId(schema.id) !== normalizeNotionId(dataSourceId) ||
+			schema.properties?.[titlePropertyName]?.type !== "title")
+	)
+		throw new Error("Missing or mismatched project schema");
 	const reader = () =>
 		client instanceof DirectNotionClient
 			? client
@@ -156,7 +165,7 @@ export async function fetchAllPages(
 	async function enumerate() {
 		let hydrated = false;
 		const pages: DataSourcePageRef[] = [];
-		const columns = new Set<string>();
+		const columns = new Set(Object.keys(schema?.properties ?? {}));
 		const seenPageIds = new Set<string>();
 		const seenCursors = new Set<string>();
 		let nextCursor: string | undefined;
@@ -254,6 +263,8 @@ export async function fetchAllPages(
 								normalizeNotionId(dataSourceId))
 					)
 						throw new Error("Wrong project parent");
+					if (page.archived === undefined && page.in_trash === undefined)
+						throw new Error("Missing project lifecycle flag");
 					for (const flag of ["in_trash", "archived"] as const)
 						if (Object.hasOwn(page, flag) && typeof page[flag] !== "boolean")
 							throw new Error("Invalid project lifecycle flag");
@@ -734,7 +745,7 @@ function selectorEvidence(
 			? cell.rich_text.map(
 					(item) =>
 						item && [
-							item.type,
+							item.type ?? "text",
 							item.mention?.type,
 							mentionPayload(item),
 							linkTarget(item),
@@ -768,7 +779,7 @@ function titleEvidence(input: unknown) {
 		cell.id,
 		cell.has_more,
 		cell.title.map((item) => [
-			item.type,
+			item.type ?? "text",
 			item.mention?.type,
 			mentionPayload(item),
 			linkTarget(item),
@@ -815,7 +826,7 @@ function verifiedTitle(fragments: NonNullable<NotionPageProperty["title"]>) {
 		if (!validReference(item))
 			throw new Error("Missing project title reference target");
 		return [
-			item.type,
+			item.type ?? "text",
 			item.mention?.type,
 			mentionPayload(item),
 			target,
@@ -846,7 +857,7 @@ function alignPreview(
 				(resolved.mention?.type === "user" ? "Anonymous" : "Untitled");
 		if (
 			item &&
-			resolved.type === item.type &&
+			(resolved.type ?? "text") === (item.type ?? "text") &&
 			resolved.mention?.type === item.mention?.type &&
 			isDeepStrictEqual(mentionPayload(item), mentionPayload(resolved)) &&
 			((redacted && item.href == null) ||
