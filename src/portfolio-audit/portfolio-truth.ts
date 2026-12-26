@@ -257,7 +257,8 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 			throw new Error("Invalid local owner");
 		const paths = groupBy(rows, (p) => p.path),
 			names = groupBy(rows, (p) => p.title);
-		return (selector) => {
+		return function (selector) {
+			if (arguments.length !== 1) return { state: "unknown" };
 			const named = selector.title ? names.get(selector.title) : undefined;
 			const match = resolve(
 				selector,
@@ -284,7 +285,9 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 	return {
 		rows,
 		byTitle,
-		lookup: (selector: Identity) => resolve(selector),
+		lookup(selector: Identity): Match<T> {
+			return arguments.length === 1 ? resolve(selector) : { state: "unknown" };
+		},
 		withLocalOwners,
 	};
 }
@@ -379,7 +382,8 @@ export function joinProjectPages<T>(
 	const checked = matches.map((match, index): Match<T> => {
 		if (match.state !== "matched") return match;
 		const target = projectPath(match.identity.path ?? "");
-		if (!target || match.identity.invalidKey) return { state: "unknown" };
+		if (!target || !exactTitle(match.localTitle) || match.identity.invalidKey)
+			return { state: "unknown" };
 		if (targets.get(target)!.length > 1) return { state: "ambiguous" };
 		const page = pages[index]!;
 		const selector = selectors[index]!;

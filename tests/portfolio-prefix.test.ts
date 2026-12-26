@@ -246,6 +246,21 @@ test("a complete dotted path can only reserve its literal and corroborated repai
 		state: "matched",
 		localTitle: "Local",
 	});
+	const unresolved = page("z", "Local", "");
+	for (const pages of [
+		[unresolved, exact],
+		[exact, unresolved],
+	]) {
+		for (const localTitle of ["", " ", undefined]) {
+			const result = joinProjectPages(pages, (selector) => {
+				const m = resolve(selector);
+				return m.state === "matched"
+					? { ...m, localTitle: localTitle as string }
+					: m;
+			});
+			expect(result[pages.indexOf(exact)]?.state).toBe("unknown");
+		}
+	}
 	for (const prefix of ["Loc", "Local", "Other"])
 		for (const partial of [true, false]) {
 			const claim = page("c", prefix, "repo.", prefix !== "Local", partial);
@@ -324,6 +339,10 @@ test("local literal ownership vetoes legacy punctuation repair", () => {
 		{ title: "Alpha", path: "repo." },
 		{ key: "key", path: "./repo./" },
 	]) {
+		for (const lookup of [truth.lookup, resolve]) {
+			// @ts-expect-error Never ignore a legacy veto, even when the selector alone would repair.
+			expect(lookup(selector, "repo.").state).toBe("unknown");
+		}
 		for (const local of ["repo.", "./repo./"])
 			expect(
 				truth.withLocalOwners([
