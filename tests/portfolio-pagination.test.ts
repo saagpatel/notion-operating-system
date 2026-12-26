@@ -417,3 +417,74 @@ test("compares link targets even when project labels match", async () => {
 		),
 	).rejects.toThrow(/inventory changed/);
 });
+test("a filtered namesake cannot establish uniqueness", async () => {
+	const request = vi.fn().mockResolvedValue({
+		results: [
+			{
+				id: "1".repeat(32),
+				properties: {
+					Name: { type: "title", title: [{ plain_text: "Alpha" }] },
+				},
+			},
+		],
+		has_more: false,
+	});
+	await expect(
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"source",
+			"Name",
+			{
+				exactProjectIdentity: true,
+				filter: { property: "Active", checkbox: { equals: true } },
+			},
+		),
+	).rejects.toThrow(/filters/);
+	expect(request).not.toHaveBeenCalled();
+});
+test("keeps date selectors and withholds capped reference claims without dropping pages", async () => {
+	const { selectorText, pageIdentity } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const rich = (rich_text: unknown[]) => ({ type: "rich_text", rich_text });
+	const page = {
+		id: "3".repeat(32),
+		properties: {
+			Name: { type: "title", title: [{ plain_text: "Alpha" }] },
+			"Local Path": rich([
+				{
+					type: "mention",
+					plain_text: "today",
+					mention: { type: "date", date: { start: "2026-01-01" } },
+				},
+			]),
+			"Project Key": rich(
+				Array.from({ length: 26 }, (_, i) => ({
+					type: "mention",
+					plain_text: i === 25 ? "Untitled" : "a",
+					mention: {
+						type: "page",
+						page: i === 25 ? undefined : { id: "1".repeat(32) },
+					},
+				})),
+			),
+		},
+	};
+	const request = vi
+		.fn()
+		.mockResolvedValue({ results: [page], has_more: false });
+	const [row] = await fetchAllPages(
+		{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+		"source",
+		"Name",
+		{ exactProjectIdentity: true, retainPartialSelectors: true },
+	);
+	expect(selectorText(row!, "Local Path")).toEqual({
+		complete: true,
+		text: "today",
+	});
+	expect(selectorText(row!, "Project Key")).toEqual({
+		complete: false,
+		text: "a".repeat(25),
+	});
+	expect(pageIdentity(row!)).toBeUndefined();
+});

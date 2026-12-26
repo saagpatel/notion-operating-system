@@ -26,6 +26,7 @@ export interface NotionPageProperty {
 			user?: { id?: string };
 			page?: { id?: string };
 			database?: { id?: string };
+			date?: unknown;
 		};
 	}>;
 	rich_text?: Array<{
@@ -38,6 +39,7 @@ export interface NotionPageProperty {
 			user?: { id?: string };
 			page?: { id?: string };
 			database?: { id?: string };
+			date?: unknown;
 		};
 	}>;
 	select?: { name?: string | null } | null;
@@ -125,6 +127,13 @@ export async function fetchAllPages(
 	titlePropertyName: string,
 	options: FetchAllPagesOptions = {},
 ): Promise<DataSourcePageRef[]> {
+	if (
+		options.exactProjectIdentity &&
+		(options.filter !== undefined || options.maxResults !== undefined)
+	)
+		throw new Error(
+			"Incomplete project inventory: filters and limits are not allowed",
+		);
 	const titles = new WeakMap<DataSourcePageRef, unknown>();
 	const first = await enumerate();
 	if (!options.exactProjectIdentity || !first.multiple) return first.pages;
@@ -200,8 +209,7 @@ export async function fetchAllPages(
 						(response.request_status?.type !== "complete" ||
 							response.request_status?.incomplete_reason != null)) ||
 					!Array.isArray(response.results) ||
-					typeof response.has_more !== "boolean" ||
-					options.maxResults !== undefined
+					typeof response.has_more !== "boolean"
 				)
 					throw new Error("Incomplete project inventory");
 				const cursor = response.next_cursor;
@@ -705,9 +713,15 @@ function selectorEvidence(
 	name: "Project Key" | "Local Path",
 ) {
 	const cell = page.properties[name];
+	let references = 0;
 	if (Array.isArray(cell?.rich_text))
 		for (const item of cell.rich_text) {
-			if (item?.type === "mention" && !mentionTarget(item))
+			if (cappedReference(item) && ++references > 25) continue;
+			if (
+				item?.type === "mention" &&
+				item.mention?.type !== "date" &&
+				!mentionTarget(item)
+			)
 				throw new Error("Unverifiable selector reference");
 		}
 	return [
@@ -721,6 +735,7 @@ function selectorEvidence(
 						item && [
 							item.type,
 							item.mention?.type,
+							item.mention?.date,
 							linkTarget(item),
 							mentionTarget(item),
 							item.plain_text,
@@ -748,6 +763,7 @@ function titleEvidence(input: unknown) {
 		cell.title.map((item) => [
 			item.type,
 			item.mention?.type,
+			item.mention?.date,
 			linkTarget(item),
 			mentionTarget(item),
 			item.plain_text,
@@ -761,6 +777,7 @@ function mentionTarget(item: {
 		user?: { id?: string };
 		page?: { id?: string };
 		database?: { id?: string };
+		date?: unknown;
 	};
 }) {
 	const m = item.mention;
@@ -783,6 +800,7 @@ function verifiedTitle(fragments: NonNullable<NotionPageProperty["title"]>) {
 		return [
 			item.type,
 			item.mention?.type,
+			item.mention?.date,
 			target,
 			linkTarget(item),
 			item.plain_text,
