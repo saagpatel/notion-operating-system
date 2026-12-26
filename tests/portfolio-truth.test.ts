@@ -123,3 +123,25 @@ test("canonical paths stay exact and invalid selectors cannot fall back", async 
 		}).state,
 	).toBe("unknown");
 });
+test("only omitted selectors permit title fallback and exact dotted paths win", () => {
+	const plain = project("a", "repo", "Alpha"),
+		dotted = project("b", "repo.", "Beta");
+	const single = indexTruthProjects({ projects: [plain] });
+	for (const selector of [
+		{ key: "" },
+		{ key: " " },
+		{ key: " a" },
+		{ path: "" },
+	])
+		expect(single.lookup({ ...selector, title: "Alpha" }).state).toBe(
+			"unknown",
+		);
+	expect(single.lookup({ title: "Alpha" }).state).toBe("matched");
+	expect(single.lookup({ path: "repo." }).state).toBe("unknown");
+	for (const evidence of [{ key: "a" }, { title: "Alpha" }]) {
+		expect(single.lookup({ path: "repo.", ...evidence }).state).toBe("matched");
+		const both = indexTruthProjects({ projects: [plain, dotted] });
+		expect(both.lookup({ path: "repo." }).row?.identity.project_key).toBe("b");
+		expect(both.lookup({ path: "repo.", ...evidence }).state).toBe("unknown");
+	}
+});
