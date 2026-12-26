@@ -143,6 +143,8 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 				cell.title?.map((item) => item.plain_text).join("") !== page.title
 			)
 				return "";
+			hydratedPages.set(page, cell);
+			hydratedProperties.set(page.properties, cell);
 			return undefined;
 		}
 	}
@@ -179,6 +181,8 @@ export function selectorText(
 	page: Pick<DataSourcePageRef, "properties">,
 	name: "Local Path" | "Project Key",
 ) {
+	if (hydratedTitles.has(page.properties[name]))
+		return { complete: false, text: "" };
 	if (!Object.hasOwn(page.properties, name))
 		return { complete: true, text: "" };
 	const cell = page.properties[name];
