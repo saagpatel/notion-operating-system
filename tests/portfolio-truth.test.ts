@@ -860,3 +860,25 @@ test("schema drift makes the affected selector column unavailable, never an empt
 	}
 	expect(joinProjectPages([a, other], truth.lookup)[0]?.state).toBe("matched");
 });
+test("recover exact property spelling when the ordinary reader trims the flattened title", async () => {
+	const { joinProjectPages, pageIdentity } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [
+			project("a", "one", " Alpha "),
+			project("b", "two", "Alpha"),
+			project("c", "three", "Other"),
+		],
+	});
+	const a = page("1", "Alpha");
+	Object.assign(a.properties, {
+		Name: { type: "title", title: [{ plain_text: " Alpha " }] },
+	});
+	expect(pageIdentity(a)?.title).toBe(" Alpha ");
+	expect(
+		joinProjectPages(
+			[a, page("2", "Alpha"), page("3", "Other")],
+			truth.lookup,
+		).map((m) => m.row?.identity.project_key),
+	).toEqual(["a", "b", "c"]);
+});
