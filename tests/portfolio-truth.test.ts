@@ -507,3 +507,34 @@ test("partial selectors reserve only possible targets, with exact dotted paths f
 		}
 	}
 });
+test("only complete, independent claimant titles corroborate punctuation", async () => {
+	const { joinProjectPages } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const truth = indexTruthProjects({
+		projects: [project("a", "repo", "Alpha")],
+	});
+	const a = page("1", "Alpha", "repo");
+	for (const title of ["Old", "Alpha"]) {
+		const partial = page("2", title, "repo.");
+		Object.assign(partial.properties["Local Path"], { has_more: true });
+		for (const pages of [
+			[partial, a],
+			[a, partial],
+		])
+			expect(
+				joinProjectPages(pages, truth.lookup)[pages.indexOf(a)]?.state,
+			).toBe(title === "Old" ? "matched" : "ambiguous");
+	}
+	for (const path of ["", "repo."]) {
+		const truncated = page("3", "Alpha", path);
+		Object.assign(truncated.properties, {
+			Name: { type: "title", has_more: true, title: [{ plain_text: "Alpha" }] },
+		});
+		expect(joinProjectPages([truncated], truth.lookup)[0]?.state).toBe(
+			"unknown",
+		);
+		expect(joinProjectPages([truncated, a], truth.lookup)[1]?.state).toBe(
+			path ? "matched" : "ambiguous",
+		);
+	}
+});
