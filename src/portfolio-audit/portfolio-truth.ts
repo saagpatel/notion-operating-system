@@ -55,12 +55,17 @@ function validKey(key: unknown): key is string {
 // selector was supplied. A stale path must never fall through to a namesake.
 export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 	const byTitle = groupBy(rows, (row) => identify(row).title);
-	const byKey = groupBy(rows, (row) => identify(row).key);
+	const byKey = groupBy(rows, (row) => {
+		const id = identify(row);
+		return !id.invalidKey && validKey(id.key) ? id.key : undefined;
+	});
 	const byPath = groupBy(rows, (row) => projectPath(identify(row).path ?? ""));
-	function lookup({ key, path, title, invalidKey }: Identity): Match<T> {
+	function lookup(selector: Identity): Match<T> {
+		let { key, path, title, invalidKey } = selector;
 		if (invalidKey) return { state: "unknown" };
-		if (key !== undefined && !validKey(key)) return { state: "unknown" };
-		if (path !== undefined) {
+		if (Object.hasOwn(selector, "key") && !validKey(key))
+			return { state: "unknown" };
+		if (Object.hasOwn(selector, "path")) {
 			if (typeof path !== "string" || !path) return { state: "unknown" };
 			path = projectPath(path);
 			if (!path) return { state: "unknown" };
@@ -92,7 +97,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		if (!candidates?.length) return { state: "unknown" };
 		const row = candidates[0]!;
 		const id = identify(row);
-		if (id.invalidKey || (id.key !== undefined && !validKey(id.key)))
+		if (id.invalidKey || (Object.hasOwn(id, "key") && !validKey(id.key)))
 			return { state: "unknown" };
 		if (title && title !== id.title && byTitle.has(title))
 			return { state: "unknown" };
@@ -182,7 +187,7 @@ function parseProject(value: unknown, observed: string): TruthProject {
 	const attention = text(signals.attention_state);
 	return {
 		identity: {
-			project_key: text(id.project_key),
+			project_key: validKey(id.project_key) ? text(id.project_key) : "",
 			invalidKey: Object.hasOwn(id, "project_key") && !validKey(id.project_key),
 			display_name: exactTitle(id.display_name),
 			path: projectPath(typeof id.path === "string" ? id.path : ""),
