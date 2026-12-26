@@ -42,6 +42,7 @@ export function pageIdentity(page: DataSourcePageRef): Identity | undefined {
 			cell.type !== "rich_text" ||
 			cell.has_more ||
 			!Array.isArray(cell.rich_text) ||
+			cell.rich_text.length >= 25 ||
 			cell.rich_text.some((item) => typeof item?.plain_text !== "string")
 		)
 			return undefined;
@@ -196,17 +197,18 @@ export function joinProjectPages<T>(
 			["Local Path", partialPaths],
 		] as const) {
 			const cell = page.properties[column];
-			if (!cell?.has_more) continue;
+			if (!cell || (!cell.has_more && (cell.rich_text?.length ?? 0) < 25))
+				continue;
 			// A truncated list can contain entirely unseen choices. Rich text
 			// provides a usable prefix only if every visible fragment is readable.
 			const fragments = cell.rich_text;
-			prefixes.push(
+			const prefix =
 				cell.type === "rich_text" &&
-					Array.isArray(fragments) &&
-					fragments.every((item) => typeof item?.plain_text === "string")
+				Array.isArray(fragments) &&
+				fragments.every((item) => typeof item?.plain_text === "string")
 					? fragments.map((item) => item.plain_text).join("")
-					: "",
-			);
+					: "";
+			prefixes.push(column === "Project Key" ? prefix.trimStart() : prefix);
 		}
 		for (const key of claims(page.properties["Project Key"]))
 			reserve(keys, key.trim(), page);

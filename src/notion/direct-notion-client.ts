@@ -414,6 +414,7 @@ export class DirectNotionClient implements NotionApi {
 			archived?: boolean;
 			properties?: Record<string, unknown>;
 		}>;
+		request_status?: { type?: string; incomplete_reason?: string | null };
 		has_more?: boolean;
 		next_cursor?: string | null;
 	}> {

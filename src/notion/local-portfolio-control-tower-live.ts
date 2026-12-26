@@ -135,12 +135,19 @@ export async function fetchAllPages(
 							archived?: boolean;
 							properties?: Record<string, NotionPageProperty>;
 						}>;
+						request_status?: {
+							type?: string;
+							incomplete_reason?: string | null;
+						};
 						has_more?: boolean;
 						next_cursor?: string | null;
 					});
 
 		if (options.exactProjectIdentity) {
 			if (
+				(response.request_status !== undefined &&
+					(response.request_status?.type !== "complete" ||
+						response.request_status?.incomplete_reason != null)) ||
 				!Array.isArray(response.results) ||
 				typeof response.has_more !== "boolean" ||
 				options.maxResults !== undefined
@@ -179,6 +186,15 @@ export async function fetchAllPages(
 					title?.type !== "title" ||
 					title.has_more ||
 					!Array.isArray(title.title) ||
+					title.title.length >= 25 ||
+					["Local Path", "Project Key"].some((name) => {
+						const field = (
+							page.properties as Record<string, NotionPageProperty> | undefined
+						)?.[name];
+						return (
+							field && (field.has_more || (field.rich_text?.length ?? 0) >= 25)
+						);
+					}) ||
 					title.title.some((item) => typeof item?.plain_text !== "string"))
 			)
 				throw new Error("Unreadable project identity");

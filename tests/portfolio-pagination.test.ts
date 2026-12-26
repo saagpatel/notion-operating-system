@@ -11,6 +11,15 @@ test("requires complete project enumeration and preserves exact names", async ()
 		);
 	for (const response of [
 		{ results: [], has_more: true },
+		{
+			results: [],
+			has_more: false,
+			next_cursor: null,
+			request_status: {
+				type: "incomplete",
+				incomplete_reason: "query_result_limit_reached",
+			},
+		},
 		{ results: [] },
 		{ has_more: false },
 		{ has_more: false, results: [], next_cursor: "bad" },
@@ -30,6 +39,23 @@ test("requires complete project enumeration and preserves exact names", async ()
 		.mockResolvedValueOnce(part)
 		.mockResolvedValueOnce({ results: [page], has_more: false });
 	expect((await read())[0]?.title).toBe("Alpha ");
+	const capped = Array.from({ length: 25 }, (_, i) => ({
+		plain_text: i === 0 ? "Alpha" : "",
+	}));
+	for (const field of ["Name", "Local Path", "Project Key"]) {
+		const properties = {
+			...page.properties,
+			[field]:
+				field === "Name"
+					? { type: "title", title: capped }
+					: { type: "rich_text", rich_text: capped },
+		};
+		request.mockResolvedValueOnce({
+			results: [{ ...page, properties }],
+			has_more: false,
+		});
+		await expect(read()).rejects.toThrow(/Unreadable project identity/);
+	}
 	const moved = {
 		...page,
 		id: "01234567-89AB-4DEF-8123-456789ABCDEF",

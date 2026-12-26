@@ -327,6 +327,17 @@ test("reserves nested rollup options and incomplete rich-text prefixes in either
 			},
 		},
 		{ type: "rich_text", has_more: true, rich_text: [{ plain_text: "team-" }] },
+		{
+			type: "rich_text",
+			has_more: true,
+			rich_text: [{ plain_text: " team-" }],
+		},
+		{
+			type: "rich_text",
+			rich_text: Array.from({ length: 25 }, (_, i) => ({
+				plain_text: i === 0 ? "team-" : "",
+			})),
+		},
 		{ type: "path" },
 	]) {
 		const incomplete = page("1", "Unclear");
