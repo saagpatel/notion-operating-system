@@ -115,9 +115,9 @@ The built CLI smoke runs in a synthetic workspace and ignores inherited Notion
 credentials and profile overrides. No Notion configuration or live publish is
 required. `npm run verify:fresh-clone` copies the workspace into a
 temporary clone, installs dependencies, runs the build and `npm run verify`, and checks the
-expected no-token doctor failure. CI shares the work between two jobs on Ubuntu with
-the Node version in `.node-version`: one runs `npm run check:source` (lint, format,
-typecheck, tests), the other runs the rest from a fresh clone.
+expected no-token doctor failure. CI runs `make check` and the fresh clone
+check on Ubuntu with the Node version in `.node-version`. There the fresh clone check leaves
+out the typecheck, the tests and the mutation check, because `make check` runs them beside it.
 
 If you are touching package metadata, install posture, or release automation, also run:
 

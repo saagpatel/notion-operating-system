@@ -13,8 +13,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
-# main requires all three jobs. The last two share the work of `make check`: `quality-gates` runs
-# `check:source`, and `fresh-clone-verify` runs `verify:package`, both named in package.json.
+# main requires all three jobs. `quality-gates` runs every check. `fresh-clone-verify` repeats only what
+# a fresh clone can break: install, build, the three install smokes and the doctor.
 jobs:
   workflow-lint:
     runs-on: ubuntu-latest
@@ -50,8 +50,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run lint, format check, typecheck and tests
-        run: npm run check:source
+      - name: Run aggregate checks
+        run: make check
 
       - name: Collect npm audit report
         run: |
