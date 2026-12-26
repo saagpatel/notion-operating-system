@@ -34,11 +34,28 @@ export function projectPath(value: string): string {
 	return relative;
 }
 
+// The ordinary reader trims the flattened title. Recover its exact
+// spelling from a complete property without aliasing padded names.
+function exactPage(page: DataSourcePageRef): DataSourcePageRef {
+	for (const cell of Object.values(page.properties)) {
+		if (cell?.type !== "title" || !Array.isArray(cell.title)) continue;
+		const raw = cell.title.map((item) => item?.plain_text ?? "").join("");
+		if (raw !== page.title && raw.trim() === page.title)
+			return { ...page, title: raw };
+	}
+	return page;
+}
 // A partial title may veto possible namesakes, never authorize a match.
 function partialTitle(page: DataSourcePageRef): string | undefined {
 	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title") continue;
-		if (!Array.isArray(cell.title)) return "";
+		if (
+			!Array.isArray(cell.title) ||
+			"unsupported" in cell ||
+			"incomplete" in cell ||
+			(cell.has_more !== undefined && typeof cell.has_more !== "boolean")
+		)
+			return "";
 		let prefix = "";
 		for (const fragment of cell.title) {
 			if (typeof fragment?.plain_text !== "string") return prefix;
@@ -79,6 +96,7 @@ function selectorText(
 	};
 }
 export function pageIdentity(page: DataSourcePageRef): Identity | undefined {
+	page = exactPage(page);
 	if (partialTitle(page) !== undefined) return undefined;
 	const key = selectorText(page, "Project Key"),
 		local = selectorText(page, "Local Path");
@@ -178,6 +196,7 @@ export function joinProjectPages<T>(
 	pages: DataSourcePageRef[],
 	lookup: (identity: Identity) => Match<T>,
 ): Match<T>[] {
+	pages = pages.map(exactPage);
 	const keys = new Map<string, Set<DataSourcePageRef>>();
 	const paths = new Map<string, Set<DataSourcePageRef>>();
 	function reserve(index: typeof keys, key: string, page: DataSourcePageRef) {
