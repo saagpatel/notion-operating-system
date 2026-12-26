@@ -1,0 +1,36 @@
+export function marked(value: unknown) {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		("incomplete" in value || "unsupported" in value)
+	);
+}
+export function incompleteEnvelope(value: unknown) {
+	if (typeof value !== "object" || value === null || marked(value)) return true;
+	const status = (
+		value as { request_status?: { type?: string; incomplete_reason?: unknown } }
+	).request_status;
+	return (
+		status !== undefined &&
+		(marked(status) ||
+			status?.type !== "complete" ||
+			status.incomplete_reason != null)
+	);
+}
+
+export function markedPayload(value: unknown): boolean {
+	return (
+		(typeof value === "object" &&
+			value !== null &&
+			incompleteEnvelope(value)) ||
+		(value !== null &&
+			typeof value === "object" &&
+			Object.values(value).some(markedPayload))
+	);
+}
+export function markers(value: object) {
+	return {
+		...("unsupported" in value ? { unsupported: true } : {}),
+		...("incomplete" in value ? { incomplete: true } : {}),
+	};
+}
