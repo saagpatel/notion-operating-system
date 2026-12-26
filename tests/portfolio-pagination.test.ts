@@ -340,40 +340,41 @@ test("rejects unexplained suffixes and missing references before the cap", async
 	}
 });
 test("compares ordered selector references across paginated scans", async () => {
-	for (const name of ["Local Path", "Project Key"]) {
-		const request = vi.fn();
-		for (const id of ["1", "2"]) {
-			const page = {
-				id: "3".repeat(32),
-				properties: {
-					Name: { type: "title", title: [{ plain_text: "Alpha" }] },
-					[name]: {
-						type: "rich_text",
-						rich_text: [
-							{
-								type: "mention",
-								plain_text: "same",
-								mention: { type: "page", page: { id: id.repeat(32) } },
-							},
-						],
+	for (const target of ["database", "user", "page"])
+		for (const name of ["Local Path", "Project Key"]) {
+			const request = vi.fn();
+			for (const id of ["1", "2"]) {
+				const page = {
+					id: "3".repeat(32),
+					properties: {
+						Name: { type: "title", title: [{ plain_text: "Alpha" }] },
+						[name]: {
+							type: "rich_text",
+							rich_text: [
+								{
+									type: "mention",
+									plain_text: "same",
+									mention: { type: target, [target]: { id: id.repeat(32) } },
+								},
+							],
+						},
 					},
-				},
-			};
-			request
-				.mockResolvedValueOnce({
-					results: [],
-					has_more: true,
-					next_cursor: "next",
-				})
-				.mockResolvedValueOnce({ results: [page], has_more: false });
+				};
+				request
+					.mockResolvedValueOnce({
+						results: [],
+						has_more: true,
+						next_cursor: "next",
+					})
+					.mockResolvedValueOnce({ results: [page], has_more: false });
+			}
+			await expect(
+				fetchAllPages(
+					{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+					"source",
+					"Name",
+					{ exactProjectIdentity: true },
+				),
+			).rejects.toThrow(/inventory changed/);
 		}
-		await expect(
-			fetchAllPages(
-				{ request } as unknown as Parameters<typeof fetchAllPages>[0],
-				"source",
-				"Name",
-				{ exactProjectIdentity: true },
-			),
-		).rejects.toThrow(/inventory changed/);
-	}
 });

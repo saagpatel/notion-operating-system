@@ -19,12 +19,22 @@ export interface NotionPageProperty {
 	title?: Array<{
 		plain_text?: string;
 		type?: string;
-		mention?: { type?: string; user?: { id?: string }; page?: { id?: string } };
+		mention?: {
+			type?: string;
+			user?: { id?: string };
+			page?: { id?: string };
+			database?: { id?: string };
+		};
 	}>;
 	rich_text?: Array<{
 		plain_text?: string;
 		type?: string;
-		mention?: { type?: string; user?: { id?: string }; page?: { id?: string } };
+		mention?: {
+			type?: string;
+			user?: { id?: string };
+			page?: { id?: string };
+			database?: { id?: string };
+		};
 	}>;
 	select?: { name?: string | null } | null;
 	status?: { name?: string | null } | null;
@@ -339,6 +349,17 @@ export async function fetchAllPages(
 						title.title.some((item) => typeof item?.plain_text !== "string"))
 				)
 					throw new Error("Unreadable project identity");
+				if (options.exactProjectIdentity)
+					for (const name of ["Local Path", "Project Key"] as const)
+						selectorEvidence(
+							{
+								properties: page.properties as Record<
+									string,
+									NotionPageProperty
+								>,
+							},
+							name,
+						);
 				if (options.exactProjectIdentity && !verified)
 					verified = verifiedTitle(title!.title!);
 				pages.push({
@@ -671,6 +692,11 @@ function selectorEvidence(
 	name: "Project Key" | "Local Path",
 ) {
 	const cell = page.properties[name];
+	if (Array.isArray(cell?.rich_text))
+		for (const item of cell.rich_text) {
+			if (item?.type === "mention" && !mentionTarget(item))
+				throw new Error("Unverifiable selector reference");
+		}
 	return [
 		selectorText(page, name),
 		cell?.type,
@@ -715,10 +741,16 @@ function titleEvidence(input: unknown) {
 }
 
 function mentionTarget(item: {
-	mention?: { type?: string; user?: { id?: string }; page?: { id?: string } };
+	mention?: {
+		type?: string;
+		user?: { id?: string };
+		page?: { id?: string };
+		database?: { id?: string };
+	};
 }) {
 	const m = item.mention;
-	if (m?.type !== "user" && m?.type !== "page") return undefined;
+	if (m?.type !== "user" && m?.type !== "page" && m?.type !== "database")
+		return undefined;
 	const id = m[m.type]?.id;
 	return id === undefined ? undefined : normalizeNotionId(id);
 }
@@ -731,7 +763,7 @@ function verifiedTitle(fragments: NonNullable<NotionPageProperty["title"]>) {
 		)
 			throw new Error("Invalid project title fragment");
 		const target = mentionTarget(item);
-		if (cappedReference(item) && !target)
+		if ((cappedReference(item) || item.mention?.type === "database") && !target)
 			throw new Error("Missing project title reference target");
 		return [item.type, item.mention?.type, target, item.plain_text];
 	});
