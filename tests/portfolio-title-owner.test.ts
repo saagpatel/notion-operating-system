@@ -85,6 +85,7 @@ test("a competing title disputes the keyed match in both property orders", () =>
 		title: page.title,
 		id: "b".repeat(32),
 		properties: {
+			Name: { type: "title", title: [{ plain_text: page.title }] },
 			"Project Key": { type: "rich_text", rich_text: [{ plain_text: "key" }] },
 		},
 	};
@@ -135,6 +136,7 @@ test("an unrelated registered cell cannot supply a key in either order", () => {
 			title: page.title,
 			id: "c".repeat(32),
 			properties: {
+				Name: { type: "title", title: [{ plain_text: page.title }] },
 				"Project Key": {
 					type: "rich_text",
 					rich_text: [{ plain_text: "other" }],
@@ -170,6 +172,7 @@ test("a title ID under either selector cannot disambiguate a namesake", () => {
 		title: page.title,
 		id: "c".repeat(32),
 		properties: {
+			Name: { type: "title", title: [{ plain_text: page.title }] },
 			"Project Key": {
 				type: "rich_text",
 				rich_text: [{ plain_text: "other" }],
