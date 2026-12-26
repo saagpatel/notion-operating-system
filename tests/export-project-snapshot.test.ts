@@ -610,3 +610,31 @@ test("watermark uses valid source instants with complete fractional precision", 
 		).toHaveLength(2);
 	}
 });
+
+test("equal watermark instants keep a stable spelling without rewriting source rows", async () => {
+	const config = await loadLocalPortfolioControlTowerConfig(
+		"./config/local-portfolio-control-tower.json",
+	);
+	const preferred = "2026-01-01T00:00:00.1Z";
+	const rows = [preferred, "2025-12-31T23:00:00.100-01:00"].map(
+		(lastEditedTime, i) => ({
+			lastEditedTime,
+			title: String(i),
+			id: String(i),
+			url: "",
+			properties: {},
+		}),
+	);
+	for (const pages of [rows, [...rows].reverse()]) {
+		const snapshot = buildProjectSnapshot({
+			pages,
+			dataSourceId: "source",
+			today: "2026-01-01",
+			config,
+		});
+		expect(snapshot.source.watermark).toBe(preferred);
+		expect(snapshot.projects.map((p) => p.source_last_edited_at)).toEqual(
+			pages.map((p) => p.lastEditedTime),
+		);
+	}
+});
