@@ -386,6 +386,11 @@ export async function fetchAllPages(
 					options.snapshotOnly && anonymousRow
 						? structuredClone({
 								...raw,
+								...Object.fromEntries(
+									Object.entries(raw)
+										.filter(([key]) => key === "cover" || key === "icon")
+										.map(([key, v]) => [key, stableAttachment(v)]),
+								),
 								properties: Object.fromEntries(
 									Object.entries(raw.properties ?? {}).map(([name, cell]) => [
 										name,
@@ -982,33 +987,54 @@ function snapshotCell(cell: unknown): unknown {
 		return cell;
 	return {
 		...cell,
-		files: cell.files.map((entry: unknown) => {
-			if (
-				!entry ||
-				typeof entry !== "object" ||
-				!("file" in entry) ||
-				!entry.file ||
-				typeof entry.file !== "object" ||
-				Array.isArray(entry.file)
-			)
-				return entry;
-			const file: Record<string, unknown> = { ...entry.file };
-			if (typeof file.url !== "string" || !URL.canParse(file.url)) return entry;
-			const url = new URL(file.url);
-			if (url.protocol !== "https:" || url.pathname === "/") return entry;
-			for (const key of [...url.searchParams.keys()]) {
-				if (
-					/^(?:X-Amz-(?:Algorithm|Credential|Date|Expires|Security-Token|Signature|SignedHeaders)|Signature|Expires|Key-Pair-Id|Policy)$/i.test(
-						key,
-					)
-				)
-					url.searchParams.delete(key);
-			}
-			file.url = url.href;
-			delete file.expiry_time;
-			return { ...entry, file };
-		}),
+		files: cell.files.map(stableAttachment),
 	};
+}
+
+function stableAttachment(entry: unknown) {
+	if (
+		!entry ||
+		typeof entry !== "object" ||
+		!("file" in entry) ||
+		!entry.file ||
+		typeof entry.file !== "object" ||
+		Array.isArray(entry.file)
+	)
+		return entry;
+	const file: Record<string, unknown> = { ...entry.file };
+	if (typeof file.url !== "string" || !URL.canParse(file.url)) return entry;
+	const url = new URL(file.url);
+	if (url.protocol !== "https:" || url.pathname === "/") return entry;
+	// Only canonical S3 presigned objects. Keep all parameters on other URLs.
+	if (
+		!/(^|\.)s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(url.hostname) ||
+		url.username ||
+		url.password ||
+		url.port
+	)
+		return entry;
+	const signed = [
+		"Algorithm",
+		"Credential",
+		"Date",
+		"Expires",
+		"SignedHeaders",
+		"Signature",
+		"Security-Token",
+	].map((name) => "X-Amz-" + name);
+	const q = url.searchParams;
+	if (
+		signed.some(
+			(name, i) => q.getAll(name).length > 1 || (i < 6 && !q.get(name)),
+		) ||
+		q.get("X-Amz-Algorithm") !== "AWS4-HMAC-SHA256" ||
+		!/^[a-f0-9]{64}$/.test(q.get("X-Amz-Signature") ?? "")
+	)
+		return entry;
+	for (const key of signed) q.delete(key);
+	file.url = url.href;
+	delete file.expiry_time;
+	return { ...entry, file };
 }
 
 function snapshotRevision(value: unknown): boolean {

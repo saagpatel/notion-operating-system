@@ -2312,7 +2312,10 @@ test("snapshot identifies hosted objects across signature rotation and keeps mal
 				name: "same",
 				file: {
 					url:
-						"https://example.invalid/" + path + "?X-Amz-Signature=" + signature,
+						"https://fixture.s3.amazonaws.com/" +
+						path +
+						"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=fixture&X-Amz-Date=20260101T000000Z&X-Amz-Expires=60&X-Amz-SignedHeaders=host&X-Amz-Signature=" +
+						(signature === "old" ? "a" : "b").repeat(64),
 					expiry_time: signature,
 				},
 			},
@@ -2342,16 +2345,19 @@ test("snapshot identifies hosted objects across signature rotation and keeps mal
 				"Project Key": cell,
 			},
 		});
-		const read = (a: unknown, b: unknown) => {
+		const read = (a: unknown, b: unknown, field?: string) => {
+			const wrap = (v: unknown) =>
+				field ? { ...page(undefined), [field]: v } : page(v);
+
 			const request = vi
 				.fn()
 				.mockResolvedValueOnce({
-					results: [page(a)],
+					results: [wrap(a)],
 					has_more: true,
 					next_cursor: "next",
 				})
 				.mockResolvedValueOnce({ results: [], has_more: false })
-				.mockResolvedValueOnce({ results: [page(b)], has_more: false });
+				.mockResolvedValueOnce({ results: [wrap(b)], has_more: false });
 			return fetchProjectInventory(
 				{ request } as unknown as Parameters<typeof fetchProjectInventory>[0],
 				projectSchema.id,
@@ -2361,6 +2367,28 @@ test("snapshot identifies hosted objects across signature rotation and keeps mal
 				"snapshot",
 			);
 		};
+		if (!id)
+			for (const field of ["cover", "icon"]) {
+				const attachment = (path: string, sig: string) => ({
+					type: "file",
+					...file(path, sig).files[0],
+				});
+				await expect(
+					read(attachment("one", "old"), attachment("one", "new"), field),
+				).resolves.toHaveLength(1);
+				await expect(
+					read(attachment("one", "old"), attachment("two", "new"), field),
+				).rejects.toThrow(/changed during pagination/);
+			}
+		const policy = (v: string) => ({
+			type: "files",
+			files: [
+				{ file: { url: "https://example.invalid/download?policy=" + v } },
+			],
+		});
+		await expect(read(policy("alpha"), policy("beta"))).rejects.toThrow(
+			/changed during pagination/,
+		);
 		await expect(
 			read(file("one", "old"), file("one", "new")),
 		).resolves.toHaveLength(1);
