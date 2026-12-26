@@ -758,6 +758,13 @@ export async function fetchAllPages(
 					)
 				)
 					throw new Error("Unverified snapshot count relation");
+				if (
+					rollup &&
+					!sessions?.has_more &&
+					rollup.rollup?.type === "number" &&
+					rollup.rollup.number !== ids?.length
+				)
+					throw new Error("Contradictory snapshot count");
 				const needsCount =
 					rollup &&
 					(sessions?.has_more || ids?.length !== rollup.rollup?.number);
@@ -1174,14 +1181,22 @@ const snapshotColumns = {
 	"Biggest Blocker": "rich_text",
 };
 export function snapshotRecord(page: DataSourcePageRef) {
-	const properties = Object.fromEntries(
-		Object.entries(page.properties).filter(([name]) =>
-			Object.hasOwn(snapshotColumns, name),
-		),
-	);
 	return {
-		...toControlTowerProjectRecord({ ...page, properties }),
+		id: page.id,
+		url: page.url,
+		title: page.title,
 		titleComplete: !page.titlePartial,
+		currentState: selectValue(page.properties["Current State"]),
+		portfolioCall: selectValue(page.properties["Portfolio Call"]),
+		needsReview: checkboxValue(page.properties["Needs Review"]),
+		biggestBlocker: textValue(page.properties["Biggest Blocker"]),
+		lastActive: dateValue(page.properties["Last Active"]),
+		lastBuildSessionDate: dateValue(page.properties["Last Build Session Date"]),
+		buildSessionCount: rollupCountValue(page.properties["Build Session Count"]),
+		setupFriction: selectValue(page.properties["Setup Friction"]),
+		runsLocally: selectValue(page.properties["Runs Locally"]),
+		shipReadiness: selectValue(page.properties["Ship Readiness"]),
+		category: selectValue(page.properties.Category),
 	};
 }
 export function toControlTowerProjectRecord(

@@ -604,6 +604,34 @@ test("unread selector status cannot authorize a match or hide a changed payload"
 			},
 		},
 	});
+	const mixed = (name: string) => {
+		const item = row("unused");
+		return {
+			...item,
+			properties: {
+				...item.properties,
+				"Project Key": {
+					id: "Project Key",
+					type: "rich_text",
+					rich_text: [],
+					select: { name },
+				},
+			},
+		};
+	};
+	for (const next of ["first", "second"]) {
+		request
+			.mockResolvedValueOnce({
+				results: [mixed("first")],
+				has_more: true,
+				next_cursor: "more",
+			})
+			.mockResolvedValueOnce({ results: [], has_more: false })
+			.mockResolvedValueOnce({ results: [mixed(next)], has_more: false });
+		if (next === "first")
+			expect(pageIdentity((await read())[0]!)).toBeUndefined();
+		else await expect(read()).rejects.toThrow(/changed during pagination/);
+	}
 	const dated = (end: string) => {
 		const page = row("same");
 		return {
@@ -807,12 +835,60 @@ test("receipt binds the build log and verifies the full session set and blocker"
 		],
 		has_more: false,
 	});
+	const mismatch = {
+		...properties,
+		"Build Sessions": {
+			...baseFields["Build Sessions"],
+			relation: [{ id: members[0] }],
+		},
+		"Build Session Count": baseFields["Build Session Count"],
+	};
+	const retrieveRollupCount = vi.fn().mockResolvedValueOnce(1);
+	const refresh = vi
+		.fn()
+		.mockResolvedValue({
+			...(await client.retrievePageState(id)),
+			properties: mismatch,
+		});
+	const original = client.retrievePageState;
+	Object.assign(client, { retrieveRollupCount, retrievePageState: refresh });
+	queryDataSourcePages.mockResolvedValueOnce({
+		results: [
+			{
+				id,
+				in_trash: false,
+				last_edited_time: revision,
+				parent: { data_source_id: projectSchema.id },
+				properties: mismatch,
+			},
+		],
+		has_more: false,
+	});
+	await expect(read()).rejects.toThrow(/Contradictory snapshot count/);
+	expect(retrieveRollupCount).not.toHaveBeenCalled();
+	expect(refresh).not.toHaveBeenCalled();
+	Object.assign(client, {
+		retrieveRollupCount: async () => 26,
+		retrievePageState: original,
+	});
 	retrieveSessionIds.mockResolvedValue(members);
 	url = "https://example.invalid/other";
 	await expect(read()).rejects.toThrow(/changed during title hydration/);
 	url = "";
 	const row = snapshotPages(await read(), projectSchema.id, buildLogId)
 		.pages[0]!;
+	expect(
+		snapshotRecord({
+			...row,
+			properties: {
+				...row.properties,
+				"Related Research Count": {
+					type: "rollup",
+					rollup: { type: "number", number: 7 },
+				},
+			},
+		}),
+	).not.toHaveProperty("relatedResearchCount");
 	expect(snapshotRecord(row)).toMatchObject({
 		buildSessionCount: 26,
 		biggestBlocker: "beforeafter",
