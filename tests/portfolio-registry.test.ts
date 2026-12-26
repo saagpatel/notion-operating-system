@@ -120,11 +120,50 @@ test("dataset publishes separate registry values for namesakes in both input ord
 		const book = createWorkbook();
 		book.addWorksheet("Projects").addRows([["Project Name", "Status"]]);
 		await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
+		const { planRegistryBackfill } =
+			await import("../src/portfolio-audit/registry-backfill.js");
 		const pair = [row(left, "Twin", "active"), row(right, "Twin", "stale")];
+		pair[1]!.declared.tool_provenance = "terminal";
+		pair[1]!.derived.context_quality = "standard";
 		for (const projects of [pair, [...pair].reverse()]) {
 			await writeFile(file, JSON.stringify({ projects }));
 			const dataset = await buildProjectIntelligenceDataset();
 			expect(dataset.projects).toHaveLength(2);
+			const page = (id: string, path: string) => ({
+				id,
+				url: "",
+				title: "Twin",
+				properties: {
+					"Local Path": {
+						type: "rich_text",
+						rich_text: [{ plain_text: path }],
+					},
+					"Primary Tool": { type: "select", select: null },
+					"Context Quality": { type: "select", select: null },
+				},
+			});
+			const pages = [page("a", left), page("b", right)];
+			for (const order of [pages, [...pages].reverse()]) {
+				const plans = planRegistryBackfill(order, dataset);
+				expect(
+					Object.fromEntries(plans.map((p) => [p?.pageId, p?.properties])),
+				).toEqual({
+					a: {
+						"Primary Tool": { select: { name: "editor" } },
+						"Context Quality": { select: { name: "full" } },
+					},
+					b: {
+						"Primary Tool": { select: { name: "terminal" } },
+						"Context Quality": { select: { name: "standard" } },
+					},
+				});
+			}
+			expect(
+				planRegistryBackfill(
+					[page("a", left), page("b", left), page("c", "")],
+					dataset,
+				),
+			).toEqual([undefined, undefined, undefined]);
 			expect(
 				Object.fromEntries(
 					dataset.projects.map((p) => [p.relativePath, p.registryStatus]),

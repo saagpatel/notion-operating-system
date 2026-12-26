@@ -1,3 +1,4 @@
+import { planRegistryBackfill } from "../../portfolio-audit/registry-backfill.js";
 import "../../config/load-default-env.js";
 
 import { isDirectExecution } from "../../cli/legacy.js";
@@ -185,7 +186,7 @@ async function main(): Promise<void> {
 	const workspaceIds = await WorkspaceIds.load();
 
 	const [
-		{ projects: intelligenceProjects },
+		dataset,
 		pages,
 		buildPages,
 		researchPages,
@@ -198,7 +199,9 @@ async function main(): Promise<void> {
 		eventPages,
 	] = await Promise.all([
 		buildProjectIntelligenceDataset(),
-		fetchAllPages(sdk, workspaceIds.getDataSource("localProjects"), "Name"),
+		fetchAllPages(sdk, workspaceIds.getDataSource("localProjects"), "Name", {
+			exactProjectIdentity: true,
+		}),
 		fetchAllPages(sdk, config.relatedDataSources.buildLogId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.researchId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.skillsId, "Title"),
@@ -222,11 +225,7 @@ async function main(): Promise<void> {
 			: Promise.resolve([]),
 	]);
 
-	const intelligenceByKey = new Map(
-		intelligenceProjects.map(
-			(project) => [normalizeKey(project.projectName), project] as const,
-		),
-	);
+	const matches = planRegistryBackfill(pages, dataset);
 	const buildSessions = buildPages.map((page) => toBuildSessionRecord(page));
 	const research = researchPages.map((page) => toResearchLibraryRecord(page));
 	const skills = skillPages.map((page) => toSkillLibraryRecord(page));
@@ -242,9 +241,11 @@ async function main(): Promise<void> {
 	const plans: FieldPlan[] = [];
 	const failures: Array<{ title: string; error: string }> = [];
 
-	for (const page of pages) {
+	for (const [i, page] of pages.entries()) {
+		const match = matches[i];
+		if (!match) continue;
+		const intelligence = match.row;
 		const live = readLiveProjectSnapshot(page);
-		const intelligence = intelligenceByKey.get(normalizeKey(page.title));
 		const project = toIntelligenceProjectRecord(page);
 		const summary = buildExternalSignalSummary({
 			project,
@@ -284,6 +285,7 @@ async function main(): Promise<void> {
 		});
 		const plan = buildFieldPlan(
 			page,
+			match.properties,
 			live,
 			intelligence,
 			flags.today,
@@ -323,6 +325,7 @@ async function main(): Promise<void> {
 		ok: true,
 		live: flags.live,
 		scannedProjects: pages.length,
+		withheldIdentity: matches.filter((m) => !m).length,
 		projectsNeedingUpdates: plans.length,
 		fieldCounts: Object.fromEntries(
 			[...fieldCounts.entries()].sort((left, right) => right[1] - left[1]),
@@ -340,6 +343,7 @@ async function main(): Promise<void> {
 
 function buildFieldPlan(
 	page: DataSourcePageRef,
+	registryProperties: Record<string, unknown>,
 	live: LiveProjectSnapshot,
 	intelligence: ProjectIntelligenceRow | undefined,
 	today: string,
@@ -627,20 +631,8 @@ function buildFieldPlan(
 		live.effortToShip,
 		intelligence?.effortToShip || "Unknown",
 	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Primary Tool",
-		live.primaryTool,
-		intelligence?.primaryTool || "codex",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Context Quality",
-		live.contextQuality,
-		intelligence?.contextQuality || "standard",
-	);
+	Object.assign(properties, registryProperties);
+	updatedFields.push(...Object.keys(registryProperties));
 	fillSelect(
 		properties,
 		updatedFields,
@@ -1420,15 +1412,6 @@ function trimTrailingPeriod(value: string): string {
 
 function uniqueStrings(values: string[]): string[] {
 	return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
-}
-
-function normalizeKey(value: string): string {
-	return value
-		.toLowerCase()
-		.replace(/&/g, "and")
-		.replace(/\(.*?\)/g, "")
-		.replace(/[_-]+/g, " ")
-		.replace(/[^a-z0-9]+/g, "");
 }
 
 function humanizeTitle(value: string): string {

@@ -218,6 +218,7 @@ interface ParsedSources {
 
 export async function buildProjectIntelligenceDataset(): Promise<{
 	projects: ProjectIntelligenceRow[];
+	lookupTruth: TruthIndex["lookup"];
 	scope: ScopeReconciliation;
 }> {
 	const [inventory, discoveredAll, sources] = await Promise.all([
@@ -263,6 +264,7 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 	});
 
 	return {
+		lookupTruth: sources.truth.lookup,
 		projects: projects.sort((left, right) =>
 			left.projectName.localeCompare(right.projectName),
 		),
