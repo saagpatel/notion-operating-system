@@ -1,4 +1,5 @@
 import {
+	exclusiveRollupPayload,
 	propertyKey,
 	incompleteStatus,
 	incompleteEnvelope,
@@ -323,6 +324,7 @@ export async function fetchAllPages(
 		const expected = schema?.properties[name];
 		return (
 			!!expected &&
+			!markedPayload(expected) &&
 			expected.type === cell?.type &&
 			typeof expected.id === "string" &&
 			!!expected.id.trim() &&
@@ -335,9 +337,8 @@ export async function fetchAllPages(
 	if (options.snapshotOnly) {
 		if (incompleteEnvelope(schema))
 			throw new Error("Incomplete project schema");
-		for (const field of [titlePropertyName, "Project Key", "Local Path"])
-			if (markedPayload(schema?.properties[field]))
-				throw new Error("Incomplete snapshot identity column");
+		if (markedPayload(schema?.properties[titlePropertyName]))
+			throw new Error("Incomplete snapshot identity column");
 		for (const [name, type] of Object.entries(snapshotColumns)) {
 			const column = schema?.properties[name];
 			if (
@@ -430,10 +431,7 @@ export async function fetchAllPages(
 				"unsupported" in cell ||
 				result?.function !== "count" ||
 				incompleteStatus(result) ||
-				Object.keys(result).some(
-					(key) =>
-						!["type", "function", "request_status", result.type].includes(key),
-				) ||
+				!exclusiveRollupPayload(result) ||
 				"unsupported" in result ||
 				(!(result.type === "incomplete" && !("number" in result)) &&
 					(result.type !== "number" ||
@@ -546,10 +544,10 @@ export async function fetchAllPages(
 				current.titlePropertyName !== titlePropertyName) ||
 			!isDeepStrictEqual(schemaEvidence(schema), schemaEvidence(current)) ||
 			(initialSchema !== undefined &&
-				!isDeepStrictEqual(initialSchema, current))
+				!isDeepStrictEqual(initialSchema, schemaEvidence(current)))
 		)
 			throw new Error("Project schema changed during snapshot");
-		initialSchema = structuredClone(current);
+		initialSchema = structuredClone(schemaEvidence(current));
 	}
 	await checkSchema();
 	const first = await enumerate();
@@ -950,8 +948,8 @@ export async function fetchAllPages(
 								snapshotValues(refreshed.properties),
 							) ||
 							!isDeepStrictEqual(
-								rollup,
-								refreshed.properties["Build Session Count"],
+								countEvidence(rollup),
+								countEvidence(refreshed.properties["Build Session Count"]),
 							) ||
 							!isDeepStrictEqual(
 								projected(page.properties),
@@ -1122,7 +1120,7 @@ export async function fetchAllPages(
 						original,
 						originalSelectors,
 						fullSessions?.slice().sort() ?? ids,
-						rollup,
+						countEvidence(rollup),
 						blockerEvidence(blocker),
 						fullBlocker && verifiedTitle(fullBlocker),
 						options.snapshotOnly
@@ -1235,6 +1233,10 @@ export async function hydrateCompleteRelationProperties(
 	);
 }
 
+function countEvidence(value: unknown) {
+	const cell = value as NotionPageProperty | undefined;
+	return cell && { ...cell, id: propertyKey(cell.id) };
+}
 function snapshotValues(properties: unknown) {
 	const fields = properties as Record<string, NotionPageProperty>;
 	return Object.entries(snapshotColumns)
@@ -1536,7 +1538,7 @@ function selectorEvidence(
 	return [
 		inlineSelector(page, name),
 		cell?.type,
-		cell?.id,
+		propertyKey(cell?.id),
 		cell?.has_more,
 		Array.isArray(cell?.rich_text)
 			? cell.rich_text.map(
@@ -1578,7 +1580,7 @@ function titleEvidence(input: unknown) {
 		throw new Error("Inconsistent project title reference target");
 	}
 	return [
-		cell.id,
+		propertyKey(cell.id),
 		cell.has_more,
 		cell.title.map((item) => [
 			item.type ?? "text",

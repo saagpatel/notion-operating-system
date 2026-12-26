@@ -9,7 +9,7 @@ const baseFields = {
 	},
 	"Build Session Count": {
 		type: "rollup",
-		id: "field-0",
+		id: "A%3AC",
 		rollup: { type: "number", number: 0, function: "count" },
 	},
 	"Needs Review": { type: "checkbox", id: "field-1", checkbox: false },
@@ -34,7 +34,7 @@ const projectSchema = {
 			relation: { data_source_id: buildLogId },
 		},
 		"Build Session Count": {
-			id: "field-0",
+			id: "A%3AC",
 			type: "rollup",
 			rollup: { relation_property_id: "sessions", function: "count" },
 		},
@@ -967,6 +967,22 @@ test("receipt binds the build log and verifies the full session set and blocker"
 		}),
 	});
 	await expect(read()).rejects.toThrow(/snapshot field/);
+	for (const spelling of ["A:C", "other"]) {
+		Object.assign(client, {
+			retrievePageState: async () => ({
+				...(await original(id)),
+				properties: {
+					...properties,
+					"Build Session Count": {
+						...properties["Build Session Count"],
+						id: spelling,
+					},
+				},
+			}),
+		});
+		if (spelling === "A:C") await expect(read()).resolves.toHaveLength(1);
+		else await expect(read()).rejects.toThrow(/snapshot count/);
+	}
 	Object.assign(client, { retrievePageState: original });
 	url = "https://example.invalid/other";
 	await expect(read()).rejects.toThrow(/changed during title hydration/);
@@ -1062,4 +1078,56 @@ test("schema bindings and duplicate detection use the property endpoint spelling
 	await expect(read()).rejects.toThrow(/count relation/);
 	schema.properties["Needs Review"].id = "A:B";
 	await expect(read()).rejects.toThrow(/duplicate project schema/);
+});
+
+test("unsupported selector schema remains opaque even if a row looks empty", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const { pageIdentity } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const schema = {
+		...projectSchema,
+		properties: {
+			...projectSchema.properties,
+			"Project Key": { id: "key", type: "unsupported" },
+		},
+	};
+	const query = vi.fn().mockResolvedValue({
+		has_more: false,
+		results: [
+			{
+				id: "a".repeat(32),
+				parent: { data_source_id: schema.id },
+				in_trash: false,
+				properties: {
+					...baseFields,
+					Name: {
+						type: "title",
+						id: "title",
+						title: [{ plain_text: "Unique" }],
+					},
+					"Project Key": { id: "key", type: "rich_text", rich_text: [] },
+				},
+			},
+		],
+	});
+	const client = direct(query, schema);
+	const read = () =>
+		fetchProjectInventory(
+			client,
+			schema.id,
+			"Name",
+			schema,
+			true,
+			"snapshot",
+			buildLogId,
+		);
+	expect(pageIdentity((await read())[0]!)).toBeUndefined();
+	Object.assign(client, {
+		retrieveDataSource: vi
+			.fn()
+			.mockResolvedValueOnce(schema)
+			.mockResolvedValueOnce(withColumns("Project Key")),
+	});
+	await expect(read()).rejects.toThrow(/schema changed/);
 });
