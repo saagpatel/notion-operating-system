@@ -451,7 +451,7 @@ test("only complete, independent claimant titles corroborate punctuation", async
 			"unknown",
 		);
 		expect(joinProjectPages([truncated, a], truth.lookup)[1]?.state).toBe(
-			path ? "matched" : "ambiguous",
+			"ambiguous",
 		);
 	}
 });

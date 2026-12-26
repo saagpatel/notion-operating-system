@@ -2036,6 +2036,13 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 		b = make("Active");
 	request.mockResolvedValueOnce({ results: [a], has_more: false });
 	await expect(read()).rejects.toThrow(/Missing project page id/);
+	request.mockResolvedValueOnce({ results: [], has_more: false });
+	const empty = await read("snapshot");
+	expect(snapshotPages(empty, projectSchema.id)).toEqual([]);
+	expect(() => snapshotPages(empty, "1".repeat(32))).toThrow(
+		/requested source/,
+	);
+	expect(() => snapshotPages([], projectSchema.id)).toThrow(/requested source/);
 	for (const id of [123, false]) {
 		request.mockResolvedValueOnce({ results: [{ ...a, id }], has_more: false });
 		await expect(read("snapshot")).rejects.toThrow(/Invalid project page id/);
