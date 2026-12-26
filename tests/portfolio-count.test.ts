@@ -622,3 +622,49 @@ test("canonical paths and target properties survive destination parsing", async 
 	expect(properties["Sessions"]?.relation?.data_source_id).toBe(id);
 	expect(properties["Count"]?.rollup?.rollup_property_id).toBe("title");
 });
+
+test("count results retain one source property across pages", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const requestJson = vi.fn();
+	Object.assign(client, { http: { requestJson } });
+	const number = (id: string) => ({ id, type: "number", number: 5 });
+	const response = (results: unknown[], next_cursor: string | null) => ({
+		results,
+		next_cursor,
+		has_more: !!next_cursor,
+		property_item: {
+			type: "rollup",
+			id: "count",
+			rollup: {
+				type: "number",
+				function: "count",
+				number: next_cursor ? 1 : 2,
+			},
+		},
+	});
+	for (const next of [
+		number("cost"),
+		number("hours%3Aworked"),
+		{
+			id: "hours:worked",
+			type: "formula",
+			formula: { type: "number", number: 5 },
+		},
+	]) {
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce(response([number("hours:worked")], "next"))
+			.mockResolvedValueOnce(response([next], null));
+		const read = client.retrieveRollupCount("page", "count");
+		if (next.id === "hours%3Aworked") await expect(read).resolves.toBe(2);
+		else await expect(read).rejects.toThrow(/Conflicting rollup source/);
+	}
+	requestJson
+		.mockReset()
+		.mockResolvedValueOnce(response([number("hours"), number("cost")], null));
+	await expect(client.retrieveRollupCount("page", "count")).rejects.toThrow(
+		/Conflicting rollup source/,
+	);
+});
