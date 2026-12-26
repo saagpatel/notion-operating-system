@@ -64,11 +64,26 @@ export function validReference(
 	fragment: NonNullable<NotionPageProperty["title"]>[number],
 ) {
 	const m = fragment.mention;
-	if (fragment.type !== "mention") return m === undefined;
+	if ("unsupported" in fragment || "incomplete" in fragment) return false;
+	if (fragment.type === "equation")
+		return (
+			m === undefined &&
+			typeof fragment.equation?.expression === "string" &&
+			Boolean(fragment.equation.expression.trim())
+		);
+	if (fragment.type === undefined || fragment.type === "text")
+		return (
+			m === undefined &&
+			fragment.equation === undefined &&
+			(fragment.text?.content === undefined ||
+				fragment.text.content === fragment.plain_text)
+		);
+	if (fragment.type !== "mention") return false;
 	if (!m?.type) return false;
 	switch (m.type) {
 		case "user":
 		case "page":
+		case "custom_emoji":
 		case "database": {
 			const id = m[m.type]?.id;
 			return (
@@ -77,6 +92,19 @@ export function validReference(
 					id,
 				)
 			);
+		}
+		case "link_mention":
+			return (
+				typeof m.link_mention?.href === "string" &&
+				Boolean(m.link_mention.href.trim())
+			);
+		case "template_mention": {
+			const t = m.template_mention;
+			return t?.type === "template_mention_user"
+				? t.template_mention_user === "me"
+				: t?.type === "template_mention_date" &&
+						(t.template_mention_date === "today" ||
+							t.template_mention_date === "now");
 		}
 		case "link_preview":
 			return (

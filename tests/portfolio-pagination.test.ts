@@ -704,3 +704,75 @@ test("contradictory link metadata cannot agree across scans", async () => {
 		),
 	).rejects.toThrow(/link/);
 });
+test("only supported inline fragments can supply exact labels and selectors", async () => {
+	const { selectorText } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const request = vi.fn();
+	const read = () =>
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"source",
+			"Name",
+			{ exactProjectIdentity: true, retainPartialSelectors: true },
+		);
+	const emoji = (id: string) => ({
+		type: "mention",
+		mention: { type: "custom_emoji", custom_emoji: { id } },
+		plain_text: "Alpha",
+	});
+	const page = (fragment: unknown) => ({
+		id: "3".repeat(32),
+		properties: {
+			Name: { type: "title", title: [fragment] },
+			"Project Key": { type: "rich_text", rich_text: [fragment] },
+		},
+	});
+	for (const fragment of [
+		{ type: "unsupported", plain_text: "Alpha" },
+		emoji("bad"),
+	]) {
+		request.mockResolvedValueOnce({
+			results: [page(fragment)],
+			has_more: false,
+		});
+		await expect(read()).rejects.toThrow();
+		request.mockResolvedValueOnce({
+			results: [
+				{
+					properties: {
+						...page(fragment).properties,
+						Name: { type: "title", title: [{ plain_text: "A" }] },
+					},
+					id: "3".repeat(32),
+				},
+			],
+			has_more: false,
+		});
+		expect(selectorText((await read())[0]!, "Project Key").complete).toBe(
+			false,
+		);
+	}
+	request.mockResolvedValueOnce({
+		results: [page(emoji("1".repeat(32)))],
+		has_more: false,
+	});
+	const [row] = await read();
+	expect(row?.title).toBe("Alpha");
+	expect(selectorText(row!, "Project Key")).toEqual({
+		text: "Alpha",
+		complete: true,
+	});
+	for (const id of ["1", "2"]) {
+		request
+			.mockResolvedValueOnce({
+				results: [],
+				has_more: true,
+				next_cursor: "next",
+			})
+			.mockResolvedValueOnce({
+				results: [page(emoji(id.repeat(32)))],
+				has_more: false,
+			});
+	}
+	await expect(read()).rejects.toThrow(/inventory changed/);
+});

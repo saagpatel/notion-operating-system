@@ -13,38 +13,34 @@ import type {
 	LocalPortfolioControlTowerConfig,
 } from "./local-portfolio-control-tower.js";
 
+interface IdentityFragment {
+	plain_text?: string;
+	href?: string | null;
+	text?: { content?: string; link?: { url?: string } | null };
+	equation?: { expression?: string };
+	type?: string;
+	mention?: {
+		type?: string;
+		user?: { id?: string };
+		page?: { id?: string };
+		database?: { id?: string };
+		custom_emoji?: { id?: string };
+		date?: { start?: string };
+		link_preview?: { url?: string };
+		link_mention?: { href?: string };
+		template_mention?: {
+			type?: string;
+			template_mention_date?: string;
+			template_mention_user?: string;
+		};
+	};
+}
 export interface NotionPageProperty {
 	id?: string;
 	type: string;
 	has_more?: boolean;
-	title?: Array<{
-		plain_text?: string;
-		href?: string | null;
-		text?: { link?: { url?: string } | null };
-		type?: string;
-		mention?: {
-			type?: string;
-			user?: { id?: string };
-			page?: { id?: string };
-			database?: { id?: string };
-			date?: { start?: string };
-			link_preview?: { url?: string };
-		};
-	}>;
-	rich_text?: Array<{
-		plain_text?: string;
-		href?: string | null;
-		text?: { link?: { url?: string } | null };
-		type?: string;
-		mention?: {
-			type?: string;
-			user?: { id?: string };
-			page?: { id?: string };
-			database?: { id?: string };
-			date?: { start?: string };
-			link_preview?: { url?: string };
-		};
-	}>;
+	title?: IdentityFragment[];
+	rich_text?: IdentityFragment[];
 	select?: { name?: string | null } | null;
 	status?: { name?: string | null } | null;
 	multi_select?: Array<{ name?: string }>;
@@ -341,7 +337,8 @@ export async function fetchAllPages(
 								(item.mention?.type === "user" ? "Anonymous" : "Untitled");
 						if (
 							!placeholder &&
-							(resolved.plain_text !== item.plain_text ||
+							(!validReference(item) ||
+								resolved.plain_text !== item.plain_text ||
 								(item.href ?? null) !== (resolved.href ?? null) ||
 								mentionTarget(resolved) !== mentionTarget(item))
 						)
@@ -787,32 +784,28 @@ function titleEvidence(input: unknown) {
 
 // ID references are projected to avoid comparing mutable display metadata.
 // Other reference kinds (including dates and previews) retain their full target.
-function mentionPayload(
-	item: NonNullable<NotionPageProperty["title"]>[number],
-) {
-	return cappedReference(item) || item.mention?.type === "database"
-		? undefined
-		: item.mention;
-}
-
-function mentionTarget(item: {
-	mention?: {
-		type?: string;
-		user?: { id?: string };
-		page?: { id?: string };
-		database?: { id?: string };
-		date?: { start?: string };
-		link_preview?: { url?: string };
-	};
-}) {
+function mentionPayload(item: IdentityFragment) {
+	if (item.type === "equation") return item.equation?.expression;
 	const m = item.mention;
+	if (m?.type === "date") return m.date;
+	if (m?.type === "template_mention") return m.template_mention;
+	return undefined;
+}
+function mentionTarget(item: IdentityFragment) {
+	const m = item.mention;
+	if (m?.type === "link_mention") return m.link_mention?.href;
 	if (m?.type === "link_preview") return m.link_preview?.url;
-	if (m?.type !== "user" && m?.type !== "page" && m?.type !== "database")
+	if (
+		m?.type !== "user" &&
+		m?.type !== "page" &&
+		m?.type !== "database" &&
+		m?.type !== "custom_emoji"
+	)
 		return undefined;
 	const id = m[m.type]?.id;
-	return id === undefined
-		? undefined
-		: normalizeNotionId(id.replaceAll("-", ""));
+	return typeof id === "string"
+		? id.replaceAll("-", "").toLowerCase()
+		: undefined;
 }
 
 function verifiedTitle(fragments: NonNullable<NotionPageProperty["title"]>) {
