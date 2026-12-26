@@ -606,7 +606,66 @@ test("export preserves pages and withholds disputed attention even with incomple
 				.build_session_count,
 		).toBe(37);
 		expect(aggregate).toHaveBeenCalledWith(many.id, "count");
+		const partial = counted({
+			type: "incomplete",
+			function: "count",
+			incomplete: {},
+		});
+		partial.properties["Build Sessions"] = sessions(25, true);
+		const { PageIdentityReader } = await vi.importActual<
+			typeof import("../src/notion/direct-notion-client.js")
+		>("../src/notion/direct-notion-client.js");
+		function fromEndpoint(first: number, final: number | null) {
+			const item = (n: number | null) => ({
+				id: "count",
+				type: "rollup",
+				rollup:
+					n === null
+						? { function: "count", type: "incomplete", incomplete: {} }
+						: { function: "count", type: "number", number: n },
+			});
+			const requestJson = vi
+				.fn()
+				.mockResolvedValueOnce({
+					results: [],
+					has_more: true,
+					next_cursor: "next",
+					property_item: item(first),
+				})
+				.mockResolvedValueOnce({
+					results: [],
+					has_more: false,
+					property_item: item(final),
+				});
+			query.mockResolvedValueOnce({ results: [partial], has_more: false });
+			aggregate.mockImplementationOnce(() =>
+				new PageIdentityReader({ requestJson }).retrieveRollupCount(
+					partial.id,
+					"count",
+				),
+			);
+		}
+		for (let i = 0; i < 2; i++) {
+			fromEndpoint(25, 39);
+			revision.mockResolvedValueOnce({
+				id: partial.id,
+				parentDataSourceId,
+				inTrash: false,
+				lastEditedTime: partial.last_edited_time,
+				properties: partial.properties,
+			});
+		}
+		await run();
 		const previousCount = await readFile(output);
+		expect(
+			JSON.parse(previousCount.toString()).projects[0].build_session_count,
+		).toBe(39);
+		fromEndpoint(25, null);
+		await expect(run()).rejects.toThrow(/Incomplete final count/);
+		expect(await readFile(output)).toEqual(previousCount);
+		fromEndpoint(50, 37);
+		await expect(run()).rejects.toThrow(/Decreasing rollup count/);
+		expect(await readFile(output)).toEqual(previousCount);
 		const overstated = counted({
 			type: "number",
 			number: 50,

@@ -666,6 +666,7 @@ export class PageIdentityReader {
 		pageId: string,
 		propertyId: string,
 	): Promise<number> {
+		let largest = 0;
 		const seen = new Set<string>();
 		let cursor: string | undefined;
 		const path =
@@ -708,6 +709,10 @@ export class PageIdentityReader {
 						response.request_status.incomplete_reason != null))
 			)
 				throw new Error("Unverified rollup response");
+			if (rollup.type === "number" && typeof rollup.number === "number") {
+				if (rollup.number < largest) throw new Error("Decreasing rollup count");
+				largest = rollup.number;
+			}
 			if (!response.has_more) {
 				if (
 					response.next_cursor != null ||

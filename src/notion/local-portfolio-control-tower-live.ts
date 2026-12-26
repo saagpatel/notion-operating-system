@@ -308,13 +308,18 @@ export async function fetchAllPages(
 				(cell.has_more !== undefined && cell.has_more !== false) ||
 				"incomplete" in cell ||
 				"unsupported" in cell ||
-				result?.type !== "number" ||
-				result.function !== "count" ||
-				"incomplete" in result ||
+				result?.function !== "count" ||
 				"unsupported" in result ||
-				typeof result.number !== "number" ||
-				!Number.isSafeInteger(result.number) ||
-				result.number < 0
+				(!(
+					name === "Build Session Count" &&
+					result.type === "incomplete" &&
+					!("number" in result)
+				) &&
+					(result.type !== "number" ||
+						"incomplete" in result ||
+						typeof result.number !== "number" ||
+						!Number.isSafeInteger(result.number) ||
+						result.number < 0))
 			)
 				throw new Error("Unverified snapshot count: " + name);
 		}
@@ -707,7 +712,7 @@ export async function fetchAllPages(
 						needsCount &&
 						(aggregate === undefined ||
 							!Number.isSafeInteger(aggregate) ||
-							aggregate < rollup.rollup!.number! ||
+							aggregate < (rollup.rollup?.number ?? 0) ||
 							!ids ||
 							(sessions?.has_more
 								? aggregate <= ids.length
@@ -740,11 +745,15 @@ export async function fetchAllPages(
 					if (
 						options.snapshotOnly &&
 						(!isDeepStrictEqual(
-							blockerEvidence(blocker),
-							blockerEvidence(
-								refreshed.properties["Biggest Blocker"] as NotionPageProperty,
-							),
+							rollup,
+							refreshed.properties["Build Session Count"],
 						) ||
+							!isDeepStrictEqual(
+								blockerEvidence(blocker),
+								blockerEvidence(
+									refreshed.properties["Biggest Blocker"] as NotionPageProperty,
+								),
+							) ||
 							!isDeepStrictEqual(
 								sessions,
 								refreshed.properties["Build Sessions"],
@@ -833,7 +842,11 @@ export async function fetchAllPages(
 							...page.properties,
 							"Build Session Count": {
 								...rollup!,
-								rollup: { ...rollup!.rollup!, number: aggregate },
+								rollup: {
+									type: "number",
+									function: "count",
+									number: aggregate,
+								},
 							},
 						};
 					if (fullBlocker)
