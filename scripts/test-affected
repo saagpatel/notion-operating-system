@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+
+import { realpathSync, statSync } from "node:fs";
+import { relative, resolve } from "node:path";
+
+const sourceFile = /^src\/(?:[\w-]+\/)*[\w.-]+\.ts$/;
+const testFile = /^tests\/[\w.-]+\.test\.ts$/;
+const npmFixtures = new Set([
+	"tests/package-surface.test.ts",
+	"tests/notion-runtime-generation-script.test.ts",
+	"tests/audit-report.test.ts",
+]);
+
+const usage = `Usage: scripts/test-affected src/notion/external-signal-sync.ts [tests/cli.test.ts ...]
+Run full Vitest files reached by imports or named explicitly.
+Source edits also run the static write gate.
+Use repo-relative paths to existing src/**/*.ts or tests/*.test.ts files.
+For npm integration, config, deleted files or dynamic lookups, run make check.`;
+
+function refuse(reason) {
+	console.error(reason + "\n" + usage);
+	process.exit(2);
+}
+
+function regularFile(path) {
+	return (
+		statSync(path, { throwIfNoEntry: false })?.isFile() &&
+		realpathSync(path) === resolve(path)
+	);
+}
+
+const paths = new Set(process.argv.slice(2));
+if (paths.size === 1 && paths.has("--help")) {
+	console.log(usage);
+	process.exit(0);
+}
+if (!paths.size) refuse("Provide at least one changed path.");
+process.chdir(resolve(import.meta.dirname, ".."));
+for (const path of paths) {
+	if (
+		(!sourceFile.test(path) && !testFile.test(path)) ||
+		path.endsWith(".d.ts") ||
+		!regularFile(path)
+	)
+		refuse("Unsupported, missing or linked path: " + path);
+}
+
+const { createVitest } = await import("vitest/node");
+const runner = await createVitest({
+	watch: false,
+	maxWorkers: 4,
+	allowOnly: false,
+});
+try {
+	const selected = new Set();
+	for (const path of paths) {
+		// Resolve each input separately so another match cannot hide a miss.
+		runner.config.related = [resolve(path)];
+		const specs = await runner.getRelevantTestSpecifications();
+		if (!specs.length)
+			throw new Error("No related tests for " + path + ". Run make check.");
+		for (const { moduleId } of specs) selected.add(moduleId);
+		// The write gate reads source files that Vitest cannot see as imports.
+		if (sourceFile.test(path))
+			selected.add(resolve("tests/write-gate.test.ts"));
+	}
+
+	for (const file of selected) {
+		const name = relative(".", file);
+		if (!regularFile(file)) throw new Error("Missing or linked test: " + name);
+		if (npmFixtures.has(name))
+			throw new Error(name + " uses npm fixtures. Run make check.");
+	}
+
+	runner.config.related = undefined;
+	const { testModules, unhandledErrors } = await runner.start([...selected]);
+	if (unhandledErrors.length || testModules.length !== selected.size)
+		throw new Error("Vitest did not complete the selected files cleanly.");
+	for (const file of testModules) {
+		if (!selected.has(file.moduleId) || file.state() !== "passed")
+			process.exitCode = 1;
+		if ([...file.children.allTests("skipped")].length)
+			throw new Error("Skipped tests in " + relative(".", file.moduleId));
+	}
+} catch (error) {
+	console.error(error.message);
+	process.exitCode = 1;
+} finally {
+	await runner.close();
+}

@@ -78,6 +78,22 @@ example, these config/doctor tests use temporary files and injected clients:
 npm test -- tests/runtime-config.test.ts tests/doctor.test.ts
 ```
 
+You can also select tests by passing one or more repo-relative paths to
+`scripts/test-affected`.
+
+```bash
+scripts/test-affected src/notion/external-signal-sync.ts
+scripts/test-affected tests/cli.test.ts tests/weekly-refresh.test.ts
+```
+
+This runs complete files with four workers at most. Vitest follows the current
+import graph, including transitive imports. Each path must match, and duplicate
+matches run once. Source edits also run the static write gate, which reads
+files outside the import graph. Use `make check` for deleted files, configuration,
+runtime file reads, computed imports and npm fixtures. The command
+refuses the entire selection if it includes those fixtures. A focused pass never
+replaces the full gate below.
+
 For runtime-generation changes, use `npm test -- tests/notion-runtime-generation-script.test.ts`.
 Those tests create their own temporary Git/npm/runtime fixtures and copy npm's
 package with contained helper links; they do not activate the installed runtime.
