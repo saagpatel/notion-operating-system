@@ -256,7 +256,61 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 		if (ok) await expect(result).resolves.toBe(26);
 		else await expect(result).rejects.toThrow(/rollup/);
 	}
+	for (const number of [3, null]) {
+		requestJson.mockResolvedValueOnce({
+			results: [{ type: "number", number }],
+			has_more: false,
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+			},
+		});
+		await expect(reader.retrieveRollupCount("page", "count")).resolves.toBe(26);
+	}
+	requestJson
+		.mockReset()
+		.mockResolvedValueOnce({
+			results: [],
+			has_more: true,
+			next_cursor: "next",
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: {
+					function: "count",
+					type: "incomplete",
+					incomplete: { number: 3 },
+				},
+			},
+		})
+		.mockResolvedValueOnce({
+			results: [],
+			has_more: false,
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+			},
+		});
+	await expect(reader.retrieveRollupCount("page", "count")).rejects.toThrow(
+		/rollup/,
+	);
+	expect(requestJson).toHaveBeenCalledTimes(1);
+	requestJson.mockReset();
 	for (const result of [
+		{ type: "formula", formula: [] },
+		{
+			type: "formula",
+			formula: [
+				{ type: "number", number: 3 },
+				{ type: "string", string: "x" },
+			],
+		},
+		{ type: "number", number: { number: 3, string: "three" } },
+		{ type: "number", number: [3] },
+		{ type: "number", number: "3" },
+
 		{
 			type: "title",
 			title: { plain_text: "entry" },
@@ -339,10 +393,22 @@ test("property endpoint binds encoded identifiers and rejects conflicting aggreg
 			await expect(result).rejects.toThrow(/rollup/);
 		else await expect(result).resolves.toBe(26);
 	}
+});
+test("canonical paths and target properties survive destination parsing", async () => {
+	const requestJson = vi.fn().mockResolvedValueOnce({
+		results: [],
+		has_more: false,
+		property_item: {
+			id: "A%3AB",
+			type: "rollup",
+			rollup: { type: "number", function: "count", number: 26 },
+		},
+	});
 	const client = Object.create(
 		DirectNotionClient.prototype,
 	) as DirectNotionClient;
 	Object.assign(client, { http: { requestJson } });
+	expect(await client.retrieveRollupCount("page", "A:B")).toBe(26);
 	const id = "1".repeat(32);
 	requestJson.mockResolvedValueOnce({
 		id,

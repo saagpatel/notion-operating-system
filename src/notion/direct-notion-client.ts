@@ -736,67 +736,56 @@ function exclusiveItem(item: object, type: string) {
 }
 // The result rows contain the rolled-up values, not the aggregate.
 // Their property IDs and types may differ from the count descriptor.
-function singularValue(type: string, value: unknown): boolean {
-	if (Array.isArray(value))
-		return value.every((part) => singularValue(type, part));
-	if (!value || typeof value !== "object")
-		return type !== "formula" && type !== "rollup";
-	const data = value as Record<string, unknown>;
-	const kind = data["type"];
-	if (type === "formula" || type === "rollup") {
-		const allowed =
-			type === "formula"
-				? ["number", "string", "date", "boolean"]
-				: ["number", "date", "array"];
-		if (
-			typeof kind !== "string" ||
-			!allowed.includes(kind) ||
-			!Object.hasOwn(data, kind) ||
-			!Object.keys(data).every(
-				(k) =>
-					k === "type" ||
-					k === kind ||
-					k === "request_status" ||
-					(type === "rollup" && k === "function"),
-			)
-		)
-			return false;
-		const payload = data[kind];
-		if (kind === "array")
-			return Array.isArray(payload) && payload.every(singularResult);
-		if (payload === null) return true;
-		if (kind === "date")
-			return (
-				typeof payload === "object" &&
-				!Array.isArray(payload) &&
-				"start" in payload
-			);
-		return typeof payload === kind;
-	}
-	if (type === "title" || type === "rich_text") {
-		const variants = ["text", "mention", "equation"];
-		return kind === undefined
-			? typeof data["plain_text"] === "string" &&
-					!variants.some((k) => k in data)
-			: typeof kind === "string" &&
-					variants.includes(kind) &&
-					Object.hasOwn(data, kind) &&
-					variants.every((k) => k === kind || !(k in data));
-	}
-	return true;
-}
+// Limit this reader to session title, relation and numeric count inputs.
+// Other rollup families need a separate contract before use here.
 function singularResult(value: unknown): boolean {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const row = value as Record<string, unknown>;
 	const type = row["type"];
-	return (
-		typeof type === "string" &&
-		/^[a-z][a-z0-9_]*$/.test(type) &&
-		!["object", "id", "type", "request_status", "next_url"].includes(type) &&
-		(row["object"] === undefined || row["object"] === "property_item") &&
-		Object.hasOwn(row, type) &&
-		exclusiveItem(row, type) &&
-		singularValue(type, row[type])
+	if (
+		typeof type !== "string" ||
+		!exclusiveItem(row, type) ||
+		!Object.hasOwn(row, type)
+	)
+		return false;
+	const payload = row[type];
+	if (type === "number") return payload === null || Number.isFinite(payload);
+	if (type === "formula") {
+		if (!payload || typeof payload !== "object" || Array.isArray(payload))
+			return false;
+		const formula = payload as Record<string, unknown>;
+		return (
+			Object.keys(formula).every((k) => k === "type" || k === "number") &&
+			formula["type"] === "number" &&
+			(formula["number"] === null || Number.isFinite(formula["number"]))
+		);
+	}
+	if (type === "relation")
+		return (
+			!!payload &&
+			typeof payload === "object" &&
+			Object.keys(payload).length === 1 &&
+			"id" in payload &&
+			!!normalizedReferenceId(payload.id)
+		);
+	if (type !== "title" && type !== "rich_text") return false;
+	return (Array.isArray(payload) ? payload : [payload]).every(
+		(part) =>
+			!!part &&
+			typeof part === "object" &&
+			!Array.isArray(part) &&
+			Object.keys(part).every((key) =>
+				[
+					"type",
+					"plain_text",
+					"href",
+					"annotations",
+					"text",
+					"mention",
+					"equation",
+				].includes(key),
+			) &&
+			validReference(part),
 	);
 }
 export class PageIdentityReader {
