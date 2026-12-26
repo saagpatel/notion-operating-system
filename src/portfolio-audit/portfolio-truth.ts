@@ -19,3 +19,107 @@ export function activityDate(
 		: day;
 	return localDay <= observed ? localDay : null;
 }
+
+function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
+	const groups = new Map<K, T[]>();
+	for (const row of rows) {
+		const id = key(row);
+		const group = groups.get(id);
+		if (group) group.push(row);
+		else groups.set(id, [row]);
+	}
+	return groups;
+}
+
+export function indexLabels<T>(
+	rows: T[],
+	label: (row: T) => string,
+	blocked = new Set<string>(),
+) {
+	const groups = groupBy(rows, label);
+	const ambiguous = rows.filter(
+		(row) => blocked.has(label(row)) || groups.get(label(row))!.length !== 1,
+	).length;
+	return {
+		coverage: { rows: rows.length, unique: rows.length - ambiguous, ambiguous },
+		get(name: string) {
+			if (blocked.has(name)) return undefined;
+			const matches = groups.get(name);
+			return matches?.length === 1 ? matches[0] : undefined;
+		},
+	};
+}
+
+export function parseRegistry(registryText: string) {
+	const rows: {
+		label: string;
+		status?: string;
+		tool?: string;
+		contextQuality?: string;
+		notes?: string;
+	}[] = [];
+	let header: string[] | undefined;
+	let malformed = 0;
+	const blocked = new Set<string>();
+	let boundary = true;
+	let pending: string[] | undefined;
+	for (const raw of registryText.split("\n")) {
+		const line = raw.trim();
+		if (!line.startsWith("|")) {
+			header = undefined;
+			pending = undefined;
+			boundary = true;
+			continue;
+		}
+		const cells = line
+			.slice(1)
+			.replace(/\|$/, "")
+			.split(/(?<!\\)\|/)
+			.map((cell) => cell.trim().replace(/\\\|/g, "|"));
+		if (boundary) {
+			boundary = false;
+			if (cells.includes("Project") && cells.includes("Status"))
+				pending = cells;
+			continue;
+		}
+		if (pending) {
+			if (
+				cells.length === pending.length &&
+				cells.every((cell) => /^:?-+:?$/.test(cell))
+			)
+				header = pending;
+			pending = undefined;
+			continue;
+		}
+		if (!header) continue;
+		const row = Object.fromEntries(
+			header.map((column, i) => [column, cells[i]]),
+		);
+		if (
+			!line.trim().endsWith("|") ||
+			!row.Project ||
+			!row.Status ||
+			cells.length !== header.length ||
+			new Set(header).size !== header.length
+		) {
+			malformed++;
+			header.forEach((column, i) => {
+				const label = cells[i];
+				if (column === "Project" && label) blocked.add(label);
+			});
+			continue;
+		}
+		rows.push({
+			label: row.Project,
+			status: row.Status,
+			tool: row.Tool,
+			contextQuality: row["Context Quality"],
+			notes: row.Notes,
+		});
+	}
+	const index = indexLabels(rows, (row) => row.label, blocked);
+	return {
+		get: index.get,
+		coverage: { ...index.coverage, rows: rows.length + malformed, malformed },
+	};
+}

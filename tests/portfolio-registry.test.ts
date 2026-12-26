@@ -1,0 +1,50 @@
+import { expect, test } from "vitest";
+import {
+	indexLabels,
+	parseRegistry,
+} from "../src/portfolio-audit/portfolio-truth.js";
+test("withholds every ambiguous inventory match", () => {
+	const labels = indexLabels(["A", "A", "A", "A+B", "AB"], (x) => x);
+	expect(labels.get("A")).toBeUndefined();
+	expect(labels.get("AB")).toBe("AB");
+	expect(labels.get("A+B")).toBe("A+B");
+});
+test("preserves exact labels and blocks malformed duplicates", () => {
+	const registry = parseRegistry(
+		[
+			"| Project | Status | Tool | Context Quality | Notes |",
+			"|---|---|---|---|---|",
+			" | Twin [A-B] | active | CLI | full | A\\|B |",
+			"| Twin [AB] | parked | IDE | minimum | ok |",
+			"| Echo | active | CLI | full | |",
+			"| Echo | parked | CLI | full | |",
+			"| Broken | parked | CLI | full | |",
+			"| Broken |  | CLI | full | |",
+			"| Short | active |",
+			"| | | | | |",
+		].join("\n"),
+	);
+	expect(registry.coverage).toEqual({
+		rows: 8,
+		unique: 2,
+		ambiguous: 3,
+		malformed: 3,
+	});
+	expect(registry.get("Twin [A-B]")?.status).toBe("active");
+	expect(registry.get("Twin [AB]")?.status).toBe("parked");
+	expect(registry.get("Twin [A-B]")?.notes).toBe("A|B");
+	for (const label of ["Echo", "Broken", "Twin", "twinab"])
+		expect(registry.get(label)).toBeUndefined();
+});
+test("requires a header separator and does not mistake data for headers", () => {
+	const registry = parseRegistry(
+		"| Project | Status | Tool | Notes |\n|---|---|---|---|\n| A | active | Project | Status |\n| B | parked | C | ok |",
+	);
+	expect(registry.get("B")?.status).toBe("parked");
+	expect(registry.get("C")).toBeUndefined();
+	expect(
+		parseRegistry("| Project | Status |\n| A | active |\n| B | parked |").get(
+			"B",
+		),
+	).toBeUndefined();
+});

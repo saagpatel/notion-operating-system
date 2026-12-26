@@ -1,3 +1,4 @@
+import { indexLabels, parseRegistry } from "./portfolio-truth.js";
 import { readWorkbook } from "../workbooks/file-workbook.js";
 import { execFileSync } from "node:child_process";
 import { type Dirent, type Stats, statSync } from "node:fs";
@@ -200,7 +201,7 @@ interface ParsedSources {
 	workbookRows: Map<string, WorkbookRow>;
 	detailEntries: Map<string, DetailEntry>;
 	detailEntriesByPath: Map<string, DetailEntry>;
-	registryEntries: Map<string, RegistryEntry>;
+	registryEntries: ReturnType<typeof parseRegistry>;
 }
 
 export async function buildProjectIntelligenceDataset(): Promise<{
@@ -217,6 +218,7 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 		inventory.map((item) => [normalizeKey(item.projectName), item] as const),
 	);
 	const detailByPath = sources.detailEntriesByPath;
+	const inventoryLabels = indexLabels(inventory, (row) => row.projectName);
 
 	const projects = await Promise.all(
 		inventory.map(async (project) => {
@@ -226,9 +228,12 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 			const detail =
 				detailByPath.get(normalizePathKey(project.relativePath)) ??
 				sources.detailEntries.get(normalizeKey(project.projectName));
+			const label = project.projectName;
+			// A report heading or punctuation-folded key can belong to a different row.
 			const registry =
-				sources.registryEntries.get(normalizeKey(project.projectName)) ??
-				sources.registryEntries.get(normalizeKey(detail?.headingName ?? ""));
+				inventoryLabels.get(label) === project
+					? sources.registryEntries.get(label)
+					: undefined;
 			const projectPath = path.join(PROJECTS_ROOT, project.relativePath);
 			const signals = await inspectProjectSignals(projectPath, detail);
 
@@ -1151,49 +1156,6 @@ function parseDetailBlock(
 			extractInlineField(text, "Integration"),
 		),
 	};
-}
-
-function parseRegistry(registryText: string): Map<string, RegistryEntry> {
-	const entries = new Map<string, RegistryEntry>();
-	const lines = registryText.split("\n");
-	let header: string[] | null = null;
-
-	for (const line of lines) {
-		if (!line.startsWith("|")) {
-			header = null;
-			continue;
-		}
-
-		const cells = line
-			.split("|")
-			.slice(1, -1)
-			.map((cell) => cell.trim());
-		if (cells.every((cell) => /^-+$/.test(cell))) {
-			continue;
-		}
-		if (cells.includes("Project") && cells.includes("Status")) {
-			header = cells;
-			continue;
-		}
-		if (!header || cells.length !== header.length) {
-			continue;
-		}
-
-		const row = Object.fromEntries(
-			header.map((column, index) => [column, cells[index] ?? ""]),
-		);
-		if (!row.Project) {
-			continue;
-		}
-		entries.set(normalizeKey(row.Project), {
-			status: row.Status,
-			tool: row.Tool,
-			contextQuality: row["Context Quality"],
-			notes: row.Notes,
-		});
-	}
-
-	return entries;
 }
 
 async function inspectProjectSignals(
