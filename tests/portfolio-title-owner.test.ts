@@ -85,6 +85,7 @@ test("a competing title disputes the keyed match in both property orders", () =>
 		title: page.title,
 		id: "b".repeat(32),
 		properties: {
+			Name: { type: "title", title: [{ plain_text: page.title }] },
 			"Project Key": { type: "rich_text", rich_text: [{ plain_text: "key" }] },
 		},
 	};
@@ -135,6 +136,7 @@ test("an unrelated registered cell cannot supply a key in either order", () => {
 			title: page.title,
 			id: "c".repeat(32),
 			properties: {
+				Name: { type: "title", title: [{ plain_text: page.title }] },
 				"Project Key": {
 					type: "rich_text",
 					rich_text: [{ plain_text: "other" }],
@@ -170,6 +172,7 @@ test("a title ID under either selector cannot disambiguate a namesake", () => {
 		title: page.title,
 		id: "c".repeat(32),
 		properties: {
+			Name: { type: "title", title: [{ plain_text: page.title }] },
 			"Project Key": {
 				type: "rich_text",
 				rich_text: [{ plain_text: "other" }],
@@ -317,4 +320,35 @@ test("rejecting a wrapper cannot make its next read or spread ordinary", () => {
 			text: "",
 		});
 	}
+});
+
+test("detached title and selector copies cannot establish identity", () => {
+	const { page, cell } = fixture();
+	const rich = { type: "rich_text", rich_text: [{ plain_text: "alpha" }] };
+	Object.assign(page.properties, {
+		"Project Key": { ...rich, id: "key" },
+		"Local Path": { ...rich, id: "path" },
+	});
+	recordHydratedTitle(page, cell);
+	const frozen = Object.freeze({
+		id: page.id,
+		title: page.title,
+		url: "",
+		properties: page.properties,
+	});
+	expect(pageIdentity(frozen)).toBeUndefined();
+	const copy = { ...frozen, properties: {} };
+	expect(pageIdentity(copy)).toBeUndefined();
+	const { lookup } = indexIdentities(
+		[{ path: "demo", title: page.title }],
+		(x) => x,
+	);
+	expect(joinProjectPages([copy], lookup)[0]?.state).not.toBe("matched");
+	const { Name, ...properties } = page.properties;
+	expect(Name).toBe(cell);
+	for (const name of ["Project Key", "Local Path"] as const)
+		expect(selectorText({ properties }, name)).toEqual({
+			complete: false,
+			text: "",
+		});
 });

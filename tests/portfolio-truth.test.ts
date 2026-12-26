@@ -33,7 +33,11 @@ function page(id: string, title: string, path = "", key = "") {
 		id,
 		title,
 		url: "",
-		properties: { "Local Path": rich(path), "Project Key": rich(key) },
+		properties: {
+			Name: { type: "title", title: [{ plain_text: title }] },
+			"Local Path": rich(path),
+			"Project Key": rich(key),
+		},
 	};
 }
 
@@ -683,7 +687,10 @@ test("absent columns allow remaining exact selectors and malformed fragments do 
 	];
 	for (const properties of cases) {
 		expect(
-			joinProjectPages([{ ...a, properties }], truth.lookup)[0]?.state,
+			joinProjectPages(
+				[{ ...a, properties: { ...properties, Name: a.properties.Name } }],
+				truth.lookup,
+			)[0]?.state,
 		).toBe("matched");
 	}
 	const malformed = page("3", "Al");
