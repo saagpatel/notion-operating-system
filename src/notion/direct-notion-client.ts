@@ -1,3 +1,5 @@
+import { exclusiveRollupPayload } from "./property-evidence.js";
+import { encodeNotionPathSegment, propertyKey } from "./property-evidence.js";
 import {
 	marked,
 	incompleteEnvelope,
@@ -270,6 +272,7 @@ export class DirectNotionClient implements NotionApi {
 					id?: string;
 					name?: string;
 					type: string;
+					relation?: PropertySchema["relation"];
 					rollup?: PropertySchema["rollup"];
 				}
 			>;
@@ -561,14 +564,6 @@ function mapNotionBlockChild(block: Record<string, unknown>): NotionBlockChild {
 	};
 }
 
-function encodeNotionPathSegment(value: string): string {
-	try {
-		return encodeURIComponent(decodeURIComponent(value));
-	} catch {
-		return encodeURIComponent(value);
-	}
-}
-
 function extractRequiredId(sourceUrl: string, alias: string): string {
 	const id = extractNotionIdFromUrl(sourceUrl);
 	if (!id) {
@@ -586,11 +581,15 @@ function mapPropertySchema(
 		id?: string;
 		name?: string;
 		type: string;
+		relation?: PropertySchema["relation"];
 		rollup?: PropertySchema["rollup"];
 	},
 ): PropertySchema {
 	return {
 		...markers(property),
+		...(property.type === "relation" && property.relation
+			? { relation: { data_source_id: property.relation.data_source_id } }
+			: {}),
 		...(markedPayload(property) ? { unsupported: true } : {}),
 		id: property.id,
 		name: property.name ?? name,
@@ -600,6 +599,7 @@ function mapPropertySchema(
 					rollup: {
 						...markers(property.rollup),
 						relation_property_id: property.rollup.relation_property_id,
+						rollup_property_id: property.rollup.rollup_property_id,
 						function: property.rollup.function,
 					},
 				}
@@ -831,9 +831,12 @@ export class PageIdentityReader {
 				incompleteEnvelope(item) ||
 				marked(response.request_status) ||
 				item?.type !== "rollup" ||
-				item.id !== propertyId ||
+				typeof item.id !== "string" ||
+				encodeNotionPathSegment(item.id) !==
+					encodeNotionPathSegment(propertyId) ||
 				rollup?.function !== "count" ||
 				"unsupported" in rollup ||
+				!exclusiveRollupPayload(rollup) ||
 				incompleteStatus(rollup) ||
 				markedPayload(response.results) ||
 				(response.request_status !== undefined &&
@@ -978,7 +981,7 @@ export class PageIdentityReader {
 				incompleteEnvelope(response) ||
 				markedPayload(response.property_item) ||
 				response.property_item?.type !== field ||
-				response.property_item.id !== propertyId ||
+				propertyKey(response.property_item.id) !== propertyKey(propertyId) ||
 				typeof response.has_more !== "boolean" ||
 				(response.request_status !== undefined &&
 					(response.request_status?.type !== "complete" ||
@@ -998,7 +1001,9 @@ export class PageIdentityReader {
 					throw new Error("Invalid project title fragment");
 				const item = { id: raw.id, title: raw[field] };
 				if (
-					item.id !== propertyId ||
+					typeof item.id !== "string" ||
+					encodeNotionPathSegment(item.id) !==
+						encodeNotionPathSegment(propertyId) ||
 					typeof item.title?.plain_text !== "string"
 				)
 					throw new Error("Invalid project title fragment");

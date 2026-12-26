@@ -230,3 +230,49 @@ test("schema projection preserves nested warnings on required descriptors", asyn
 		).toMatchObject({ unsupported: true });
 	}
 });
+
+test("property endpoint binds encoded identifiers and rejects conflicting aggregates", async () => {
+	const { PageIdentityReader } =
+		await import("../src/notion/direct-notion-client.js");
+	const requestJson = vi.fn();
+	const reader = new PageIdentityReader({ requestJson });
+	for (const extra of [{ array: [] }, { date: null }, { incomplete: {} }, {}]) {
+		requestJson.mockResolvedValueOnce({
+			results: [],
+			has_more: false,
+			property_item: {
+				id: "A%3AB",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26, ...extra },
+			},
+		});
+		const result = reader.retrieveRollupCount("page", "A:B");
+		if (Object.keys(extra).length)
+			await expect(result).rejects.toThrow(/rollup/);
+		else await expect(result).resolves.toBe(26);
+	}
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	const id = "1".repeat(32);
+	requestJson.mockResolvedValueOnce({
+		id,
+		properties: {
+			Name: { id: "title", type: "title" },
+			Sessions: { id: "a", type: "relation", relation: { data_source_id: id } },
+			Count: {
+				id: "b",
+				type: "rollup",
+				rollup: {
+					relation_property_id: "a",
+					rollup_property_id: "title",
+					function: "count",
+				},
+			},
+		},
+	});
+	const { properties } = await client.retrieveDataSource(id);
+	expect(properties["Sessions"]?.relation?.data_source_id).toBe(id);
+	expect(properties["Count"]?.rollup?.rollup_property_id).toBe("title");
+});
