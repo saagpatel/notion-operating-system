@@ -150,6 +150,20 @@ export async function fetchAllPages(
 			!schema.properties[titlePropertyName]?.id?.trim())
 	)
 		throw new Error("Missing or mismatched project schema");
+	if (options.exactProjectIdentity && schema) {
+		const ids = new Set<string>();
+		for (const { id } of Object.values(schema.properties)) {
+			if (id === undefined) continue;
+			if (
+				typeof id !== "string" ||
+				!id.trim() ||
+				id.trim() !== id ||
+				ids.has(id)
+			)
+				throw new Error("Invalid or duplicate project schema property ID");
+			ids.add(id);
+		}
+	}
 	function matchesColumn(name: string, cell: NotionPageProperty | undefined) {
 		const expected = schema?.properties[name];
 		return (
@@ -316,6 +330,7 @@ export async function fetchAllPages(
 					? titleEvidence(title)
 					: undefined;
 				let verified: unknown;
+				let hydratedCell = false;
 
 				if (
 					options.exactProjectIdentity &&
@@ -325,6 +340,7 @@ export async function fetchAllPages(
 					(title.has_more || title.title.length >= 25)
 				) {
 					hydrated = true;
+					hydratedCell = true;
 					const client = reader();
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
@@ -386,7 +402,7 @@ export async function fetchAllPages(
 						has_more: false,
 						title: complete,
 					};
-					recordHydratedTitle(title);
+
 					page.properties = { ...page.properties, [titlePropertyName]: title };
 				}
 				if (
@@ -438,6 +454,8 @@ export async function fetchAllPages(
 						NotionPageProperty
 					>,
 				});
+				if (options.exactProjectIdentity && title && hydratedCell)
+					recordHydratedTitle(pages[pages.length - 1]!, title);
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [
 						preview,

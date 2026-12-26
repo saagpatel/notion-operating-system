@@ -161,7 +161,15 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		});
 	await expect(read()).rejects.toThrow(/Incomplete project title/);
 	hydrate.mockResolvedValue([{ plain_text: "Alpha" }, { plain_text: " beta" }]);
-	expect((await read())[0]?.title).toBe("Alpha beta");
+	const { pageIdentity } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const hydrated = (await read())[0]!;
+	expect(pageIdentity(hydrated)?.title).toBe("Alpha beta");
+	hydrated.title = "Alpha";
+	expect(pageIdentity(hydrated)).toBeUndefined();
+	hydrated.properties.Name!.title!.pop();
+	expect(pageIdentity(hydrated)).toBeUndefined();
+	hydrate.mockResolvedValue([{ plain_text: "Alpha" }, { plain_text: " beta" }]);
 	revision.mockResolvedValueOnce({
 		id: page.id,
 		parentDataSourceId: "5".repeat(32),
@@ -1789,4 +1797,48 @@ test("emoji asset rotation preserves identity but changing the emoji does not", 
 		if (next === "1") expect(await result).toHaveLength(1);
 		else await expect(result).rejects.toThrow(/inventory changed/);
 	}
+});
+
+test("schema cannot assign a single property to two selectors", async () => {
+	const rich = (plain_text: string) => ({
+		id: "same",
+		type: "rich_text",
+		rich_text: [{ plain_text }],
+	});
+	const page = {
+		id: "1".repeat(32),
+		archived: false,
+		parent: { data_source_id: projectSchema.id },
+		properties: {
+			Name: { id: "title", type: "title", title: [] },
+			"Project Key": rich("key"),
+			"Local Path": rich("path"),
+		},
+	};
+	const request = vi
+		.fn()
+		.mockResolvedValue({ results: [page], has_more: false });
+	const column = { id: "same", type: "rich_text" };
+	const schema = {
+		...projectSchema,
+		properties: {
+			...projectSchema.properties,
+			"Project Key": column,
+			"Local Path": column,
+		},
+	};
+	for (const retainPartialSelectors of [true, false])
+		await expect(
+			fetchAllPages(
+				{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+				schema.id,
+				"Name",
+				{
+					exactProjectIdentity: true,
+					projectSchema: schema,
+					retainPartialSelectors,
+				},
+			),
+		).rejects.toThrow(/duplicate/);
+	expect(request).not.toHaveBeenCalled();
 });
