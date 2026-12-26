@@ -11,8 +11,16 @@ export interface NotionPageProperty {
 	id?: string;
 	type: string;
 	has_more?: boolean;
-	title?: Array<{ plain_text?: string }>;
-	rich_text?: Array<{ plain_text?: string }>;
+	title?: Array<{
+		plain_text?: string;
+		type?: string;
+		mention?: { type?: string };
+	}>;
+	rich_text?: Array<{
+		plain_text?: string;
+		type?: string;
+		mention?: { type?: string };
+	}>;
 	select?: { name?: string | null } | null;
 	status?: { name?: string | null } | null;
 	multi_select?: Array<{ name?: string }>;

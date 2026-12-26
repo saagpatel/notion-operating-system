@@ -48,6 +48,15 @@ function exactPage(page: DataSourcePageRef): DataSourcePageRef {
 	return page;
 }
 // A partial title may veto possible namesakes, never authorize a match.
+export function cappedReference(item?: {
+	type?: string;
+	mention?: { type?: string };
+}) {
+	return (
+		item?.type === "mention" &&
+		(item.mention?.type === "user" || item.mention?.type === "page")
+	);
+}
 function partialTitle(page: DataSourcePageRef): string | undefined {
 	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title") continue;
@@ -59,9 +68,11 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 		)
 			return "";
 		let prefix = "";
+		let mentions = 0;
 		for (const fragment of cell.title) {
 			if (typeof fragment?.plain_text !== "string") return prefix;
 			prefix += fragment.plain_text;
+			if (cappedReference(fragment) && ++mentions === 25) return prefix;
 		}
 		if (cell.has_more || cell.title.length >= 25) return prefix;
 		if (prefix !== page.title) return "";
@@ -70,8 +81,8 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 }
 // Portfolio writers support rich text only. A schema mismatch is
 // unavailable evidence for the entire affected column, not an empty value.
-function selectorText(
-	page: DataSourcePageRef,
+export function selectorText(
+	page: Pick<DataSourcePageRef, "properties">,
 	name: "Local Path" | "Project Key",
 ) {
 	if (!Object.hasOwn(page.properties, name))
@@ -87,10 +98,13 @@ function selectorText(
 	)
 		return { complete: false, text: "" };
 	let text = "";
+	let mentions = 0;
 	for (const fragment of cell.rich_text) {
 		if (typeof fragment?.plain_text !== "string")
 			return { complete: false, text };
 		text += fragment.plain_text;
+		if (cappedReference(fragment) && ++mentions === 25)
+			return { complete: false, text };
 	}
 	return {
 		complete: cell.has_more !== true && cell.rich_text.length < 25,
