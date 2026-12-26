@@ -816,3 +816,71 @@ test("rejects an incomplete or contradictory refreshed preview before publishing
 		).rejects.toThrow(/Inconsistent/);
 	}
 });
+test("the property endpoint and inventory share rich text validation", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const mention = (type: string, value: unknown) => ({
+		type: "mention",
+		plain_text: "A",
+		mention: { type, [type]: value },
+	});
+	const title = [
+		mention("date", { start: "2026-01-01" }),
+		mention("custom_emoji", {
+			id: "1".repeat(32),
+			url: "https://example.invalid/one",
+		}),
+		mention("link_preview", { url: "https://example.invalid/preview" }),
+		mention("link_mention", { href: "https://example.invalid/mention" }),
+		mention("template_mention", {
+			type: "template_mention_user",
+			template_mention_user: "me",
+		}),
+		{ type: "equation", plain_text: "A", equation: { expression: "A" } },
+		...Array.from({ length: 19 }, () => ({
+			type: "text",
+			plain_text: "A",
+			text: { content: "A", link: null },
+		})),
+	];
+	const page = {
+		id: "1".repeat(32),
+		last_edited_time: "2026-01-01",
+		properties: { Name: { type: "title", id: "title", title } },
+	};
+	const response = (fragments: unknown[]) => ({
+		property_item: { id: "title", type: "title", next_url: null },
+		results: fragments.map((title) => ({ id: "title", type: "title", title })),
+		has_more: false,
+		next_cursor: null,
+	});
+	const requestJson = vi.fn().mockResolvedValue(response(title));
+	Object.assign(client, {
+		http: { requestJson },
+		queryDataSourcePages: async () => ({ results: [page], has_more: false }),
+		retrievePageState: async () => ({
+			id: page.id,
+			lastEditedTime: page.last_edited_time,
+			properties: page.properties,
+		}),
+	});
+	const read = () =>
+		fetchAllPages(client, "source", "Name", {
+			exactProjectIdentity: true,
+			retainPartialSelectors: true,
+		});
+	expect((await read())[0]?.title).toBe("A".repeat(25));
+	expect(requestJson).toHaveBeenCalledTimes(4);
+	for (const bad of [
+		mention("date", {}),
+		mention("custom_emoji", {}),
+		mention("link_preview", {}),
+		mention("link_mention", {}),
+		mention("template_mention", {}),
+		{ type: "equation", plain_text: "A", equation: {} },
+	]) {
+		requestJson.mockResolvedValueOnce(response([bad, ...title.slice(1)]));
+		await expect(read()).rejects.toThrow(/Unsupported/);
+	}
+});

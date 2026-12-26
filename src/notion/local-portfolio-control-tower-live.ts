@@ -1,8 +1,8 @@
 import {
 	cappedReference,
-	validReference,
 	selectorText,
 } from "../portfolio-audit/portfolio-truth.js";
+import { type IdentityFragment, validReference } from "./identity-fragment.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Client } from "@notionhq/client";
 import { normalizeNotionId } from "../utils/notion-id.js";
@@ -13,28 +13,6 @@ import type {
 	LocalPortfolioControlTowerConfig,
 } from "./local-portfolio-control-tower.js";
 
-interface IdentityFragment {
-	plain_text?: string;
-	href?: string | null;
-	text?: { content?: string; link?: { url?: string } | null };
-	equation?: { expression?: string };
-	type?: string;
-	mention?: {
-		type?: string;
-		user?: { id?: string };
-		page?: { id?: string };
-		database?: { id?: string };
-		custom_emoji?: { id?: string };
-		date?: { start?: string };
-		link_preview?: { url?: string };
-		link_mention?: { href?: string };
-		template_mention?: {
-			type?: string;
-			template_mention_date?: string;
-			template_mention_user?: string;
-		};
-	};
-}
 export interface NotionPageProperty {
 	id?: string;
 	type: string;

@@ -1,11 +1,9 @@
+import { validReference } from "../notion/identity-fragment.js";
 import { losAngelesToday } from "../utils/date.js";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import type {
-	DataSourcePageRef,
-	NotionPageProperty,
-} from "../notion/local-portfolio-control-tower-live.js";
+import type { DataSourcePageRef } from "../notion/local-portfolio-control-tower-live.js";
 
 export interface Identity {
 	invalidKey?: boolean;
@@ -59,63 +57,6 @@ export function cappedReference(item?: {
 		item?.type === "mention" &&
 		(item.mention?.type === "user" || item.mention?.type === "page")
 	);
-}
-export function validReference(
-	fragment: NonNullable<NotionPageProperty["title"]>[number],
-) {
-	const m = fragment.mention;
-	if ("unsupported" in fragment || "incomplete" in fragment) return false;
-	if (fragment.type === "equation")
-		return (
-			m === undefined &&
-			typeof fragment.equation?.expression === "string" &&
-			Boolean(fragment.equation.expression.trim())
-		);
-	if (fragment.type === undefined || fragment.type === "text")
-		return (
-			m === undefined &&
-			fragment.equation === undefined &&
-			(fragment.text?.content === undefined ||
-				fragment.text.content === fragment.plain_text)
-		);
-	if (fragment.type !== "mention") return false;
-	if (!m?.type) return false;
-	switch (m.type) {
-		case "user":
-		case "page":
-		case "custom_emoji":
-		case "database": {
-			const id = m[m.type]?.id;
-			return (
-				typeof id === "string" &&
-				/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(
-					id,
-				)
-			);
-		}
-		case "link_mention":
-			return (
-				typeof m.link_mention?.href === "string" &&
-				Boolean(m.link_mention.href.trim())
-			);
-		case "template_mention": {
-			const t = m.template_mention;
-			return t?.type === "template_mention_user"
-				? t.template_mention_user === "me"
-				: t?.type === "template_mention_date" &&
-						(t.template_mention_date === "today" ||
-							t.template_mention_date === "now");
-		}
-		case "link_preview":
-			return (
-				typeof m.link_preview?.url === "string" &&
-				Boolean(m.link_preview.url.trim())
-			);
-		case "date":
-			return typeof m.date?.start === "string" && Boolean(m.date.start.trim());
-		default:
-			return false;
-	}
 }
 function partialTitle(page: DataSourcePageRef): string | undefined {
 	for (const cell of Object.values(page.properties)) {
