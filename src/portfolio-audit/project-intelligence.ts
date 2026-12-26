@@ -834,19 +834,26 @@ async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
 	headerValues.forEach((header, index) => headerIndex.set(header, index + 1));
 
 	const rows = new Map<string, WorkbookRow>();
+	const nameColumn = headerIndex.get("Project Name");
+	if (
+		!nameColumn ||
+		new Set(headerValues.filter(Boolean)).size !==
+			headerValues.filter(Boolean).length
+	)
+		return rows;
 	const seen = new Set<string>();
 	for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
 		const row = worksheet.getRow(rowIndex);
-		const projectName = String(
-			row.getCell(headerIndex.get("Project Name") ?? 1).value ?? "",
-		).trim();
-		if (!projectName) {
+		const projectName = row.getCell(nameColumn).value;
+		if (typeof projectName !== "string" || !projectName.trim()) {
 			continue;
 		}
 		const record = Object.fromEntries(
 			CANONICAL_COLUMNS.map((column) => [
 				column,
-				String(row.getCell(headerIndex.get(column) ?? 1).value ?? "").trim(),
+				headerIndex.has(column)
+					? String(row.getCell(headerIndex.get(column)!).value ?? "").trim()
+					: "",
 			]),
 		) as WorkbookRow;
 		const key = projectName;

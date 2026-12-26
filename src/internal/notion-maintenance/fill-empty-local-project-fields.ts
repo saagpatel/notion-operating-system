@@ -468,13 +468,6 @@ function buildFieldPlan(
 	fillRichText(
 		properties,
 		updatedFields,
-		"Local Path",
-		live.localPath,
-		intelligence?.relativePath || live.title,
-	);
-	fillRichText(
-		properties,
-		updatedFields,
 		"Start Here",
 		live.startHere,
 		deriveStartHere(live, intelligence),

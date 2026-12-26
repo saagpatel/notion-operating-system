@@ -1,4 +1,7 @@
-import type { DataSourcePageRef } from "../notion/local-portfolio-control-tower-live.js";
+import {
+	richTextValue,
+	type DataSourcePageRef,
+} from "../notion/local-portfolio-control-tower-live.js";
 import type { ProjectIntelligenceRow } from "./project-intelligence.js";
 import {
 	joinProjectPages,
@@ -21,10 +24,23 @@ export function planRegistryBackfill(
 		if (!match.row || !selector) return undefined;
 		const path = match.row.identity.path;
 		const candidates = dataset.projects.filter((p) => p.relativePath === path);
-		if (candidates.length !== 1 || !projectPath(selector.path ?? ""))
+		const supplied = projectPath(selector.path ?? "");
+		if (
+			candidates.length !== 1 ||
+			(!supplied && !selector.key) ||
+			(supplied &&
+				supplied !== path &&
+				dataset.projects.some((p) => p.relativePath === supplied))
+		)
 			return undefined;
 		const row = candidates[0]!;
 		const properties: Record<string, unknown> = {};
+		if (
+			!supplied &&
+			page.properties["Local Path"]?.type === "rich_text" &&
+			path.length <= 2000
+		)
+			properties["Local Path"] = richTextValue(path);
 		for (const [name, value] of [
 			["Primary Tool", row.primaryTool],
 			["Context Quality", row.contextQuality],

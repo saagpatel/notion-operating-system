@@ -152,6 +152,11 @@ test("dataset publishes separate registry values for namesakes in both input ord
 				title: "Twin",
 				properties: {
 					Name: { id: "title", type: "title", title: [{ plain_text: "Twin" }] },
+					"Project Key": {
+						id: "key",
+						type: "rich_text",
+						rich_text: [] as { plain_text: string }[],
+					},
 					"Local Path": {
 						id: "path",
 						type: "rich_text",
@@ -172,6 +177,7 @@ test("dataset publishes separate registry values for namesakes in both input ord
 						id: source,
 						properties: {
 							Name: { id: "title", type: "title" },
+							"Project Key": { id: "key", type: "rich_text" },
 							"Local Path": { id: "path", type: "rich_text" },
 						},
 					},
@@ -187,6 +193,35 @@ test("dataset publishes separate registry values for namesakes in both input ord
 				{ ...dataset, lookupTruth: single.lookup },
 			);
 			expect(recovered[0]?.row.relativePath).toBe(left);
+			expect(
+				planRegistryBackfill(await read([page("a", left + ".")]), {
+					...dataset,
+					lookupTruth: single.lookup,
+					projects: [
+						...dataset.projects,
+						{ ...dataset.projects[0]!, relativePath: left + "." },
+					],
+				}),
+			).toEqual([undefined]);
+			const keyed = page("a", "");
+			keyed.properties["Local Path"].rich_text = [];
+			keyed.properties["Project Key"].rich_text = [{ plain_text: left }];
+			expect(
+				planRegistryBackfill(await read([keyed]), dataset)[0]?.properties[
+					"Local Path"
+				],
+			).toEqual({ rich_text: [{ type: "text", text: { content: left } }] });
+			keyed.properties["Local Path"].rich_text = [{ plain_text: right }];
+			expect(planRegistryBackfill(await read([keyed]), dataset)).toEqual([
+				undefined,
+			]);
+			Object.assign(keyed.properties["Local Path"], {
+				has_more: true,
+				rich_text: [],
+			});
+			expect(planRegistryBackfill(await read([keyed]), dataset)).toEqual([
+				undefined,
+			]);
 			const disputed = await read([page("a", left), page("b", left + ".")]);
 			for (const group of [disputed, [...disputed].reverse()])
 				expect(
@@ -263,6 +298,27 @@ test("dataset publishes separate registry values for namesakes in both input ord
 		expect(only).toBeDefined();
 		expect(only?.canonicalNotes).not.toContain("wrong punctuation");
 		expect(only?.canonicalStatus).not.toBe("Foreign");
+		for (const [header, name] of [
+			["Project Name", " A+B "],
+			["Other", "A+B"],
+			["Project Name", "A+B"],
+		] as const) {
+			const sample = createWorkbook();
+			sample.addWorksheet("Projects").addRows([
+				[header, "Status", "Notes"],
+				[name, "Foreign", "sample evidence"],
+			]);
+			await writeWorkbookFile(
+				sample,
+				join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+			);
+			const result = (await buildProjectIntelligenceDataset()).projects.find(
+				(x) => x.relativePath === "A+B",
+			)!;
+			const exact = header === "Project Name" && name === "A+B";
+			expect(result.canonicalStatus === "Foreign").toBe(exact);
+			expect(result.canonicalNotes.includes("sample evidence")).toBe(exact);
+		}
 	} finally {
 		vi.unstubAllEnvs();
 		vi.resetModules();
