@@ -13,8 +13,11 @@ export interface Identity {
 	title?: string;
 }
 
+// Every resolver must report the single local title that can independently
+// corroborate this path, even for exact/keyed hits. Plain truth uses the
+// published title. Resolvers with multiple local owners must return ambiguous.
 export type Match<T> =
-	| { state: "matched"; row: T; identity: Identity }
+	| { state: "matched"; row: T; identity: Identity; localTitle: string }
 	| { state: "ambiguous" | "unknown"; row?: undefined };
 
 function pathRoot() {
@@ -180,7 +183,7 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 		return !id.invalidKey && validKey(id.key) ? id.key : undefined;
 	});
 	const byPath = groupBy(rows, (row) => projectPath(identify(row).path ?? ""));
-	function lookup(selector: Identity, uniqueLocalPath?: string): Match<T> {
+	function resolve(selector: Identity, uniqueLocalPath?: string): Match<T> {
 		const { key, title, invalidKey } = selector;
 		let { path } = selector;
 		if (invalidKey) return { state: "unknown" };
@@ -233,9 +236,59 @@ export function indexIdentities<T>(rows: T[], identify: (row: T) => Identity) {
 			return { state: "ambiguous" };
 		if (!relative || !exactTitle(id.title) || (path && relative !== path))
 			return { state: "unknown" };
-		return { state: "matched", row, identity: { ...id, path: relative } };
+		return {
+			state: "matched",
+			row,
+			localTitle: id.title!,
+			identity: { ...id, path: relative },
+		};
 	}
-	return { rows, byTitle, lookup };
+	// Bind a complete inventory once. A selector's name can corroborate
+	// punctuation, but the resolved path alone determines what alias we report.
+	function withLocalOwners(
+		inventory: readonly { relativePath: string; projectName: string }[],
+	): (selector: Identity) => Match<T> {
+		const rows = inventory.map((p) => ({
+			path: projectPath(p.relativePath),
+			title: p.projectName,
+		}));
+		if (rows.some((p) => !p.path || !exactTitle(p.title)))
+			throw new Error("Invalid local owner");
+		const paths = groupBy(rows, (p) => p.path),
+			names = groupBy(rows, (p) => p.title);
+		return function (selector) {
+			if (arguments.length !== 1) return { state: "unknown" };
+			const named = selector.title ? names.get(selector.title) : undefined;
+			const match = resolve(
+				selector,
+				named?.length === 1 ? named[0]!.path : undefined,
+			);
+			if (match.state !== "matched") return match;
+			const path = match.identity.path!;
+			const supplied = projectPath(selector.path ?? "");
+			if (supplied && supplied !== path && paths.has(supplied))
+				return { state: "unknown" };
+			if (named && !named.some((p) => p.path === path))
+				return { state: "unknown" };
+			const owners = paths.get(path);
+			if (!owners) return { state: "unknown" };
+			if (
+				owners.length !== 1 ||
+				(!selector.key && !selector.path && named && named.length > 1)
+			)
+				return { state: "ambiguous" };
+			return { ...match, localTitle: owners[0]!.title };
+		};
+	}
+
+	return {
+		rows,
+		byTitle,
+		lookup(selector: Identity): Match<T> {
+			return arguments.length === 1 ? resolve(selector) : { state: "unknown" };
+		},
+		withLocalOwners,
+	};
 }
 
 export function joinProjectPages<T>(
@@ -254,7 +307,12 @@ export function joinProjectPages<T>(
 		index.set(key, owners);
 	}
 	const partialKeys: string[] = [],
-		partialPaths: { prefix: string; title: string }[] = [];
+		partialPaths: {
+			prefix: string;
+			title: string;
+			truncated: string | undefined;
+			completePath?: string;
+		}[] = [];
 	const partialTitles: string[] = [],
 		allTitlePrefixes: string[] = [];
 	const titleOnly = new Set<DataSourcePageRef>();
@@ -266,7 +324,7 @@ export function joinProjectPages<T>(
 		if (!pageProof(page)) {
 			partialTitles.push("");
 			partialKeys.push("");
-			partialPaths.push({ prefix: "", title: "" });
+			partialPaths.push({ prefix: "", title: "", truncated: "" });
 			continue;
 		}
 		if (truncated !== undefined) allTitlePrefixes.push(truncated);
@@ -278,12 +336,19 @@ export function joinProjectPages<T>(
 		if (key.complete) reserve(keys, key.text.trim(), page);
 		else partialKeys.push(key.text.trimStart());
 		if (!local.complete) {
-			partialPaths.push({ prefix: local.text, title });
+			partialPaths.push({ prefix: local.text, title, truncated });
 			continue;
 		}
 		const path = projectPath(local.text);
 		reserve(paths, path, page);
 		if (path.endsWith(".")) {
+			if (truncated !== undefined)
+				partialPaths.push({
+					prefix: local.text,
+					title,
+					truncated,
+					completePath: path,
+				});
 			const candidate = lookup({ title, path });
 			if (
 				candidate.state === "matched" &&
@@ -316,7 +381,8 @@ export function joinProjectPages<T>(
 	const checked = matches.map((match, index): Match<T> => {
 		if (match.state !== "matched") return match;
 		const target = projectPath(match.identity.path ?? "");
-		if (!target || match.identity.invalidKey) return { state: "unknown" };
+		if (!target || !exactTitle(match.localTitle) || match.identity.invalidKey)
+			return { state: "unknown" };
 		if (targets.get(target)!.length > 1) return { state: "ambiguous" };
 		const page = pages[index]!;
 		const selector = selectors[index]!;
@@ -336,7 +402,8 @@ export function joinProjectPages<T>(
 			partialTitles.some(
 				(prefix) =>
 					page.title.startsWith(prefix) ||
-					match.identity.title?.startsWith(prefix),
+					match.identity.title?.startsWith(prefix) ||
+					match.localTitle?.startsWith(prefix),
 			)
 		)
 			return { state: "ambiguous" };
@@ -349,33 +416,55 @@ export function joinProjectPages<T>(
 			return { state: "ambiguous" };
 		if (
 			path &&
-			partialPaths.some(({ prefix, title }) => {
-				const root = pathRoot();
-				const variantsOf = (s: string) => [
-					s,
-					"./" + s,
-					root + s,
-					root + "./" + s,
-				];
-				const variants = variantsOf(path);
-				if (
-					suppliedPath &&
-					suppliedPath !== path &&
-					variantsOf(suppliedPath).some((v) => (v + "/").startsWith(prefix))
-				)
-					return true;
-				if (
-					variants.some(
-						(v) => v.startsWith(prefix) || (v + "/").startsWith(prefix),
+			partialPaths.some(({ prefix, title, truncated, completePath }) => {
+				if (completePath !== undefined) {
+					if (completePath !== path + ".") return false;
+				} else {
+					const root = pathRoot();
+					const variantsOf = (s: string) => [
+						s,
+						"./" + s,
+						root + s,
+						root + "./" + s,
+					];
+					const variants = variantsOf(path);
+					if (
+						suppliedPath &&
+						suppliedPath !== path &&
+						variantsOf(suppliedPath).some((v) => (v + "/").startsWith(prefix))
 					)
-				)
-					return true;
-				if (!variants.some((v) => (v + "./").startsWith(prefix))) return false;
+						return true;
+					if (
+						variants.some(
+							(v) => v.startsWith(prefix) || (v + "/").startsWith(prefix),
+						)
+					)
+						return true;
+					if (!variants.some((v) => (v + "./").startsWith(prefix)))
+						return false;
+				}
 				// A literal dotted project takes precedence over legacy punctuation.
-				const dotted = lookup({ title, path: path + "." });
+				const corroborates = (name?: string) => {
+					const dotted = lookup(
+						name === undefined
+							? { path: path + "." }
+							: { title: name, path: path + "." },
+					);
+					return (
+						dotted.state === "matched" &&
+						projectPath(dotted.identity.path ?? "") === path
+					);
+				};
+				if (truncated === undefined) return corroborates(title);
+				// Local path evidence may corroborate a repair independently of the title.
 				return (
-					dotted.state === "matched" &&
-					projectPath(dotted.identity.path ?? "") === path
+					corroborates() ||
+					[match.identity.title, match.localTitle].some(
+						(name) =>
+							name !== undefined &&
+							name.startsWith(truncated) &&
+							corroborates(name),
+					)
 				);
 			})
 		)
@@ -394,11 +483,30 @@ export function joinProjectPages<T>(
 				: [],
 		),
 	);
+	// A newly disputed title-only page reserves its own title in turn.
+	// Traverse each alias edge once. Set iteration visits appended titles
+	// and deduplicates cycles regardless of the order of the input pages.
+	const dependents = new Map<string, string[]>();
+	checked.forEach((match, i) => {
+		const page = pages[i]!;
+		if (match.state !== "matched" || !titleOnly.has(page)) return;
+		for (const alias of [match.localTitle, match.identity.title]) {
+			if (!alias) continue;
+			const titles = dependents.get(alias) ?? [];
+			titles.push(exactTitle(page.title));
+			dependents.set(alias, titles);
+		}
+	});
+	for (const alias of unresolvedTitles) {
+		for (const title of dependents.get(alias) ?? [])
+			unresolvedTitles.add(title);
+	}
 	return checked.map((match, i): Match<T> => {
 		if (match.state !== "matched") return match;
 		const page = pages[i]!;
 		if (
 			unresolvedTitles.has(exactTitle(page.title)) ||
+			(match.localTitle && unresolvedTitles.has(match.localTitle)) ||
 			(match.identity.title && unresolvedTitles.has(match.identity.title))
 		)
 			return { state: "ambiguous" };
