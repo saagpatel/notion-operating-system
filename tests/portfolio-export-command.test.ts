@@ -676,6 +676,38 @@ test("export preserves pages and withholds disputed attention even with incomple
 		expect(
 			JSON.parse(await readFile(output, "utf8")).projects[0].biggest_blocker,
 		).toBe("A".repeat(26));
+		const iconBlock = (id: string, url: string) =>
+			page(1, "team-alpha", {
+				"Biggest Blocker": {
+					type: "rich_text",
+					id: "block",
+					rich_text: [
+						{
+							type: "mention",
+							plain_text: "Icon",
+							mention: {
+								type: "custom_emoji",
+								custom_emoji: { id: id.repeat(32), url },
+							},
+						},
+					],
+				},
+			});
+		for (const id of ["1", "2"]) {
+			query
+				.mockResolvedValueOnce({
+					results: [iconBlock("1", "old")],
+					has_more: true,
+					next_cursor: "next",
+				})
+				.mockResolvedValueOnce({ results: [other], has_more: false })
+				.mockResolvedValueOnce({
+					results: [other, iconBlock(id, "new")],
+					has_more: false,
+				});
+			if (id === "1") await run();
+			else await expect(run()).rejects.toThrow(/changed during pagination/);
+		}
 		const undated = { ...a, last_edited_time: undefined };
 		for (const results of [[undated], [undated, other]]) {
 			query.mockResolvedValueOnce({ results, has_more: false });
