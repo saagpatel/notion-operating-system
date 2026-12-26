@@ -264,7 +264,9 @@ export async function fetchAllPages(
 					throw new Error("Inconsistent project pagination");
 			}
 			for (const raw of response.results ?? []) {
-				const page = { ...raw };
+				const page = options.exactProjectIdentity
+					? structuredClone(raw)
+					: { ...raw };
 				if (options.exactProjectIdentity) {
 					if (typeof page.id !== "string" || !page.id.trim())
 						throw new Error("Missing project page id");
@@ -295,6 +297,11 @@ export async function fetchAllPages(
 				if (page.in_trash || page.archived) {
 					continue;
 				}
+				if (
+					options.exactProjectIdentity &&
+					(raw as { parent?: unknown }).parent === undefined
+				)
+					throw new Error("Missing project parent");
 				let title = (
 					page.properties as Record<string, NotionPageProperty> | undefined
 				)?.[titlePropertyName];
@@ -436,7 +443,14 @@ export async function fetchAllPages(
 					>,
 				});
 				if (options.exactProjectIdentity)
-					titles.set(pages[pages.length - 1]!, [preview, verified]);
+					titles.set(pages[pages.length - 1]!, [
+						preview,
+						verified,
+						...["Project Key", "Local Path"].map((name) => [
+							Object.hasOwn(page.properties!, name),
+							page.properties![name],
+						]),
+					]);
 				if (
 					!options.exactProjectIdentity &&
 					options.maxResults !== undefined &&

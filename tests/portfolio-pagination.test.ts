@@ -47,6 +47,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 	request.mockResolvedValueOnce(part).mockResolvedValueOnce(part);
 	await expect(read()).rejects.toThrow(/pagination/);
 	const page = {
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "0123456789ab4def8123456789abcdef",
 		url: "",
@@ -102,6 +103,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 	}
 	const moved = {
 		...page,
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "01234567-89AB-4DEF-8123-456789ABCDEF",
 		properties: {
@@ -124,6 +126,7 @@ test("an explicit continuation requires additional fragments and stable sibling 
 		DirectNotionClient.prototype,
 	) as DirectNotionClient;
 	const page = {
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
@@ -266,6 +269,7 @@ test("hydration respects explicit completion and concrete reference targets", as
 				title: conflict === "complete" ? prefix : [...prefix, preview],
 			};
 			const page = {
+				parent: { data_source_id: projectSchema.id },
 				in_trash: false,
 				id: "3".repeat(32),
 				last_edited_time: "2026-01-01",
@@ -310,6 +314,7 @@ test("hydrated mention targets are mandatory and stable across inventory reads",
 		plain_text: "a",
 	}));
 	const page = {
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
@@ -371,6 +376,7 @@ test("rejects unexplained suffixes and missing references before the cap", async
 								: ref(),
 						];
 		const page = {
+			parent: { data_source_id: projectSchema.id },
 			in_trash: false,
 			id: "3".repeat(32),
 			last_edited_time: "2026-01-01",
@@ -408,6 +414,7 @@ test("compares ordered selector references across paginated scans", async () => 
 			const request = vi.fn();
 			for (const id of ["1", "2"]) {
 				const page = {
+					parent: { data_source_id: projectSchema.id },
 					in_trash: false,
 					id: "3".repeat(32),
 					properties: {
@@ -454,6 +461,7 @@ test("compares link targets even when project labels match", async () => {
 		"https://example.invalid/b",
 	]) {
 		const page = {
+			parent: { data_source_id: projectSchema.id },
 			in_trash: false,
 			id: "3".repeat(32),
 			properties: {
@@ -492,6 +500,7 @@ test("a filtered namesake cannot establish uniqueness", async () => {
 	const request = vi.fn().mockResolvedValue({
 		results: [
 			{
+				parent: { data_source_id: projectSchema.id },
 				in_trash: false,
 				id: "1".repeat(32),
 				properties: {
@@ -528,6 +537,7 @@ test("keeps date selectors and withholds capped reference claims without droppin
 		rich_text,
 	});
 	const page = {
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "3".repeat(32),
 		properties: {
@@ -585,6 +595,7 @@ test("rejects disagreement between inline and hydrated dates with identical labe
 		mention: { type: "date", date: { start } },
 	});
 	const page = {
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
@@ -650,6 +661,7 @@ test("preserves preview selectors and neighboring pages while checking target UR
 			.mockResolvedValueOnce({
 				results: [
 					{
+						parent: { data_source_id: projectSchema.id },
 						in_trash: false,
 						id: "1".repeat(32),
 						properties: {
@@ -668,6 +680,7 @@ test("preserves preview selectors and neighboring pages while checking target UR
 			.mockResolvedValueOnce({
 				results: [
 					{
+						parent: { data_source_id: projectSchema.id },
 						in_trash: false,
 						id: "2".repeat(32),
 						properties: {
@@ -696,6 +709,7 @@ test("only omitted post-cap references explain additional fragments", async () =
 	};
 	const refs = Array.from({ length: 25 }, () => ref);
 	const page = {
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
@@ -754,6 +768,7 @@ test("incomplete preview and date references cannot authorize an identity", asyn
 		expect(selectorText({ properties }, "Local Path").complete).toBe(false);
 		for (const hydrated of [true, false]) {
 			const page = {
+				parent: { data_source_id: projectSchema.id },
 				in_trash: false,
 				id: "1".repeat(32),
 				last_edited_time: "2026-01-01",
@@ -795,6 +810,7 @@ test("contradictory link metadata cannot agree across scans", async () => {
 	const href = "https://example.invalid/";
 	for (const link of [null, { url: href }]) {
 		const page = {
+			parent: { data_source_id: projectSchema.id },
 			in_trash: false,
 			id: "3".repeat(32),
 			properties: {
@@ -843,6 +859,7 @@ test("only supported inline fragments can supply exact labels and selectors", as
 		plain_text: "Alpha",
 	});
 	const page = (fragment: unknown) => ({
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "3".repeat(32),
 		properties: {
@@ -870,6 +887,7 @@ test("only supported inline fragments can supply exact labels and selectors", as
 						...page(fragment).properties,
 						Name: { id: "title", type: "title", title: [{ plain_text: "A" }] },
 					},
+					parent: { data_source_id: projectSchema.id },
 					in_trash: false,
 					id: "3".repeat(32),
 				},
@@ -915,6 +933,7 @@ test("rejects an incomplete or contradictory refreshed preview before publishing
 	};
 	const Name = { type: "title", id: "title", title: [first], has_more: true };
 	const page = {
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "1".repeat(32),
 		properties: { Name },
@@ -983,6 +1002,7 @@ test("the property endpoint and inventory share rich text validation", async () 
 		})),
 	];
 	const page = {
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
@@ -1055,6 +1075,7 @@ test("an equation with conflicting text in the refreshed preview is rejected", a
 	};
 	const Name = { id: "title", type: "title", title: [first], has_more: true };
 	const page = {
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
@@ -1113,7 +1134,14 @@ test("conflicting mention destinations never supply a selector or title", async 
 		};
 		expect(selectorText({ properties }, "Project Key").complete).toBe(false);
 		request.mockResolvedValueOnce({
-			results: [{ in_trash: false, id: "1".repeat(32), properties }],
+			results: [
+				{
+					parent: { data_source_id: projectSchema.id },
+					in_trash: false,
+					id: "1".repeat(32),
+					properties,
+				},
+			],
 			has_more: false,
 		});
 		await expect(
@@ -1170,7 +1198,14 @@ test("equations and Notion destinations agree with the asserted identity", async
 		};
 		expect(selectorText({ properties }, "Project Key").complete).toBe(valid);
 		request.mockResolvedValueOnce({
-			results: [{ in_trash: false, id: "1".repeat(32), properties }],
+			results: [
+				{
+					parent: { data_source_id: projectSchema.id },
+					in_trash: false,
+					id: "1".repeat(32),
+					properties,
+				},
+			],
 			has_more: false,
 		});
 		const read = fetchAllPages(
@@ -1194,6 +1229,7 @@ test("aligns retained placeholders with omitted references without losing traili
 	});
 	const refs = Array.from({ length: 25 }, () => ref("1".repeat(32)));
 	const page = {
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "1".repeat(32),
 		last_edited_time: "2026-01-01",
@@ -1255,11 +1291,24 @@ test("withholds missing cells in known columns and refuses contradictory lifecyc
 			},
 		);
 	const Name = { id: "title", type: "title", title: [{ plain_text: "Twin" }] };
-	const a = { in_trash: false, id: "1".repeat(32), properties: { Name } };
+	const a = {
+		parent: { data_source_id: projectSchema.id },
+		in_trash: false,
+		id: "1".repeat(32),
+		properties: { Name },
+	};
 	const b = { ...a, id: "2".repeat(32) };
 	request.mockResolvedValueOnce({
 		has_more: false,
-		results: [a, { ...b, in_trash: false, archived: true }],
+		results: [
+			a,
+			{
+				...b,
+				parent: { data_source_id: projectSchema.id },
+				in_trash: false,
+				archived: true,
+			},
+		],
 	});
 	await expect(read(true)).rejects.toThrow(/lifecycle/);
 	for (const name of ["Project Key", "Local Path"] as const) {
@@ -1415,7 +1464,12 @@ test("trashed pages can establish a known selector column", async () => {
 	const request = vi.fn().mockResolvedValue({
 		has_more: false,
 		results: [
-			{ in_trash: false, id: "1".repeat(32), properties: { Name } },
+			{
+				parent: { data_source_id: projectSchema.id },
+				in_trash: false,
+				id: "1".repeat(32),
+				properties: { Name },
+			},
 			{
 				id: "2".repeat(32),
 				in_trash: true,
@@ -1467,7 +1521,13 @@ test("schema distinguishes omitted selectors and rejects unknown lifecycle", asy
 	client.queryDataSourcePages
 		.mockResolvedValueOnce({ results: [page], has_more: false })
 		.mockResolvedValue({
-			results: [{ ...page, archived: false }],
+			results: [
+				{
+					...page,
+					parent: { data_source_id: projectSchema.id },
+					archived: false,
+				},
+			],
 			has_more: false,
 		});
 	await expect(run()).rejects.toThrow(/lifecycle/);
@@ -1482,6 +1542,7 @@ test("schema distinguishes omitted selectors and rejects unknown lifecycle", asy
 
 test("exact reads snapshot their limits and reject contradictory parents and types", async () => {
 	const page = {
+		parent: { data_source_id: projectSchema.id },
 		in_trash: false,
 		id: "1".repeat(32),
 		properties: {
@@ -1548,6 +1609,7 @@ test("a replacement property cannot inherit authority by reusing a name", async 
 	for (const id of ["B", undefined, "A"]) {
 		const page = {
 			id: "1".repeat(32),
+			parent: { data_source_id: projectSchema.id },
 			in_trash: false,
 			properties: {
 				Name: { id: "title", type: "title", title: [{ plain_text: "Demo" }] },
@@ -1580,12 +1642,29 @@ test("a replacement property cannot inherit authority by reusing a name", async 
 			id === "A" ? "rich_text" : "missing",
 		);
 		expect(request).toHaveBeenCalledTimes(4);
+		if (id === "B") {
+			request.mockImplementationOnce(async () => ({
+				results: [
+					{
+						...page,
+						properties: {
+							...page.properties,
+							"Project Key": { ...page.properties["Project Key"], id: "C" },
+						},
+					},
+				],
+				has_more: true,
+				next_cursor: "two",
+			}));
+			await expect(read(true)).rejects.toThrow(/inventory changed/);
+		}
 	}
 });
 
 test("undeclared and unidentified properties never certify identity", async () => {
 	const page = {
 		id: "1".repeat(32),
+		parent: { data_source_id: projectSchema.id },
 		archived: false,
 		properties: {
 			Name: { id: "title", type: "title", title: [] },
@@ -1630,4 +1709,35 @@ test("undeclared and unidentified properties never certify identity", async () =
 			true,
 		),
 	).rejects.toThrow(/schema/);
+});
+
+test("a short title cannot excuse missing query membership", async () => {
+	const client = Object.assign(Object.create(DirectNotionClient.prototype), {
+		queryDataSourcePages: vi.fn().mockResolvedValue({
+			has_more: false,
+			results: [
+				{
+					id: "1".repeat(32),
+					archived: false,
+					properties: {
+						Name: {
+							type: "title",
+							id: "title",
+							title: [{ plain_text: "Demo" }],
+						},
+					},
+				},
+			],
+		}),
+		retrievePageState: vi
+			.fn()
+			.mockResolvedValue({ parentDataSourceId: "7".repeat(32) }),
+	});
+	await expect(
+		fetchAllPages(client, projectSchema.id, "Name", {
+			exactProjectIdentity: true,
+			projectSchema,
+		}),
+	).rejects.toThrow(/parent/);
+	expect(client.retrievePageState).not.toHaveBeenCalled();
 });
