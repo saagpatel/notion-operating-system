@@ -52,7 +52,23 @@ function validSnapshotDate(date: NotionPageProperty["date"]) {
 				snapshotRevision(value + "T00:00:00Z"))
 		);
 	}
-	return valid(date.start) && (date.end == null || valid(date.end));
+	if (!valid(date.start)) return false;
+	if (date.end == null) return true;
+	if (
+		!valid(date.end) ||
+		(date.start.length === 10) !== (date.end.length === 10)
+	)
+		return false;
+	if (date.start.length === 10) return date.start <= date.end;
+	// Named-zone endpoints share a wall clock. Offset timestamps compare as instants.
+	const seconds = (v: string) =>
+		Date.parse(v.replace(/\.\d+/, "") + (zone == null ? "" : "Z"));
+	const delta = seconds(date.end) - seconds(date.start);
+	const fraction = (v: string) =>
+		(/\.(\d+)/.exec(v)?.[1] ?? "").replace(/0+$/, "");
+	return (
+		delta > 0 || (delta === 0 && fraction(date.start) <= fraction(date.end))
+	);
 }
 export interface NotionPageProperty {
 	id?: string;
@@ -108,7 +124,11 @@ export interface FetchAllPagesOptions {
 				type: string;
 				id?: string;
 				relation?: { data_source_id?: string };
-				rollup?: { relation_property_id?: string; function?: string };
+				rollup?: {
+					relation_property_id?: string;
+					rollup_property_id?: string;
+					function?: string;
+				};
 			}
 		>;
 	};
@@ -367,6 +387,25 @@ export async function fetchAllPages(
 	function verifySnapshotFields(input: unknown) {
 		if (!options.snapshotOnly) return;
 		const bag = input as Record<string, NotionPageProperty> | undefined;
+		for (const name of [titlePropertyName, ...Object.keys(snapshotColumns)]) {
+			const cell = bag?.[name];
+			if (
+				cell &&
+				Object.keys(cell).some(
+					(key) =>
+						![
+							"id",
+							"type",
+							"has_more",
+							"request_status",
+							cell.type,
+							"unsupported",
+							"incomplete",
+						].includes(key),
+				)
+			)
+				throw new Error("Unverified snapshot field: " + name);
+		}
 		if (markedPayload(bag?.[titlePropertyName]))
 			throw new Error("Invalid inline snapshot identity field");
 		// Auxiliary research, skill and tool counts do not enter snapshot signals.
@@ -476,6 +515,7 @@ export async function fetchAllPages(
 					type: column.type,
 					relation: normalizedReferenceId(column.relation?.data_source_id),
 					rollup: column.rollup?.relation_property_id,
+					rolledUp: column.rollup?.rollup_property_id,
 					operation: column.rollup?.function,
 					warning: markedPayload(column),
 				},

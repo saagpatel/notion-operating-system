@@ -645,6 +645,16 @@ test("unread selector status cannot authorize a match or hide a changed payload"
 			},
 		};
 	};
+	request.mockResolvedValueOnce({
+		results: [dated("2026-02-02")],
+		has_more: false,
+	});
+	await expect(read()).rejects.toThrow(/snapshot field/);
+	request.mockResolvedValueOnce({
+		results: [dated("2026-02-03")],
+		has_more: false,
+	});
+	await expect(read()).resolves.toHaveLength(1);
 	request
 		.mockResolvedValueOnce({
 			results: [dated("2026-02-04")],
@@ -796,6 +806,35 @@ test("receipt binds the build log and verifies the full session set and blocker"
 			expected,
 		);
 	const wrong = "7".repeat(32);
+	const mapped = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const requestJson = vi.fn();
+	Object.assign(mapped, { http: { requestJson } });
+	for (const rollup_property_id of ["title", "other"]) {
+		const schema = structuredClone(projectSchema);
+		Object.assign(schema.properties["Build Session Count"].rollup, {
+			rollup_property_id,
+		});
+		requestJson.mockResolvedValueOnce(schema);
+	}
+	const first = await mapped.retrieveDataSource(projectSchema.id);
+	retrieveDataSource
+		.mockResolvedValueOnce(first)
+		.mockResolvedValueOnce(await mapped.retrieveDataSource(projectSchema.id));
+	await expect(
+		fetchProjectInventory(
+			client,
+			projectSchema.id,
+			"Name",
+			first,
+			true,
+			"snapshot",
+			buildLogId,
+		),
+	).rejects.toThrow(/schema changed/);
+	expect(queryDataSourcePages).toHaveBeenCalledTimes(1);
+	queryDataSourcePages.mockClear();
 	await expect(read(wrong)).rejects.toThrow(/build log target/);
 	expect(queryDataSourcePages).not.toHaveBeenCalled();
 	const redirected = structuredClone(projectSchema);
@@ -835,6 +874,26 @@ test("receipt binds the build log and verifies the full session set and blocker"
 		],
 		has_more: false,
 	});
+	const mixed = {
+		...properties,
+		"Needs Review": {
+			...baseFields["Needs Review"],
+			status: { name: "Other" },
+		},
+	};
+	queryDataSourcePages.mockResolvedValueOnce({
+		results: [
+			{
+				id,
+				in_trash: false,
+				last_edited_time: revision,
+				parent: { data_source_id: projectSchema.id },
+				properties: mixed,
+			},
+		],
+		has_more: false,
+	});
+	await expect(read()).rejects.toThrow(/snapshot field/);
 	const mismatch = {
 		...properties,
 		"Build Sessions": {
@@ -870,6 +929,14 @@ test("receipt binds the build log and verifies the full session set and blocker"
 		retrievePageState: original,
 	});
 	retrieveSessionIds.mockResolvedValue(members);
+	Object.assign(client, {
+		retrievePageState: async () => ({
+			...(await original(id)),
+			properties: mixed,
+		}),
+	});
+	await expect(read()).rejects.toThrow(/snapshot field/);
+	Object.assign(client, { retrievePageState: original });
 	url = "https://example.invalid/other";
 	await expect(read()).rejects.toThrow(/changed during title hydration/);
 	url = "";

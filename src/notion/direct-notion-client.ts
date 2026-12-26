@@ -605,6 +605,7 @@ function mapPropertySchema(
 					rollup: {
 						...markers(property.rollup),
 						relation_property_id: property.rollup.relation_property_id,
+						rollup_property_id: property.rollup.rollup_property_id,
 						function: property.rollup.function,
 					},
 				}

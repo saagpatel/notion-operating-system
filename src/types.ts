@@ -181,7 +181,11 @@ export type WritablePropertyType =
 
 export interface PropertySchema {
 	relation?: { data_source_id?: string };
-	rollup?: { relation_property_id?: string; function?: string };
+	rollup?: {
+		relation_property_id?: string;
+		rollup_property_id?: string;
+		function?: string;
+	};
 	id?: string;
 	name: string;
 	type: string;
