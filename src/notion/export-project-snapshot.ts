@@ -144,7 +144,7 @@ function toSnapshotEntry(
 
 	return {
 		title: project.title,
-		page_id: pageId,
+		page_id: pageId || null,
 		current_state: project.currentState,
 		portfolio_call: project.portfolioCall,
 		category: project.category,
@@ -320,6 +320,7 @@ export async function runExportProjectSnapshotCommand(options: {
 		schema.titlePropertyName,
 		schema,
 		true,
+		"snapshot",
 	);
 	const attentionAuthority = await loadPortfolioAttentionAuthority();
 

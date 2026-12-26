@@ -46,10 +46,16 @@ vi.mock("../src/portfolio-generation-reader.js", () => ({
 		artifactSha256: "a".repeat(64),
 		payload: {
 			generated_at: "2026-01-01",
-			projects: ["team-alpha", "other"].map((name) => ({
-				identity: { project_key: name, path: name, display_name: name },
-				derived: { attention_state: "parked" },
-			})),
+			projects: [
+				...["team-alpha", "other"].map((name) => ({
+					identity: { project_key: name, path: name, display_name: name },
+					derived: { attention_state: "parked" },
+				})),
+				...["left", "right"].map((path, i) => ({
+					identity: { project_key: path, path, display_name: "Twin" },
+					derived: { attention_state: i ? "active-product" : "parked" },
+				})),
+			],
 		},
 	}),
 }));
@@ -358,6 +364,49 @@ test("export preserves pages and withholds disputed attention even with incomple
 				expect(() => build(parentDataSourceId)).toThrow(/unchanged inventory/);
 			}
 		}
+		const left = page(5, "Twin", { "Local Path": rich("left", "path") });
+		const right = page(6, "Twin", { "Local Path": rich("right", "path") });
+		const missing = { ...a, id: undefined };
+		query.mockResolvedValueOnce({ results: [missing], has_more: false });
+		await expect(
+			fetchProjectInventory(client, parentDataSourceId, "Name", schema, true),
+		).rejects.toThrow(/Missing project page id/);
+		for (const results of [
+			[missing, left, right],
+			[right, left, missing],
+		]) {
+			query.mockResolvedValueOnce({ results, has_more: false });
+			await run();
+			const data = JSON.parse(await readFile(output, "utf8"));
+			expect(
+				data.projects.map(
+					(p: {
+						page_id: string | null;
+						attention_authority: { state: string | null };
+					}) => [
+						p.page_id?.replaceAll("-", "") ?? null,
+						p.attention_authority.state,
+					],
+				),
+			).toEqual(
+				results.map((p) => [
+					p.id ?? null,
+					p === missing ? null : p === left ? "parked" : "active-product",
+				]),
+			);
+		}
+		query.mockResolvedValueOnce({
+			results: [missing, a, other],
+			has_more: false,
+		});
+		await run();
+		const disputed = JSON.parse(await readFile(output, "utf8"));
+		expect(
+			disputed.projects.map(
+				(p: { attention_authority: { state: string | null } }) =>
+					p.attention_authority.state,
+			),
+		).toEqual([null, null, "parked"]);
 	} finally {
 		log.mockRestore();
 		vi.unstubAllEnvs();

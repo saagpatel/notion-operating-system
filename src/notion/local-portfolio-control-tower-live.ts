@@ -69,6 +69,7 @@ export interface FetchAllPagesOptions {
 		properties: Record<string, { type: string; id?: string }>;
 	};
 	retainPartialSelectors?: boolean;
+	snapshotOnly?: boolean;
 	filter?: Record<string, unknown>;
 	sorts?: Array<Record<string, unknown>>;
 	pageSize?: number;
@@ -164,11 +165,13 @@ export async function fetchProjectInventory(
 	titlePropertyName: string,
 	projectSchema: NonNullable<FetchAllPagesOptions["projectSchema"]>,
 	retainPartialSelectors = false,
+	mode?: "snapshot",
 ) {
 	const pages = await fetchAllPages(client, dataSourceId, titlePropertyName, {
 		exactProjectIdentity: true,
 		projectSchema,
 		retainPartialSelectors,
+		snapshotOnly: mode === "snapshot",
 	});
 	issuedInventories.set(pages, {
 		source: normalizeNotionId(dataSourceId),
@@ -260,8 +263,8 @@ export async function fetchAllPages(
 	const second = await enumerate();
 	function evidence(pages: DataSourcePageRef[]) {
 		return new Map(
-			pages.map((page) => [
-				page.id,
+			pages.map((page, index) => [
+				page.id || "unidentified-" + index,
 				{
 					title: page.title,
 					fragments: titles.get(page),
@@ -351,15 +354,24 @@ export async function fetchAllPages(
 					? structuredClone(raw)
 					: { ...raw };
 				if (options.exactProjectIdentity) {
-					if (typeof page.id !== "string" || !page.id.trim())
-						throw new Error("Missing project page id");
-					const id = normalizedReferenceId(page.id);
+					if (
+						page.id == null ||
+						(typeof page.id === "string" && !page.id.trim())
+					) {
+						if (!options.snapshotOnly)
+							throw new Error("Missing project page id");
+						page.id = "";
+					} else {
+						if (typeof page.id !== "string")
+							throw new Error("Invalid project page id");
+						const id = normalizedReferenceId(page.id);
+						if (!id || seenPageIds.has(id))
+							throw new Error("Missing or repeated project page id");
+						seenPageIds.add(id);
+					}
 					for (const name of ["Local Path", "Project Key"])
 						if (page.properties && Object.hasOwn(page.properties, name))
 							columns.add(name);
-					if (!id || seenPageIds.has(id))
-						throw new Error("Missing or repeated project page id");
-					seenPageIds.add(id);
 				}
 				if (options.exactProjectIdentity) {
 					if (
@@ -403,6 +415,7 @@ export async function fetchAllPages(
 
 				if (
 					options.exactProjectIdentity &&
+					page.id &&
 					title?.type === "title" &&
 					title.id &&
 					Array.isArray(title.title) &&
@@ -486,11 +499,11 @@ export async function fetchAllPages(
 				}
 				if (
 					options.exactProjectIdentity &&
-					(!page.id?.trim() ||
+					((!options.snapshotOnly && !page.id?.trim()) ||
 						title?.type !== "title" ||
-						title.has_more ||
+						(page.id && title.has_more) ||
 						!Array.isArray(title.title) ||
-						(!verified && title.title.length >= 25) ||
+						(page.id && !verified && title.title.length >= 25) ||
 						(!options.retainPartialSelectors &&
 							(["Local Path", "Project Key"] as const).some(
 								(name) =>
@@ -521,7 +534,8 @@ export async function fetchAllPages(
 				if (options.exactProjectIdentity && !verified)
 					verified = verifiedTitle(title!.title!);
 				pages.push({
-					id: normalizeNotionId(page.id),
+					id:
+						options.snapshotOnly && !page.id ? "" : normalizeNotionId(page.id),
 					url: page.url,
 					createdTime: page.created_time,
 					lastEditedTime: page.last_edited_time,
