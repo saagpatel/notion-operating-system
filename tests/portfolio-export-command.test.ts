@@ -607,6 +607,16 @@ test("export preserves pages and withholds disputed attention even with incomple
 		).toBe(37);
 		expect(aggregate).toHaveBeenCalledWith(many.id, "count");
 		const previousCount = await readFile(output);
+		const overstated = counted({
+			type: "number",
+			number: 50,
+			function: "count",
+		});
+		overstated.properties["Build Sessions"] = sessions(25, true);
+		query.mockResolvedValueOnce({ results: [overstated], has_more: false });
+		aggregate.mockResolvedValueOnce(37);
+		await expect(run()).rejects.toThrow(/Contradictory snapshot count/);
+		expect(await readFile(output)).toEqual(previousCount);
 		schemaDrift.relation = "other";
 		try {
 			await expect(run()).rejects.toThrow(/count relation/);

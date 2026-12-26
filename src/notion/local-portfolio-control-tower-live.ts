@@ -706,6 +706,8 @@ export async function fetchAllPages(
 					if (
 						needsCount &&
 						(aggregate === undefined ||
+							!Number.isSafeInteger(aggregate) ||
+							aggregate < rollup.rollup!.number! ||
 							!ids ||
 							(sessions?.has_more
 								? aggregate <= ids.length
