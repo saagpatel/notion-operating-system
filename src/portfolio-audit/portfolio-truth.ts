@@ -39,6 +39,7 @@ export function projectPath(value: string): string {
 // The ordinary reader trims the flattened title. Recover its exact
 // spelling from a complete property without aliasing padded names.
 function exactPage(page: DataSourcePageRef): DataSourcePageRef {
+	if (hydratedPages.has(page)) return page;
 	for (const cell of Object.values(page.properties)) {
 		if (cell?.type !== "title" || !Array.isArray(cell.title)) continue;
 		if (cell.title.some((item) => typeof item?.plain_text !== "string"))
@@ -62,13 +63,34 @@ export function cappedReference(item?: {
 // Only the property reader can establish completeness beyond the inline cap.
 // Bind that evidence to this cell and invalidate it if its content changes.
 const hydratedTitles = new WeakMap<object, unknown>();
+const hydratedPages = new WeakMap<DataSourcePageRef, object>();
 export function recordHydratedTitle(
+	page: DataSourcePageRef,
 	cell: DataSourcePageRef["properties"][string],
 ) {
+	hydratedPages.set(page, cell);
 	hydratedTitles.set(cell, structuredClone(cell));
 }
 function partialTitle(page: DataSourcePageRef): string | undefined {
+	const original = hydratedPages.get(page);
+	if (
+		original &&
+		!Object.values(page.properties).includes(
+			original as DataSourcePageRef["properties"][string],
+		)
+	)
+		return "";
 	for (const cell of Object.values(page.properties)) {
+		if (hydratedTitles.has(cell)) {
+			if (
+				!isDeepStrictEqual(hydratedTitles.get(cell), cell) ||
+				cell.has_more !== false ||
+				!Array.isArray(cell.title) ||
+				cell.title.map((item) => item.plain_text).join("") !== page.title
+			)
+				return "";
+			continue;
+		}
 		if (cell?.type !== "title") continue;
 		if (
 			!Array.isArray(cell.title) ||
@@ -77,13 +99,6 @@ function partialTitle(page: DataSourcePageRef): string | undefined {
 			(cell.has_more !== undefined && typeof cell.has_more !== "boolean")
 		)
 			return "";
-		if (
-			hydratedTitles.has(cell) &&
-			isDeepStrictEqual(hydratedTitles.get(cell), cell) &&
-			cell.has_more === false &&
-			cell.title.map((item) => item.plain_text).join("") === page.title
-		)
-			continue;
 		let prefix = "";
 		let mentions = 0;
 		for (const fragment of cell.title) {
