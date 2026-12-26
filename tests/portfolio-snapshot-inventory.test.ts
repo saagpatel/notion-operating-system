@@ -88,6 +88,16 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 			/requested source/,
 		);
 		const original = issued[0]!;
+		const state = original.properties["Current State"] as unknown as {
+			select: { name: string };
+		};
+		expect(Object.isFrozen(original)).toBe(true);
+		expect(Object.isFrozen(state.select)).toBe(true);
+		expect(Reflect.set(state.select, "name", "Changed")).toBe(false);
+		expect(
+			snapshotPages(issued, projectSchema.id)[0]?.properties["Current State"],
+		).toMatchObject({ select: { name: "Active" } });
+
 		issued[0] = structuredClone(original);
 		expect(() => snapshotPages(issued, projectSchema.id)).toThrow(/unchanged/);
 		issued[0] = original;
