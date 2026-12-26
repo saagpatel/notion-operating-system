@@ -129,13 +129,19 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			await writeFile(file, JSON.stringify({ projects }));
 			const dataset = await buildProjectIntelligenceDataset();
 			expect(dataset.projects).toHaveLength(2);
+			const { fetchAllPages } =
+				await import("../src/notion/local-portfolio-control-tower-live.js");
+			const source = "5".repeat(32);
 			const page = (id: string, path: string) => ({
-				id,
+				id: id.repeat(32),
+				in_trash: false,
+				parent: { data_source_id: source },
 				url: "",
 				title: "Twin",
 				properties: {
-					Name: { type: "title", title: [{ plain_text: "Twin" }] },
+					Name: { id: "title", type: "title", title: [{ plain_text: "Twin" }] },
 					"Local Path": {
+						id: "path",
 						type: "rich_text",
 						rich_text: [{ plain_text: path }],
 					},
@@ -143,11 +149,31 @@ test("dataset publishes separate registry values for namesakes in both input ord
 					"Context Quality": { type: "select", select: null },
 				},
 			});
-			const pages = [page("a", left), page("b", right)];
+			const read = (results: ReturnType<typeof page>[]) =>
+				fetchAllPages(
+					{
+						request: vi.fn().mockResolvedValue({ results, has_more: false }),
+					} as unknown as Parameters<typeof fetchAllPages>[0],
+					source,
+					"Name",
+					{
+						exactProjectIdentity: true,
+						projectSchema: {
+							id: source,
+							properties: {
+								Name: { id: "title", type: "title" },
+								"Local Path": { id: "path", type: "rich_text" },
+							},
+						},
+					},
+				);
+			const pages = await read([page("a", left), page("b", right)]);
 			for (const order of [pages, [...pages].reverse()]) {
 				const plans = planRegistryBackfill(order, dataset);
 				expect(
-					Object.fromEntries(plans.map((p) => [p?.pageId, p?.properties])),
+					Object.fromEntries(
+						plans.map((p) => [p?.pageId.slice(0, 1), p?.properties]),
+					),
 				).toEqual({
 					a: {
 						"Primary Tool": { select: { name: "editor" } },
@@ -161,7 +187,7 @@ test("dataset publishes separate registry values for namesakes in both input ord
 			}
 			expect(
 				planRegistryBackfill(
-					[page("a", left), page("b", left), page("c", "")],
+					await read([page("a", left), page("b", left), page("c", "")]),
 					dataset,
 				),
 			).toEqual([undefined, undefined, undefined]);
