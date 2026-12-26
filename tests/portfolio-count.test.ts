@@ -148,6 +148,21 @@ test("session pages enforce membership and complete pagination", async () => {
 	expect(requestJson.mock.calls[1]![0]).toBe(
 		"/pages/page/properties/sessions?page_size=100&start_cursor=more%2B%26",
 	);
+	for (const origin of [
+		"https://example.invalid",
+		"https://api.notion.com:8443",
+	]) {
+		requestJson.mockReset().mockResolvedValueOnce({
+			...page("1", "more"),
+			property_item: {
+				...prop,
+				next_url:
+					origin + "/v1/pages/page/properties/sessions?start_cursor=more",
+			},
+		});
+		await expect(read()).rejects.toThrow(/session continuation/);
+		expect(requestJson).toHaveBeenCalledTimes(1);
+	}
 	for (const path of [
 		"page/properties/other",
 		"other/properties/sessions",
@@ -197,6 +212,8 @@ test("schema projection preserves nested warnings on required descriptors", asyn
 	Object.assign(client, { http: { requestJson } });
 	const id = "3".repeat(32);
 	for (const warning of [
+		{ type: "incomplete" },
+		{ type: "unsupported" },
 		{ unsupported: {} },
 		{ incomplete: {} },
 		{ request_status: { type: "incomplete" } },
