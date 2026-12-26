@@ -1,11 +1,23 @@
 import "../../config/load-default-env.js";
 
-import { readFileSync } from "node:fs";
+import {
+	readExplicitPortfolioTruth,
+	readPortfolioTruth,
+} from "../../portfolio-generation-reader.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { isDirectExecution } from "../../cli/legacy.js";
-import { activityDate } from "../../portfolio-audit/portfolio-truth.js";
+import {
+	type Identity,
+	type TruthIndex,
+	type TruthProject,
+	activityDate,
+	indexTruthProjects,
+	resolveTruthProject,
+	pageIdentity,
+	projectPath,
+} from "../../portfolio-audit/portfolio-truth.js";
 import { recordCommandOutputSummary } from "../../cli/command-summary.js";
 import { resolveRequiredNotionToken } from "../../cli/context.js";
 import {
@@ -14,6 +26,7 @@ import {
 } from "../../notion/local-portfolio-control-tower.js";
 import {
 	datePropertyValue,
+	type DataSourcePageRef,
 	fetchAllPages,
 	richTextValue,
 	selectPropertyValue,
@@ -39,25 +52,8 @@ interface Flags {
 	live: boolean;
 	today: string;
 	config: string;
-	truthPath: string;
-	projectTitles: string[];
-}
-
-interface TruthProject {
-	identity?: {
-		display_name?: string;
-		path?: string;
-		repo_full_name?: string;
-	};
-	declared?: {
-		purpose?: string;
-		criticality?: string;
-		notes?: string;
-	};
-	derived?: {
-		attention_state?: string;
-		last_meaningful_activity_at?: string;
-	};
+	truthPath?: string;
+	selectors: Identity[];
 }
 
 function parseFlags(argv: string[]): Flags {
@@ -65,8 +61,8 @@ function parseFlags(argv: string[]): Flags {
 		live: false,
 		today: losAngelesToday(),
 		config: DEFAULT_LOCAL_PORTFOLIO_CONTROL_TOWER_PATH,
-		truthPath: DEFAULT_TRUTH_PATH,
-		projectTitles: [],
+
+		selectors: [],
 	};
 
 	for (let index = 0; index < argv.length; index += 1) {
@@ -90,16 +86,31 @@ function parseFlags(argv: string[]): Flags {
 			index += 1;
 			continue;
 		}
-		if (current === "--project-title") {
-			flags.projectTitles.push(requireValue(argv, index, current));
+		if (
+			current === "--project-title" ||
+			current === "--project-key" ||
+			current === "--project-path"
+		) {
+			const key =
+				current === "--project-title"
+					? "title"
+					: current === "--project-key"
+						? "key"
+						: "path";
+			const raw = requireValue(argv, index, current);
+			flags.selectors.push({
+				[key]: raw,
+			});
 			index += 1;
 			continue;
 		}
 		throw new AppError(`Unknown flag "${current}"`);
 	}
 
-	if (flags.projectTitles.length === 0) {
-		throw new AppError("Provide at least one --project-title value.");
+	if (flags.selectors.length === 0) {
+		throw new AppError(
+			"Provide --project-key, --project-path or a unique --project-title.",
+		);
 	}
 	return flags;
 }
@@ -112,23 +123,65 @@ function requireValue(argv: string[], index: number, flag: string): string {
 	return value;
 }
 
-function loadTruthProjects(path: string): Map<string, TruthProject> {
-	const payload = JSON.parse(readFileSync(path, "utf8")) as {
-		projects?: TruthProject[];
-	};
-	const byTitle = new Map<string, TruthProject>();
-	for (const project of payload.projects ?? []) {
-		const title = project.identity?.display_name?.trim();
-		if (title) {
-			byTitle.set(title, project);
-		}
-	}
-	return byTitle;
+export function planTruthRows(
+	index: TruthIndex,
+	selectors: Identity[],
+	pages: DataSourcePageRef[],
+	live: boolean,
+) {
+	const selected = new Set<TruthProject>();
+	return selectors.map((selector) => {
+		const match = resolveTruthProject(index, selector);
+		if (!match.row)
+			throw new AppError(
+				`Truth selection is ${match.state}. Check the project key or exact path.`,
+			);
+		const project = match.row;
+		const { display_name: title, path, project_key: key } = project.identity;
+		if (selected.has(project)) throw new AppError("Repeated project selection");
+		selected.add(project);
+		const existing = pages.filter((page) => {
+			const id = pageIdentity(page);
+			if (!id)
+				throw new AppError("Existing project page has an unreadable identity");
+			if (
+				id.title !== title &&
+				!(key && id.key === key) &&
+				projectPath(id.path ?? "") !== path
+			)
+				return false;
+			const target = resolveTruthProject(index, id);
+			if (!target.row)
+				throw new AppError(
+					"Existing project page has an ambiguous or unknown identity",
+				);
+			return target.row === project;
+		});
+		if (existing.length > 1)
+			throw new AppError("Multiple existing pages match the project");
+		return {
+			title,
+			path,
+			key,
+			action: existing.length
+				? "skip-existing"
+				: live
+					? "create"
+					: "would-create",
+			existingId: existing[0]?.id ?? null,
+			existingUrl: existing[0]?.url ?? null,
+			lastActive: project.derived.last_meaningful_activity_at,
+			project,
+		};
+	});
 }
 
-export function activityProperties(project: TruthProject, observed: string) {
+export function activityProperties(
+	project: TruthProject,
+	observed = losAngelesToday(),
+) {
 	const day = activityDate(
-		project.derived?.last_meaningful_activity_at,
+		project.derived.last_meaningful_activity_at,
 		observed,
 	);
 	return day ? { "Last Active": datePropertyValue(day) } : {};
@@ -139,16 +192,15 @@ function collapseWhitespace(value: string | undefined): string {
 }
 
 function localPath(project: TruthProject): string {
-	const relPath = project.identity?.path?.trim();
-	return relPath ? join(PROJECTS_ROOT, relPath) : PROJECTS_ROOT;
+	return join(PROJECTS_ROOT, project.identity.path);
 }
 
 function buildMarkdown(project: TruthProject, today: string): string {
 	const repo = project.identity?.repo_full_name?.trim() || "none";
 	const purpose = collapseWhitespace(project.declared?.purpose);
 	const note = collapseWhitespace(project.declared?.notes) || purpose;
-	const attention = project.derived?.attention_state ?? "active-infra";
-	const criticality = project.declared?.criticality ?? "high";
+	const attention = project.derived.attention_state || "unknown";
+	const criticality = project.declared.criticality || "unknown";
 	return [
 		`Created from GithubRepoAuditor portfolio truth on ${today} to close Local Portfolio projection drift.`,
 		"",
@@ -168,7 +220,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				description:
 					"Create approved Local Portfolio Project rows from GithubRepoAuditor truth.",
 				command:
-					"npm run portfolio-audit:create-local-project-rows-from-truth -- --project-title <title> [--project-title <title> ...] [--live]",
+					"npm run portfolio-audit:create-local-project-rows-from-truth -- --project-key <key> [--live]",
 				options: [
 					{ flag: "--live", description: "Create missing rows in Notion." },
 					{
@@ -181,11 +233,20 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					},
 					{
 						flag: "--truth-path <path>",
-						description: "Path to portfolio-truth-latest.json.",
+						description:
+							"Read only this JSON file, overriding the installed generation.",
+					},
+					{
+						flag: "--project-key <key>",
+						description: "Repeatable exact truth project key.",
+					},
+					{
+						flag: "--project-path <path>",
+						description: "Repeatable exact project path.",
 					},
 					{
 						flag: "--project-title <title>",
-						description: "Repeatable exact truth display name to create.",
+						description: "Repeatable exact, unique truth display name.",
 					},
 				],
 			}),
@@ -201,42 +262,42 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	)
 		throw new AppError("Expected a valid YYYY-MM-DD date for --today");
 	const observed = flags.today < today ? flags.today : today;
+	const readback = flags.truthPath
+		? await readExplicitPortfolioTruth(flags.truthPath)
+		: await readPortfolioTruth({ legacyPath: DEFAULT_TRUTH_PATH });
+	const truthProjects = indexTruthProjects(readback.payload, observed);
+	// Refuse an ambiguous or repeated selection before any provider call.
+	planTruthRows(truthProjects, flags.selectors, [], flags.live);
 	const token = resolveRequiredNotionToken(
 		"NOTION_TOKEN is required for Local Portfolio row creation",
 	);
 	const config = await loadLocalPortfolioControlTowerConfig(flags.config);
 	const sdk = createNotionSdkClient(token);
-	const truthProjects = loadTruthProjects(flags.truthPath);
 	const existingPages = await fetchAllPages(
 		sdk,
 		config.database.dataSourceId,
 		"Name",
+		{ exactProjectIdentity: true },
 	);
-	const existingTitles = new Map(
-		existingPages.map((page) => [page.title, page]),
+	const plans = planTruthRows(
+		truthProjects,
+		flags.selectors,
+		existingPages,
+		flags.live,
 	);
-
-	const plans = flags.projectTitles.map((title) => {
-		const project = truthProjects.get(title);
-		if (!project) {
-			throw new AppError(`Project title not found in truth snapshot: ${title}`);
-		}
-		const existing = existingTitles.get(title);
-		return {
-			title,
-			action: existing
-				? "skip-existing"
-				: flags.live
-					? "create"
-					: "would-create",
-			existingId: existing?.id ?? null,
-			existingUrl: existing?.url ?? null,
-			project,
-		};
-	});
 
 	const created: Array<{ title: string; id: string; url: string }> = [];
 	if (flags.live) {
+		if (plans.some((plan) => !plan.existingId && plan.key)) {
+			const schema = (await sdk.request({
+				path: `data_sources/${config.database.dataSourceId}`,
+				method: "get",
+			})) as { properties?: Record<string, { type?: string }> };
+			if (schema.properties?.["Project Key"]?.type !== "rich_text")
+				throw new AppError(
+					"Creation requires a rich-text Project Key property",
+				);
+		}
 		for (const plan of plans) {
 			if (plan.existingId) {
 				continue;
@@ -250,8 +311,14 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					parent: { data_source_id: config.database.dataSourceId },
 					properties: {
 						Name: titleValue(plan.title),
-						"Current State": selectPropertyValue("Active Build"),
-						"Portfolio Call": selectPropertyValue("Build Now"),
+						...(["active-product", "active-infra"].includes(
+							project.derived.attention_state,
+						)
+							? {
+									"Current State": selectPropertyValue("Active Build"),
+									"Portfolio Call": selectPropertyValue("Build Now"),
+								}
+							: {}),
 						"One-Line Pitch": richTextValue(purpose),
 						"Value / Outcome": richTextValue(purpose),
 						"Next Move": richTextValue(
@@ -262,6 +329,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 						),
 						"Start Here": richTextValue(localPath(project)),
 						"Local Path": richTextValue(localPath(project)),
+						...(plan.key ? { "Project Key": richTextValue(plan.key) } : {}),
 						...activityProperties(project, observed),
 					},
 					children: markdownToBlocks(buildMarkdown(project, flags.today)),
@@ -280,7 +348,23 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		live: flags.live,
 		today: flags.today,
 		dataSourceId: config.database.dataSourceId,
-		plans: plans.map(({ project: _project, ...plan }) => plan),
+		truthSource: flags.truthPath
+			? "explicit"
+			: readback.authoritative
+				? "generation"
+				: "legacy",
+		truthCoverage: truthProjects.coverage,
+		plans: plans.map(
+			({ title, path, key, action, existingId, existingUrl, lastActive }) => ({
+				title,
+				path,
+				key,
+				action,
+				existingId,
+				existingUrl,
+				lastActive,
+			}),
+		),
 		created,
 	};
 	recordCommandOutputSummary(output);

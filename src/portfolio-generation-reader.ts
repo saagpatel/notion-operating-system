@@ -155,6 +155,19 @@ function isMissing(error: unknown): boolean {
 	);
 }
 
+export async function readExplicitPortfolioTruth(
+	file: string,
+): Promise<PortfolioTruthReadback> {
+	const legacyBytes = await readRegular(file, "legacy portfolio truth");
+	return {
+		payload: parseObject(legacyBytes, "legacy portfolio truth"),
+		artifactSha256: sha256(legacyBytes),
+		generationId: null,
+		manifestSha256: null,
+		authoritative: false,
+	};
+}
+
 export async function readPortfolioTruth(options: {
 	generationRoot?: string;
 	legacyPath: string;
@@ -173,17 +186,7 @@ export async function readPortfolioTruth(options: {
 		);
 	} catch (error) {
 		if (!isMissing(error)) throw error;
-		const legacyBytes = await readRegular(
-			options.legacyPath,
-			"legacy portfolio truth",
-		);
-		return {
-			payload: parseObject(legacyBytes, "legacy portfolio truth"),
-			artifactSha256: sha256(legacyBytes),
-			generationId: null,
-			manifestSha256: null,
-			authoritative: false,
-		};
+		return readExplicitPortfolioTruth(options.legacyPath);
 	}
 
 	const pointer = parseObject(pointerBytes, "portfolio generation pointer");

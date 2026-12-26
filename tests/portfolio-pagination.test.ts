@@ -1,0 +1,33 @@
+import { expect, test, vi } from "vitest";
+import { fetchAllPages } from "../src/notion/local-portfolio-control-tower-live.js";
+test("requires complete project enumeration and preserves exact names", async () => {
+	const request = vi.fn();
+	const read = () =>
+		fetchAllPages(
+			{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+			"source",
+			"Name",
+			{ exactProjectIdentity: true },
+		);
+	for (const response of [
+		{ results: [], has_more: true },
+		{ results: [] },
+		{ has_more: false },
+		{ has_more: false, results: [], next_cursor: "bad" },
+	]) {
+		request.mockResolvedValueOnce(response);
+		await expect(read()).rejects.toThrow();
+	}
+	const part = { results: [], has_more: true, next_cursor: "first" };
+	request.mockResolvedValueOnce(part).mockResolvedValueOnce(part);
+	await expect(read()).rejects.toThrow(/pagination/);
+	const page = {
+		id: "0123456789abcdef0123456789abcdef",
+		url: "",
+		properties: { Name: { type: "title", title: [{ plain_text: "Alpha " }] } },
+	};
+	request
+		.mockResolvedValueOnce(part)
+		.mockResolvedValueOnce({ results: [page], has_more: false });
+	expect((await read())[0]?.title).toBe("Alpha ");
+});

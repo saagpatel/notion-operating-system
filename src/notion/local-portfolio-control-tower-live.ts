@@ -47,6 +47,7 @@ interface RelationPropertyItemClient {
 }
 
 export interface FetchAllPagesOptions {
+	exactProjectIdentity?: boolean;
 	filter?: Record<string, unknown>;
 	sorts?: Array<Record<string, unknown>>;
 	pageSize?: number;
@@ -97,6 +98,7 @@ export async function fetchAllPages(
 	options: FetchAllPagesOptions = {},
 ): Promise<DataSourcePageRef[]> {
 	const pages: DataSourcePageRef[] = [];
+	const seenCursors = new Set<string>();
 	let nextCursor: string | undefined;
 	const pageSize = Math.max(
 		1,
@@ -136,20 +138,49 @@ export async function fetchAllPages(
 						next_cursor?: string | null;
 					});
 
+		if (options.exactProjectIdentity) {
+			if (
+				!Array.isArray(response.results) ||
+				typeof response.has_more !== "boolean" ||
+				options.maxResults !== undefined
+			)
+				throw new Error("Incomplete project inventory");
+			const cursor = response.next_cursor;
+			if (response.has_more) {
+				if (
+					typeof cursor !== "string" ||
+					!cursor.trim() ||
+					seenCursors.has(cursor)
+				)
+					throw new Error("Incomplete project pagination");
+				seenCursors.add(cursor);
+			} else if (cursor != null)
+				throw new Error("Inconsistent project pagination");
+		}
 		for (const page of response.results ?? []) {
 			if (page.in_trash || page.archived) {
 				continue;
 			}
+			const title = (
+				page.properties as Record<string, NotionPageProperty> | undefined
+			)?.[titlePropertyName];
+			if (
+				options.exactProjectIdentity &&
+				(!page.id?.trim() ||
+					title?.type !== "title" ||
+					title.has_more ||
+					!Array.isArray(title.title) ||
+					title.title.some((item) => typeof item?.plain_text !== "string"))
+			)
+				throw new Error("Unreadable project identity");
 			pages.push({
 				id: normalizeNotionId(page.id),
 				url: page.url,
 				createdTime: page.created_time,
 				lastEditedTime: page.last_edited_time,
-				title: titleFromProperty(
-					(page.properties as Record<string, NotionPageProperty> | undefined)?.[
-						titlePropertyName
-					],
-				),
+				title: options.exactProjectIdentity
+					? (title?.title?.map((item) => item.plain_text).join("") ?? "")
+					: titleFromProperty(title),
 				properties: (page.properties ?? {}) as Record<
 					string,
 					NotionPageProperty
