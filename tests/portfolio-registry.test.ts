@@ -165,12 +165,18 @@ test("dataset publishes separate registry values for namesakes in both input ord
 					},
 				);
 			const pages = await read([page("a", left), page("b", right)]);
+			const single = indexTruthProjects({ projects: [pair[0]!] });
+			expect(single.lookup({ title: "Twin", path: left + "." }).state).toBe(
+				"matched",
+			);
 			const disputed = await read([page("a", left), page("b", left + ".")]);
 			for (const group of [disputed, [...disputed].reverse()])
-				expect(planRegistryBackfill(group, dataset)).toEqual([
-					undefined,
-					undefined,
-				]);
+				expect(
+					planRegistryBackfill(group, {
+						...dataset,
+						lookupTruth: single.lookup,
+					}),
+				).toEqual([undefined, undefined]);
 			const { buildDateProperties, linkedBuildPlan } =
 				await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
 			const missing = await read([page("c", "")]);
