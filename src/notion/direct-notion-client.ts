@@ -203,6 +203,12 @@ export class DirectNotionClient implements NotionApi {
 			propertyId,
 		);
 	}
+	public async retrieveRollupCount(pageId: string, propertyId: string) {
+		return new PageIdentityReader(this.http).retrieveRollupCount(
+			pageId,
+			propertyId,
+		);
+	}
 	public async retrievePagePropertyItems(input: {
 		pageId: string;
 		propertyId: string;
@@ -634,6 +640,94 @@ export class PageIdentityReader {
 			requestJson<T extends object>(path: string): Promise<T>;
 		},
 	) {}
+	/** Count rollups expose the aggregate on the last property page only. */
+	public async retrieveRollupCount(
+		pageId: string,
+		propertyId: string,
+	): Promise<number> {
+		const seen = new Set<string>();
+		let cursor: string | undefined;
+		const path =
+			"/pages/" +
+			encodeNotionPathSegment(pageId) +
+			"/properties/" +
+			encodeNotionPathSegment(propertyId);
+		for (;;) {
+			const params = new URLSearchParams({ page_size: "100" });
+			if (cursor) params.set("start_cursor", cursor);
+			const response = await this.http.requestJson<{
+				property_item?: {
+					type?: string;
+					id?: string;
+					next_url?: string | null;
+					rollup?: {
+						type?: string;
+						number?: number;
+						function?: string;
+						unsupported?: unknown;
+						incomplete?: unknown;
+					};
+				};
+				results?: unknown[];
+				has_more?: boolean;
+				next_cursor?: string | null;
+				request_status?: { type?: string; incomplete_reason?: unknown };
+			}>(path + "?" + params.toString());
+			const item = response.property_item,
+				rollup = item?.rollup;
+			if (
+				!Array.isArray(response.results) ||
+				typeof response.has_more !== "boolean" ||
+				item?.type !== "rollup" ||
+				item.id !== propertyId ||
+				rollup?.function !== "count" ||
+				"unsupported" in rollup ||
+				(response.request_status !== undefined &&
+					(response.request_status?.type !== "complete" ||
+						response.request_status.incomplete_reason != null))
+			)
+				throw new Error("Unverified rollup response");
+			if (!response.has_more) {
+				if (
+					response.next_cursor != null ||
+					item.next_url != null ||
+					rollup.type !== "number" ||
+					"incomplete" in rollup ||
+					typeof rollup.number !== "number" ||
+					!Number.isSafeInteger(rollup.number) ||
+					rollup.number < 0
+				)
+					throw new Error("Incomplete final count");
+				return rollup.number;
+			}
+			const next = response.next_cursor;
+			if (
+				!(
+					(rollup.type === "incomplete" && !("number" in rollup)) ||
+					(rollup.type === "number" &&
+						!("incomplete" in rollup) &&
+						typeof rollup.number === "number" &&
+						Number.isSafeInteger(rollup.number) &&
+						rollup.number >= 0)
+				) ||
+				typeof next !== "string" ||
+				!next.trim() ||
+				seen.has(next)
+			)
+				throw new Error("Invalid count pagination");
+			if (item.next_url !== undefined) {
+				if (typeof item.next_url !== "string" || !URL.canParse(item.next_url))
+					throw new Error("Invalid count continuation");
+				const cursors = new URL(item.next_url).searchParams.getAll(
+					"start_cursor",
+				);
+				if (cursors.length !== 1 || cursors[0] !== next)
+					throw new Error("Inconsistent count continuation");
+			}
+			seen.add(next);
+			cursor = next;
+		}
+	}
 	public async retrievePageState(
 		pageId: string,
 	): Promise<DirectNotionPageState> {
