@@ -1,3 +1,4 @@
+import { markedPayload } from "./notion/property-evidence.js";
 import { z } from "zod";
 
 import type { WriteVerification } from "./publishing/write-verification.js";
@@ -50,22 +51,35 @@ export const SafeDefaultsSchema = z
 		templatePollTimeoutMs: 30000,
 	});
 
-export const SchemaSnapshotPropertySchema = z.object({
-	id: z.string().optional(),
-	relation: z.object({ data_source_id: z.string().optional() }).optional(),
-	rollup: z
-		.object({
-			relation_property_id: z.string().optional(),
-			rollup_property_id: z.string().optional(),
-			function: z.string().optional(),
-		})
-		.optional(),
-	unsupported: z.boolean().optional(),
-	incomplete: z.boolean().optional(),
-	name: z.string(),
-	type: z.string(),
-	writable: z.boolean(),
-});
+export const SchemaSnapshotPropertySchema = z.preprocess(
+	(value) => {
+		if (
+			!value ||
+			typeof value !== "object" ||
+			Array.isArray(value) ||
+			!markedPayload(value)
+		)
+			return value;
+		// Preserve warnings before the parser discards unknown descriptor metadata.
+		return { ...value, unsupported: true };
+	},
+	z.object({
+		id: z.string().optional(),
+		relation: z.object({ data_source_id: z.string().optional() }).optional(),
+		rollup: z
+			.object({
+				relation_property_id: z.string().optional(),
+				rollup_property_id: z.string().optional(),
+				function: z.string().optional(),
+			})
+			.optional(),
+		unsupported: z.boolean().optional(),
+		incomplete: z.boolean().optional(),
+		name: z.string(),
+		type: z.string(),
+		writable: z.boolean(),
+	}),
+);
 
 export const SchemaSnapshotSchema = z.object({
 	id: z.string().optional(),
