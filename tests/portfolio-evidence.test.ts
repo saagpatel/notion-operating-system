@@ -103,6 +103,24 @@ test("selectors with conflicting payloads or incomplete status are opaque", asyn
 	const { inlineSelector } =
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	for (const name of ["Project Key", "Local Path"] as const) {
+		expect(inlineSelector({ properties: {} }, name)).toEqual({
+			complete: true,
+			text: "",
+		});
+		expect(
+			inlineSelector(
+				{
+					properties: {
+						[name]: {
+							type: "rich_text",
+							id: "field",
+							rich_text: [{ plain_text: "valid" }],
+						},
+					},
+				},
+				name,
+			),
+		).toEqual({ complete: true, text: "valid" });
 		const read = (extra: Record<string, unknown>) =>
 			inlineSelector(
 				{
