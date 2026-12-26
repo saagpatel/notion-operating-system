@@ -73,6 +73,7 @@ const hydratedTitles = new WeakMap<
 const hydratedProperties = new WeakMap<object, TitleCell>();
 // The marker travels with object spread. A provider JSON field cannot set it.
 // Keep the snapshot private, scoped to these objects, never a global page ID.
+const seenHydration = new WeakSet<object>();
 const requiredTitle = Symbol("verified title required");
 const hydratedPages = new WeakMap<object, TitleCell>();
 type PageView = Pick<DataSourcePageRef, "properties"> &
@@ -82,17 +83,46 @@ function marker(page: PageView) {
 }
 function hasHydration(page: PageView) {
 	return (
+		seenHydration.has(page) ||
 		requiredTitle in page ||
 		hydratedPages.has(page) ||
 		hydratedProperties.has(page.properties) ||
 		Object.values(page.properties).some((value) => hydratedTitles.has(value))
 	);
 }
+function retainRequirement(page: PageView, cell: TitleCell | null) {
+	seenHydration.add(page);
+	const descriptor = Object.getOwnPropertyDescriptor(page, requiredTitle);
+	if (
+		!descriptor?.enumerable ||
+		descriptor.value !== cell ||
+		descriptor.configurable ||
+		descriptor.writable
+	) {
+		try {
+			Object.defineProperty(page, requiredTitle, {
+				value: cell,
+				enumerable: true,
+				configurable: false,
+				writable: false,
+			});
+		} catch {
+			return false;
+		}
+	}
+	return true;
+}
 function intact(page: PageView) {
 	const cells = Object.values(page.properties).filter((value) =>
 		hydratedTitles.has(value),
 	);
 	const cell = cells[0];
+	const required =
+		hydratedPages.get(page) ??
+		marker(page) ??
+		hydratedProperties.get(page.properties) ??
+		(cells.length === 1 ? cell : null);
+	if (!retainRequirement(page, required ?? null)) return false;
 	if (cells.length !== 1 || !cell) return false;
 	const record = hydratedTitles.get(cell);
 	if (
@@ -113,24 +143,6 @@ function intact(page: PageView) {
 		(!("id" in page) && hydratedProperties.get(page.properties) !== cell)
 	)
 		return false;
-	const descriptor = Object.getOwnPropertyDescriptor(page, requiredTitle);
-	if (
-		!descriptor?.enumerable ||
-		descriptor.value !== cell ||
-		descriptor.configurable ||
-		descriptor.writable
-	) {
-		try {
-			Object.defineProperty(page, requiredTitle, {
-				value: cell,
-				enumerable: true,
-				configurable: false,
-				writable: false,
-			});
-		} catch {
-			return false;
-		}
-	}
 	hydratedPages.set(page, cell);
 	hydratedProperties.set(page.properties, cell);
 	return true;
@@ -182,7 +194,7 @@ export function recordHydratedTitle(page: DataSourcePageRef, cell: TitleCell) {
 }
 function partialTitle(page: DataSourcePageRef): string | undefined {
 	if (hasHydration(page))
-		return "id" in page && "title" in page && intact(page) ? undefined : "";
+		return intact(page) && "id" in page && "title" in page ? undefined : "";
 	if (
 		Object.values(page.properties).filter((cell) => cell?.type === "title")
 			.length > 1
@@ -218,6 +230,7 @@ export function selectorText(
 ) {
 	if (hasHydration(page) && !intact(page)) return { complete: false, text: "" };
 	const candidate = page.properties[name];
+	if (candidate?.id === "title") return { complete: false, text: "" };
 	if (
 		candidate?.id !== undefined &&
 		Object.values(page.properties).filter((other) => other?.id === candidate.id)
