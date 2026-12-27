@@ -587,6 +587,18 @@ function extractRequiredId(sourceUrl: string, alias: string): string {
 	return id;
 }
 
+function liveRelation(relation: NonNullable<PropertySchema["relation"]>) {
+	return {
+		data_source_id: relation.data_source_id,
+		...("type" in relation ? { type: relation.type } : {}),
+		...("dual_property" in relation
+			? { dual_property: relation.dual_property }
+			: {}),
+		...("single_property" in relation
+			? { single_property: relation.single_property }
+			: {}),
+	};
+}
 function mapPropertySchema(
 	name: string,
 	property: {
@@ -626,7 +638,7 @@ function mapPropertySchema(
 	return {
 		...markers(property),
 		...(property.type === "relation" && property.relation
-			? { relation: { data_source_id: property.relation.data_source_id } }
+			? { relation: liveRelation(property.relation) }
 			: {}),
 		...(markedPayload(property) ? { unsupported: true } : {}),
 		id: property.id,
