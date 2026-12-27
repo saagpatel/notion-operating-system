@@ -675,6 +675,9 @@ function parseProject(
 	const fields = object(declared);
 	const signals = object(derived);
 	const attention = text(signals.attention_state);
+	const stack = Array.isArray(signals.stack)
+		? Array.from(signals.stack, text)
+		: [];
 	return {
 		registry: projectRegistry(object(value)),
 		identity: {
@@ -697,11 +700,7 @@ function parseProject(
 				observed,
 				cutoffs,
 			),
-			stack:
-				Array.isArray(signals.stack) &&
-				signals.stack.every((item) => !!text(item))
-					? signals.stack.map(text).filter(Boolean)
-					: [],
+			stack: stack.every(Boolean) ? stack : [],
 		},
 	};
 }
