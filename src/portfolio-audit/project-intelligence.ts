@@ -126,6 +126,7 @@ export interface ProjectIntelligenceRow {
 	monetizationValue: string;
 	keyIntegrations: string;
 	projectHealthNotes: string;
+	verifiedHealthNotes?: string;
 	knownRisks: string;
 	whatWorks: string;
 	missingCorePieces: string;
@@ -927,6 +928,7 @@ function buildProjectRow(input: {
 			) ?? "",
 		keyIntegrations,
 		projectHealthNotes,
+		verifiedHealthNotes: compactText([registry?.notes, canonicalNotes]),
 		knownRisks,
 		whatWorks: detail?.whatWorks ?? "",
 		missingCorePieces: detail?.missing ?? "",

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { normalizedReferenceId } from "./identity-fragment.js";
 import {
 	confirmPage,
@@ -268,7 +269,9 @@ export async function runActivityRefreshCommand(
 			return map;
 		}, new Map());
 
-	let changedRows = 0;
+	let changedRows = 0,
+		withheldOwnership = 0,
+		withheldSchema = 0;
 	let lastActiveUpdates = 0;
 	let buildDateUpdates = 0;
 	let buildRelationUpdates = 0;
@@ -382,6 +385,62 @@ export async function runActivityRefreshCommand(
 			continue;
 		}
 
+		if (live) {
+			if (change.lastActive) {
+				const fresh = await fetchProjectInventory(
+					sdk,
+					config.database.dataSourceId,
+					projectSchema.titlePropertyName,
+					projectSchema,
+				);
+				const joined = joinIntelligencePages(
+					fresh,
+					dataset.projects,
+					dataset.lookupTruth,
+				);
+				const owners = fresh.flatMap((candidate, i) =>
+					candidate.id === page.id ? [joined[i]] : [],
+				);
+				if (
+					owners.length !== 1 ||
+					owners[0]?.state !== "matched" ||
+					owners[0].row !== project
+				) {
+					delete updates["Last Active"];
+					delete change.lastActive;
+					lastActiveUpdates--;
+					withheldOwnership++;
+				}
+			}
+			if (!Object.keys(updates).length) continue;
+			const currentSchema = await api.retrieveDataSource(
+				config.database.dataSourceId,
+			);
+			for (const name of Object.keys(updates)) {
+				if (
+					isDeepStrictEqual(
+						currentSchema.properties[name],
+						projectSchema.properties[name],
+					)
+				)
+					continue;
+				delete updates[name];
+				withheldSchema++;
+				if (name === "Last Active") {
+					delete change.lastActive;
+					lastActiveUpdates--;
+				}
+				if (name === "Build Sessions") {
+					delete change.buildSessionsLinked;
+					buildRelationUpdates--;
+				}
+				if (name === "Last Build Session Date") {
+					delete change.lastBuildSessionDate;
+					buildDateUpdates--;
+				}
+			}
+			if (!Object.keys(updates).length) continue;
+		}
 		changedRows += 1;
 		if (sampleChanges.length < limit) {
 			sampleChanges.push(change);
@@ -403,6 +462,8 @@ export async function runActivityRefreshCommand(
 
 	const output = {
 		ok: true,
+		withheldSchema,
+		withheldOwnership,
 		live,
 		incompleteBuildRelations,
 		oversizedBuildRelations,

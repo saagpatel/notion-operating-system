@@ -1,3 +1,5 @@
+import { normalizedReferenceId } from "../../notion/identity-fragment.js";
+import { isDeepStrictEqual } from "node:util";
 import {
 	confirmPage,
 	sourceDay,
@@ -191,11 +193,20 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const config = await loadLocalPortfolioControlTowerConfig();
 	const workspaceIds = await WorkspaceIds.load();
 	const source = workspaceIds.getDataSource("localProjects");
-	const schema = await sdk.request<ChoiceSchema>({
-		path: "data_sources/" + source,
-		method: "get",
-	});
-	if (markedPayload(schema)) throw new Error("Incomplete project schema");
+	const readSchema = async () => {
+		const result = await sdk.request<ChoiceSchema>({
+			path: "data_sources/" + source,
+			method: "get",
+		});
+		if (
+			!normalizedReferenceId(source) ||
+			normalizedReferenceId(result.id) !== normalizedReferenceId(source) ||
+			markedPayload(result)
+		)
+			throw new Error("Incomplete project schema");
+		return result;
+	};
+	const schema = await readSchema();
 
 	const [
 		{ projects: intelligenceProjects, scope, lookupTruth },
@@ -259,6 +270,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const buildSessionsByProjectId = groupBuildSessionsByProjectId(buildSessions);
 	const workflowRunsByProjectId = groupWorkflowRunsByProjectId(events);
 
+	let withheldOwnership = 0,
+		withheldSchema = 0;
 	const plans: FieldPlan[] = [];
 	const failures: Array<{ title: string; error: string }> = [];
 
@@ -401,45 +414,78 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		}
 		plan.updatedFields = Object.keys(plan.properties);
 		if (!plan.updatedFields.length) continue;
-		plans.push(plan);
-
-		if (flags.live) {
-			try {
+		if (!flags.live) {
+			plans.push(plan);
+			continue;
+		}
+		try {
+			const buildField = "Last Build Session Date";
+			if (
+				intelligence &&
+				plan.updatedFields.some((name) => name !== buildField)
+			) {
+				const fresh = await fetchProjectInventory(
+					sdk,
+					source,
+					"Name",
+					schema,
+					true,
+				);
 				if (
-					"Project Key" in plan.properties ||
-					"Local Path" in plan.properties
-				) {
-					const fresh = await fetchProjectInventory(
-						sdk,
-						source,
-						"Name",
-						schema,
-						true,
-					);
-					if (
-						!stillOwnsIdentity(
-							page.id,
-							intelligence,
-							fresh,
-							intelligenceProjects,
-							lookupTruth,
-						)
+					!stillOwnsIdentity(
+						page.id,
+						intelligence,
+						fresh,
+						intelligenceProjects,
+						lookupTruth,
 					)
-						throw new Error(
-							"Project ownership changed before repair. Refresh the inventory.",
-						);
+				) {
+					for (const name of plan.updatedFields)
+						if (name !== buildField) delete plan.properties[name];
+					withheldOwnership++;
 				}
-				await confirmPage(api, page, source, plan.updatedFields);
-				await api.updatePageProperties({
-					pageId: page.id,
-					properties: plan.properties,
-				});
-			} catch (error) {
-				failures.push({
-					title: page.title,
-					error: toErrorMessage(error),
-				});
 			}
+			// Re-read the exact schema after potentially slow inventory checks. Require
+			// the same destination descriptor including the selected name and option ID.
+			const current = await readSchema();
+			for (const name of Object.keys(plan.properties)) {
+				if (
+					!isDeepStrictEqual(schema.properties[name], current.properties[name])
+				) {
+					delete plan.properties[name];
+					withheldSchema++;
+				}
+			}
+			if (
+				["Project Key", "Local Path"].some(
+					(name) =>
+						plan.updatedFields.includes(name) &&
+						!Object.hasOwn(plan.properties, name),
+				)
+			) {
+				delete plan.properties["Project Key"];
+				delete plan.properties["Local Path"];
+			}
+			if (
+				!isDeepStrictEqual(
+					schema.properties["Last Active"],
+					current.properties["Last Active"],
+				)
+			)
+				delete plan.properties["Last Meaningful Work"];
+			plan.updatedFields = Object.keys(plan.properties);
+			if (!plan.updatedFields.length) continue;
+			plans.push(plan);
+			await confirmPage(api, page, source, plan.updatedFields);
+			await api.updatePageProperties({
+				pageId: page.id,
+				properties: plan.properties,
+			});
+		} catch (error) {
+			failures.push({
+				title: page.title,
+				error: toErrorMessage(error),
+			});
 		}
 	}
 
@@ -460,6 +506,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		ambiguousProjects: matches.filter((match) => match.state === "ambiguous")
 			.length,
 		projectsNeedingUpdates: plans.length,
+		withheldOwnership,
+		withheldSchema,
 		fieldCounts: Object.fromEntries(
 			[...fieldCounts.entries()].sort((left, right) => right[1] - left[1]),
 		),
@@ -710,7 +758,7 @@ function buildFieldPlan(
 		) {
 			const health = healthProperties(
 				live.projectHealthNotes,
-				intelligence,
+				{ projectHealthNotes: intelligence.verifiedHealthNotes ?? "" },
 				"",
 			);
 			Object.assign(properties, health);

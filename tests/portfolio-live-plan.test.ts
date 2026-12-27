@@ -2,6 +2,8 @@ import { test, expect, vi } from "vitest";
 const { update, projects, builds, data } = vi.hoisted(() => ({
 	update: vi.fn(),
 	data: {
+		row: {},
+		rename: false,
 		sourceId: "33333333-3333-4333-8333-333333333333",
 		buildId: "44444444-4444-4444-8444-444444444444",
 		pages: new Map<string, Record<string, unknown>>(),
@@ -9,6 +11,12 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		doc: "",
 		activity: "2024-02-02",
 		columns: {
+			"Project Health Notes": { type: "rich_text", id: "notes" },
+			Status: {
+				id: "status",
+				type: "select",
+				select: { options: [{ id: "one", name: "Running" }] },
+			},
 			"Build Sessions": {
 				type: "relation",
 				id: "links",
@@ -57,7 +65,12 @@ vi.mock("../src/config/workspace-ids.js", () => ({
 }));
 vi.mock("../src/notion/notion-sdk.js", () => ({
 	createNotionSdkClient: () => ({
-		request: async () => ({ id: data.sourceId, properties: data.columns }),
+		request: async () => {
+			const properties = structuredClone(data.columns);
+			if (data.rename && projects.mock.calls.length > 0)
+				properties.Status.select.options[0]!.name = "Parked";
+			return { id: data.sourceId, properties };
+		},
 	}),
 }));
 vi.mock("../src/notion/direct-notion-client.js", () => ({
@@ -76,18 +89,25 @@ vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 		scope: { sourceCoverage: { source: data.source } },
 	}),
 	joinIntelligencePages: (rows: unknown[]) =>
-		rows.map(() => ({
-			state: "matched",
-			row: {
-				primaryContextDoc: data.doc,
-				stack: "Node",
-				canonicalNotes: "Stack: Node.js",
-				verifiedStack: "",
-				relativePath: "alpha",
-				lastActive: data.activity,
-				projectKey: "stale",
-			},
-		})),
+		rows.map(() =>
+			rows.length !== 1
+				? { state: "ambiguous" }
+				: {
+						state: "matched",
+						row: Object.assign(data.row, {
+							projectHealthNotes: "private CLAUDE.md phase",
+							verifiedHealthNotes: "",
+							workbookSelections: { Status: "Running" },
+							primaryContextDoc: data.doc,
+							stack: "Node",
+							canonicalNotes: "Stack: Node.js",
+							verifiedStack: "",
+							relativePath: "alpha",
+							lastActive: data.activity,
+							projectKey: "stale",
+						}),
+					},
+		),
 }));
 vi.mock(
 	"../src/notion/local-portfolio-control-tower-live.js",
@@ -209,6 +229,7 @@ test("generation plans leave missing context and run commands empty until a docu
 					id: "active",
 					date: { start: "2024-02-01" },
 				},
+				"Project Health Notes": { ...rich, id: "notes" },
 				"Primary Context Doc": { ...rich, id: "doc" },
 				"Last Meaningful Work": { ...rich, id: "work" },
 				"Primary Run Command": rich,
@@ -351,6 +372,75 @@ test("incomplete and future live activity cannot authorize descriptions", async 
 		vi.useRealTimers();
 		data.source = "legacy";
 		data.activity = "2024-02-02";
+		log.mockRestore();
+	}
+});
+
+test("live writes withhold renamed select options and disputed owners while preserving linked evidence", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const row = {
+		id,
+		title: "Alpha",
+		url: "",
+		properties: {
+			"Last Active": { id: "active", type: "date", date: null },
+			Status: { id: "status", type: "select", select: null },
+			"Last Build Session Date": { id: "when", type: "date", date: null },
+			"Primary Context Doc": { id: "doc", type: "rich_text", rich_text: [] },
+		},
+	};
+	const other = { ...row, id: "22222222-2222-4222-8222-222222222222" };
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		data.source = "generation";
+		data.doc = "AGENTS.md";
+		data.activity = "2024-02-02";
+		for (const dispute of [false, true])
+			for (const command of [
+				() => main(["--live"]),
+				() => runActivityRefreshCommand({ live: true }),
+			]) {
+				data.rename = true;
+				projects
+					.mockReset()
+					.mockResolvedValueOnce([row])
+					.mockResolvedValue(dispute ? [row, other] : [row]);
+				builds
+					.mockReset()
+					.mockResolvedValueOnce([
+						{
+							id: other.id,
+							title: "Build",
+							properties: {
+								"Session Date": { type: "date", date: { start: "2024-01-02" } },
+								"Local Project": { type: "relation", relation: [{ id }] },
+							},
+						},
+					])
+					.mockResolvedValue([]);
+				update.mockClear();
+				await command();
+				expect(update).toHaveBeenCalledTimes(1);
+				const props = update.mock.calls[0]?.[0].properties;
+				expect(props).not.toHaveProperty("Status");
+				expect(props["Last Build Session Date"]).toEqual({
+					date: { start: "2024-01-02" },
+				});
+				if (dispute)
+					expect(Object.keys(props)).toEqual(["Last Build Session Date"]);
+				else
+					expect(props["Last Active"]).toEqual({
+						date: { start: "2024-02-02" },
+					});
+			}
+	} finally {
+		data.rename = false;
+		data.source = "legacy";
+		data.doc = "";
 		log.mockRestore();
 	}
 });
