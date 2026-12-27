@@ -248,12 +248,6 @@ vi.mock(
 			data.pages.clear();
 			const rows = await projects();
 			for (const row of rows) {
-				for (const [key, id] of [
-					["Local Project", "relation"],
-					["Session Date", "session"],
-					["Occurred At", "occurred"],
-				] as const)
-					if (row.properties[key]) row.properties[key].id ??= id;
 				row.properties[name] ??= {
 					type: "title",
 					id: "title",
