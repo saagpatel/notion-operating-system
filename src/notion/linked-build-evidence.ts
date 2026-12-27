@@ -11,7 +11,7 @@ import { normalizedReferenceId } from "./identity-fragment.js";
 import type { DirectNotionClient } from "./direct-notion-client.js";
 import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js";
 import { snapshotRevision } from "./snapshot-revision.js";
-import { markedPayload } from "./property-evidence.js";
+import { markedPayload, propertyKey } from "./property-evidence.js";
 import { sourceDay, destinationDate } from "./portfolio-date-evidence.js";
 import { activityDate } from "../portfolio-audit/portfolio-truth.js";
 
@@ -29,6 +29,39 @@ export function createdFallback(
 	) === null && snapshotRevision(row.createdTime)
 		? (activityDate(row.createdTime, undefined, [at]) ?? "")
 		: "";
+}
+function classification(value: unknown) {
+	if (
+		!value ||
+		typeof value !== "object" ||
+		Array.isArray(value) ||
+		markedPayload(value) ||
+		Object.keys(value).some(
+			(k) =>
+				!["id", "type", "select", "request_status", "has_more"].includes(k),
+		)
+	)
+		return;
+	const cell = value as {
+		type?: unknown;
+		id?: unknown;
+		select?: { name?: unknown; id?: unknown };
+		has_more?: unknown;
+	};
+	if (
+		cell.type !== "select" ||
+		("has_more" in cell && cell.has_more !== false) ||
+		typeof cell.select?.name !== "string" ||
+		Object.keys(cell.select).some(
+			(k) => !["id", "name", "color", "description"].includes(k),
+		)
+	)
+		return;
+	return {
+		id: propertyKey(cell.id),
+		option: cell.select.id,
+		name: cell.select.name,
+	};
 }
 async function unchanged(
 	api: DirectNotionClient,
@@ -63,7 +96,13 @@ async function unchanged(
 		["Local Project", ...fields].every(
 			(k) =>
 				Object.hasOwn(current.properties, k) &&
-				isDeepStrictEqual(row.properties[k], current.properties[k]),
+				(k === "Signal Type"
+					? !!classification(row.properties[k]) &&
+						isDeepStrictEqual(
+							classification(row.properties[k]),
+							classification(current.properties[k]),
+						)
+					: isDeepStrictEqual(row.properties[k], current.properties[k])),
 		)
 	);
 }
@@ -190,7 +229,9 @@ export async function confirmLatest(
 						revision: row.lastEditedTime,
 						relation: row.properties["Local Project"],
 						date,
-						signal: session ? undefined : row.properties["Signal Type"],
+						signal: session
+							? undefined
+							: classification(row.properties["Signal Type"]),
 						created:
 							session && columns && date?.date === null
 								? row.createdTime
