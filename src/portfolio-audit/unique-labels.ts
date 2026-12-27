@@ -1,4 +1,4 @@
-import { resolve, join } from "node:path";
+import { resolve, join, relative, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { normalizedReferenceId } from "../notion/identity-fragment.js";
 import { projectPath } from "./portfolio-truth.js";
@@ -97,10 +97,17 @@ export function matchProjectLabels<
 	}
 	function spellings(value: string) {
 		if (!value) return [];
+		// Reconstruct the spelling the old writer saw after lexical
+		// resolution inside the project root. Only the relative form
+		// exposes leading whitespace in the first directory name.
+		const local = relative(alias(resolve(root)), alias(value));
+		const inside =
+			local !== ".." && !local.startsWith("../") && !isAbsolute(local);
 		return [
 			sentence(value),
 			sentence(projectPath(value)),
 			sentence(resolve(root, value)),
+			inside ? sentence(local) : "",
 		];
 	}
 	for (const page of pages) {

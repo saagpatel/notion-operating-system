@@ -814,3 +814,43 @@ test("dotless i stays distinct in exact directory paths", async () => {
 		evidence.projects = [];
 	}
 });
+test("resolve root-relative aliases before rendering a legacy directory name", async () => {
+	try {
+		evidence.projects = [
+			{ projectName: "Dotted", relativePath: "Widget.", primaryTool: "gpt" },
+		];
+		const dotted = { ...rows[1]!, title: "Dotted" };
+		for (const stored of [
+			"././ Widget",
+			"Group/../ Widget",
+			"././ Widget /",
+			"././ WIDGET",
+			"././Other/ Widget",
+		]) {
+			const former = {
+				...rows[0]!,
+				title: "Former",
+				properties: { "Local Path": { rich_text: [{ plain_text: stored }] } },
+			};
+			for (const order of [
+				[former, dotted],
+				[dotted, former],
+			]) {
+				pages.mockReturnValue(order);
+				update
+					.mockReset()
+					.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+				const result = (await run(true)).result;
+				if (stored.includes("Other/")) {
+					expect(result.withheldTitles).toEqual(["Former"]);
+					expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([dotted.id]);
+				} else {
+					expect(result.withheldTitles).toEqual(order.map((p) => p.title));
+					expect(update).not.toHaveBeenCalled();
+				}
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
