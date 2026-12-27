@@ -260,7 +260,9 @@ export async function confirmLatest(
 	sdk: Parameters<typeof readBuildSources>[0],
 	policy: {
 		observed: string;
-		observeSessions?: (rows: DataSourcePageRef[]) => void;
+		observeSessions?: (
+			rows: Awaited<ReturnType<typeof readBuildSources>>,
+		) => void;
 	},
 	...args: Parameters<typeof confirmBuildDate>
 ) {
