@@ -924,7 +924,11 @@ function titleEvidence(input: unknown) {
 		cell.type !== "title" ||
 		!Array.isArray(cell.title) ||
 		(cell.has_more !== undefined && typeof cell.has_more !== "boolean") ||
-		incompleteEnvelope(cell) ||
+		markedPayload(cell) ||
+		Object.keys(cell).some(
+			(key) =>
+				!["type", "id", "title", "has_more", "request_status"].includes(key),
+		) ||
 		cell.title.some((item) => typeof item?.plain_text !== "string")
 	)
 		throw new Error("Invalid inline project title");

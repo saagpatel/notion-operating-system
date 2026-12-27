@@ -92,6 +92,12 @@ test("checks target presence, ownership, revision and description dependencies s
 		Reflect.deleteProperty(single, key === "archived" ? "inTrash" : "archived");
 		await expect(check(page, single)).rejects.toThrow(/changed/);
 	}
+	await expect(
+		check(page, {
+			...now,
+			properties: { ...page.properties, Name: { ...title, rich_text: [] } },
+		}),
+	).rejects.toThrow(/changed/);
 	const noEnd = {
 		...page.properties,
 		"Last Active": { ...props["Last Active"], date: { start: "2024-01-01" } },
