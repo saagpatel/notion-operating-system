@@ -416,3 +416,32 @@ test("a loose key cannot transfer data between symbol-qualified projects", async
 		evidence.projects = [];
 	}
 });
+
+test("caseless competitors block both destinations, including symbol-only labels", async () => {
+	try {
+		for (const [name, other] of [
+			["Straße", "STRASSE"],
+			["ẞ", "ss"],
+			["ΟΣ", "ος"],
+			["++", "++"],
+		] as const) {
+			evidence.projects = [
+				{ projectName: name, relativePath: "example", primaryTool: "codex" },
+			];
+			const first = { ...rows[0], title: name };
+			pages.mockReturnValue([first, { ...rows[1], title: other }]);
+			update
+				.mockReset()
+				.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+			expect((await run(true)).result.withheldTitles).toEqual([name, other]);
+			expect(update).not.toHaveBeenCalled();
+			pages.mockReturnValue([first]);
+			expect((await run(true)).result.projectsUpdated).toBe(1);
+			expect(
+				update.mock.calls[0]![0].properties["Primary Tool"].select.name,
+			).toBe("codex");
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});

@@ -11,24 +11,28 @@ export function uniqueLabels<T>(rows: T[], label: (row: T) => string) {
 	return index;
 }
 
-export function projectLabel(value: string) {
+// Expand case pairs such as sharp S and SS. Preserve dotless i, which
+// Unicode default caseless matching distinguishes from ordinary I.
+function folded(value: string) {
 	return value
+		.normalize("NFD")
+		.split("ı")
+		.map((part) => part.toLowerCase().toUpperCase())
+		.join("ı")
 		.normalize("NFC")
-		.toLowerCase()
-		.replace(/&/g, "and")
-		.replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+		.trim();
+}
+export function projectLabel(value: string) {
+	const title = folded(value);
+	return (
+		title.replace(/&/g, "AND").replace(/[^\p{L}\p{M}\p{N}]+/gu, "") || title
+	);
 }
 
 // A loose key may veto a match but cannot establish identity.
-// Keep symbols and word boundaries when corroborating the selected row.
 export function equivalentLabel(a: string, b: string) {
 	const canonical = (s: string) =>
-		s
-			.normalize("NFC")
-			.toLowerCase()
-			.replace(/&/g, " and ")
-			.trim()
-			.replace(/\s+/gu, " ");
+		folded(s).replace(/&/g, " AND ").trim().replace(/\s+/gu, " ");
 	return canonical(a) === canonical(b);
 }
 
