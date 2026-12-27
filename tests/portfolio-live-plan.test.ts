@@ -100,6 +100,7 @@ vi.mock("../src/config/workspace-ids.js", () => ({
 }));
 vi.mock("../src/notion/notion-sdk.js", () => ({
 	createNotionSdkClient: () => {
+		let eventReads = 0;
 		let schemaRead = 0;
 		const cache = new Map<string, Awaited<ReturnType<typeof builds>>>();
 		return {
@@ -118,6 +119,18 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 						? structuredClone(cache.get(source))
 						: await builds();
 					cache.set(source, rows);
+					if (
+						data.mismatch === "otherWinner" &&
+						repeat &&
+						source !== data.buildId &&
+						++eventReads === 1
+					) {
+						rows.push({
+							...structuredClone(rows[1]),
+							id: "77777777-7777-4777-8777-777777777777",
+						});
+						rows[2].properties["Occurred At"].date.start = "2024-01-05";
+					}
 					if (
 						repeat &&
 						source !== data.buildId &&
@@ -1267,7 +1280,11 @@ test("a reassigned workflow cannot supply either external or build activity", as
 					{
 						id: "55555555-5555-4555-8555-555555555555",
 						properties: {
-							"Session Date": { type: "date", id: "session", date: null },
+							"Session Date": {
+								type: "date",
+								id: "session",
+								date: { start: "2024-01-01" },
+							},
 							"Local Project": { type: "relation", relation: [{ id }] },
 							Outcome: { type: "select", select: { name: 42 } },
 						},
@@ -2195,6 +2212,87 @@ test("a newer inventory edit vetoes a stale direct read", async () => {
 		data.stale = false;
 		data.source = "legacy";
 		process.exitCode = prev;
+		log.mockRestore();
+	}
+});
+
+test("earlier confirmations retain later project conflicts and undated sessions never lose to an older workflow", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const a = "11111111-1111-4111-8111-111111111111",
+		b = "22222222-2222-4222-8222-222222222222";
+	const rel = (id: string) => ({ type: "relation", relation: [{ id }] });
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		for (const refresh of [true, false])
+			for (const other of [false, true]) {
+				data.mismatch = other ? "otherWinner" : "";
+				const ids = other ? [a, b] : [a];
+				projects.mockReset().mockResolvedValue(
+					ids.map((id) => ({
+						id,
+						title: "A",
+						url: "",
+						properties: {
+							"Last Build Session Date": {
+								id: "when",
+								type: "date",
+								date: null,
+							},
+						},
+					})),
+				);
+				builds
+					.mockReset()
+					.mockResolvedValueOnce(
+						other
+							? []
+							: [
+									{
+										id: "33333333-3333-4333-8333-333333333333",
+										createdTime: "2024-01-03T12:00:00Z",
+										properties: {
+											"Session Date": { type: "date", date: null },
+											"Local Project": rel(a),
+										},
+									},
+								],
+					)
+					.mockResolvedValueOnce(
+						ids.map((id, i) => ({
+							id: i
+								? "55555555-5555-4555-8555-555555555555"
+								: "66666666-6666-4666-8666-666666666666",
+							properties: {
+								"Local Project": rel(id),
+								"Signal Type": {
+									id: "signal",
+									type: "select",
+									select: { id: "workflow", name: "Workflow Run" },
+								},
+								"Occurred At": { type: "date", date: { start: "2024-01-02" } },
+							},
+						})),
+					);
+				update.mockClear();
+				if (refresh) await runActivityRefreshCommand({ live: true });
+				else await main(["--live"]);
+				if (other || refresh) {
+					expect(update).toHaveBeenCalledTimes(1);
+					expect(update.mock.calls[0]?.[0]).toMatchObject({
+						pageId: a,
+						properties: {
+							"Last Build Session Date": {
+								date: { start: other ? "2024-01-02" : "2024-01-03" },
+							},
+						},
+					});
+				} else expect(update).not.toHaveBeenCalled();
+			}
+	} finally {
+		data.mismatch = "";
 		log.mockRestore();
 	}
 });

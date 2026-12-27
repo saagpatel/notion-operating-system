@@ -1,3 +1,4 @@
+import { rankingObservations } from "./ranking-observations.js";
 import { buildBindings } from "./build-column-binding.js";
 import { AppError } from "../utils/errors.js";
 import {
@@ -339,6 +340,8 @@ export async function runActivityRefreshCommand(
 		oversizedBuildRelations = 0;
 	const sampleChanges: ActivityRefreshProjectChange[] = [];
 
+	const sessionsSeen = rankingObservations(buildPages, "session"),
+		eventsSeen = rankingObservations(eventPages, "event");
 	const observedPages = inventoryConflicts(projectPages, matches, (fresh) =>
 		joinIntelligencePages(fresh, dataset.projects, dataset.lookupTruth),
 	);
@@ -445,6 +448,8 @@ export async function runActivityRefreshCommand(
 
 		const shouldAdvanceBuildDate =
 			completeBuildInventory &&
+			!sessionsSeen.conflicts(page.id) &&
+			!eventsSeen.conflicts(page.id) &&
 			binding.dates(page.id, buildPages, eventPages) &&
 			buildPages.every(
 				(row) =>
@@ -553,9 +558,11 @@ export async function runActivityRefreshCommand(
 						observed,
 						bind,
 						observeEvents: (rows) => {
+							eventsSeen.observe(rows);
 							latestEvents = rows;
 						},
 						observeSessions: (rows) => {
+							sessionsSeen.observe(rows);
 							latestSessions = rows;
 							linksAt = new Date().toISOString();
 						},
@@ -594,6 +601,7 @@ export async function runActivityRefreshCommand(
 						sdk,
 						config.relatedDataSources.buildLogId,
 					);
+					sessionsSeen.observe(latestSessions);
 					linksAt = new Date().toISOString();
 				} catch {
 					buildReadFailures.push(page.id);

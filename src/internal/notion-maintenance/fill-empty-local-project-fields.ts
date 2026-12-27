@@ -1,3 +1,4 @@
+import { rankingObservations } from "../../notion/ranking-observations.js";
 import { buildBindings } from "../../notion/build-column-binding.js";
 import "../../config/load-default-env.js";
 import {
@@ -263,6 +264,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const plans: FieldPlan[] = [];
 	const failures: Array<{ title: string; error: string }> = [];
 
+	const sessionsSeen = rankingObservations(buildPages, "session"),
+		eventsSeen = rankingObservations(eventPages, "event");
 	const observedPages = inventoryConflicts(pages, matches, (fresh) =>
 		joinIntelligencePages(fresh, intelligenceProjects, lookupTruth),
 	);
@@ -286,8 +289,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		live.lastActive = activityCell ?? "";
 		const buildProperties =
 			completeBuildInventory &&
+			!sessionsSeen.conflicts(page.id) &&
+			!eventsSeen.conflicts(page.id) &&
 			binding.dates(page.id, buildPages, eventPages) &&
-			verifiedRanking(page.id, buildPages, eventPages, at, null) &&
+			// This command only fills explicit dates. An undated session could outrank the workflow.
+			verifiedRanking(page.id, buildPages, eventPages, at, () => false) &&
 			destinationDate(
 				schema.properties,
 				"Last Build Session Date",
@@ -438,7 +444,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				day &&
 				!(await confirmLatest(
 					sdk,
-					{ bind, observed: flags.today < TODAY ? flags.today : TODAY },
+					{
+						bind,
+						observeEvents: eventsSeen.observe,
+						observeSessions: sessionsSeen.observe,
+						observed: flags.today < TODAY ? flags.today : TODAY,
+					},
 					api,
 					page.id,
 					day,
