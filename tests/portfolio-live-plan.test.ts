@@ -119,6 +119,10 @@ vi.mock(
 			data.pages.clear();
 			const rows = await projects();
 			for (const row of rows) {
+				row.properties.Name ??= {
+					type: "title",
+					title: [{ plain_text: row.title }],
+				};
 				row.lastEditedTime = "2024-02-03T01:00:00Z";
 				data.pages.set(row.id, {
 					...row,
