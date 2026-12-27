@@ -1,0 +1,279 @@
+import type { Client } from "@notionhq/client";
+import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js";
+import { linked } from "./build-source-reader.js";
+import { normalizedReferenceId } from "./identity-fragment.js";
+import { markedPayload, propertyKey } from "./property-evidence.js";
+import { classification } from "./source-cell-evidence.js";
+import { verifiedColumn } from "./portfolio-date-evidence.js";
+type Column = {
+	id: string;
+	type: string;
+	name?: string;
+	select?: { options?: { id: string; name: string }[] };
+	relation?: {
+		data_source_id?: string;
+		type?: string;
+		dual_property?: { synced_property_id?: string };
+		single_property?: object;
+	};
+};
+function validId(id: unknown) {
+	if (typeof id !== "string" || !id.trim()) return false;
+	try {
+		const decoded = decodeURIComponent(propertyKey(id));
+		return decoded.trim() === decoded && !!decoded;
+	} catch {
+		return false;
+	}
+}
+async function columns(sdk: Client, id: string) {
+	const schema = await sdk.request<{
+		id: string;
+		properties: Record<string, Column>;
+	}>({ method: "get", path: "data_sources/" + id });
+	const { properties, ...envelope } = structuredClone(schema);
+	if (
+		!normalizedReferenceId(id) ||
+		normalizedReferenceId(schema.id) !== normalizedReferenceId(id) ||
+		markedPayload(envelope) ||
+		!properties ||
+		typeof properties !== "object" ||
+		Array.isArray(properties)
+	)
+		throw new Error("Invalid source schema");
+	return (name: string, type: string) => {
+		const c = properties[name];
+		if (
+			!c ||
+			c.type !== type ||
+			typeof c.id !== "string" ||
+			!validId(c.id) ||
+			Object.keys(c).some(
+				(k) =>
+					k !== type &&
+					![
+						"id",
+						"name",
+						"description",
+						"object",
+						"type",
+						"request_status",
+					].includes(k),
+			) ||
+			markedPayload(c) ||
+			(c.name !== undefined && c.name !== name) ||
+			Object.values(properties).filter(
+				(other) => propertyKey(other?.id) === propertyKey(c.id),
+			).length !== 1
+		)
+			return undefined;
+		return c;
+	};
+}
+async function buildBindings(
+	sdk: Client,
+	projectId: string,
+	buildId: string,
+	eventId: string | undefined,
+	failures: string[],
+	directEvents?: {
+		id: string;
+		properties: Record<
+			string,
+			{
+				id?: string;
+				type: string;
+				name?: string;
+				select?: Column["select"];
+				selectionOptions?: { id: string; name: string }[];
+				relation?: { data_source_id?: string };
+			}
+		>;
+	},
+	directBuild?: import("../types.js").DataSourceSchemaSnapshot,
+) {
+	// Snapshot both direct readers before starting any asynchronous SDK work.
+	directEvents = structuredClone(directEvents);
+	directBuild = structuredClone(directBuild);
+	const [build, event] = await Promise.all(
+		[columns(sdk, buildId), eventId ? columns(sdk, eventId) : undefined].map(
+			async (read, i) =>
+				read?.catch(() => {
+					const failure = ["SDK session schema", "SDK event schema"][i]!;
+					if (!failures.includes(failure)) failures.push(failure);
+					return undefined;
+				}),
+		),
+	);
+	const session = build?.("Session Date", "date"),
+		signal = event?.("Signal Type", "select"),
+		occurred = event?.("Occurred At", "date");
+	const options = signal?.select?.options;
+	function agrees(name: string, column: Column | undefined) {
+		if (!directEvents) return true;
+		const direct = directEvents.properties[name];
+		return (
+			!!column &&
+			!!direct &&
+			Object.values(directEvents.properties).filter(
+				(other) => propertyKey(other?.id) === propertyKey(column.id),
+			).length === 1 &&
+			!markedPayload(direct) &&
+			(direct.name === undefined || direct.name === name) &&
+			direct.type === column.type &&
+			propertyKey(direct.id) === propertyKey(column.id) &&
+			(name !== "Local Project" ||
+				normalizedReferenceId(direct.relation?.data_source_id) ===
+					normalizedReferenceId(projectId))
+		);
+	}
+	const buildProject = build?.("Local Project", "relation"),
+		eventProject = event?.("Local Project", "relation");
+	const directLocal = directBuild?.properties["Local Project"];
+	const consistent =
+		!directBuild ||
+		(!!directLocal &&
+			Object.values(directBuild.properties).filter(
+				(other) => propertyKey(other?.id) === propertyKey(directLocal.id),
+			).length === 1 &&
+			!!buildProject &&
+			!markedPayload(directLocal) &&
+			normalizedReferenceId(directBuild.id) ===
+				normalizedReferenceId(buildId) &&
+			directLocal.type === "relation" &&
+			(directLocal.name === undefined ||
+				directLocal.name === "Local Project") &&
+			propertyKey(directLocal.id) === propertyKey(buildProject.id) &&
+			normalizedReferenceId(directLocal.relation?.data_source_id) ===
+				normalizedReferenceId(projectId));
+	function local(column: Column | undefined, row: DataSourcePageRef) {
+		return (
+			!!column &&
+			normalizedReferenceId(column.relation?.data_source_id) ===
+				normalizedReferenceId(projectId) &&
+			propertyKey(column.id) ===
+				propertyKey(row.properties["Local Project"]?.id)
+		);
+	}
+	function dates(
+		id: string,
+		sessions: DataSourcePageRef[],
+		events: DataSourcePageRef[],
+	) {
+		return (
+			!!build &&
+			!!normalizedReferenceId(id) &&
+			!!normalizedReferenceId(projectId) &&
+			consistent &&
+			(!eventId || !!event) &&
+			(!directEvents ||
+				normalizedReferenceId(directEvents.id) ===
+					normalizedReferenceId(eventId)) &&
+			(!events.length || agrees("Local Project", eventProject)) &&
+			sessions.every((row) => local(buildProject, row)) &&
+			events.every((row) => local(eventProject, row)) &&
+			sessions.every(
+				(row) =>
+					!linked(row, id) ||
+					(!!session &&
+						(!directBuild ||
+							(Object.values(directBuild.properties).filter(
+								(other) => propertyKey(other?.id) === propertyKey(session.id),
+							).length === 1 &&
+								verifiedColumn(
+									directBuild.properties,
+									"Session Date",
+									row.properties["Session Date"],
+									"date",
+								))) &&
+						verifiedColumn(
+							{ "Session Date": session },
+							"Session Date",
+							row.properties["Session Date"],
+							"date",
+						)),
+			) &&
+			events.every((row) => {
+				if (!linked(row, id)) return true;
+				const found = classification(row.properties["Signal Type"]);
+				if (
+					!found ||
+					!agrees("Signal Type", signal) ||
+					!signal ||
+					propertyKey(signal.id) !== found.id
+				)
+					return false;
+				const direct = directEvents?.properties["Signal Type"];
+				const lists = [options];
+				if (direct && !("select" in direct) && !("selectionOptions" in direct))
+					return false;
+				if (direct && "select" in direct) lists.push(direct.select?.options);
+				if (direct && "selectionOptions" in direct)
+					lists.push(direct.selectionOptions);
+				return (
+					lists.every((list) => {
+						if (
+							!Array.isArray(list) ||
+							list.some(
+								(o) =>
+									!validId(o?.id) ||
+									typeof o?.name !== "string" ||
+									!o.name.trim() ||
+									o.name.trim() !== o.name,
+							)
+						)
+							return false;
+						const key = (v: string) =>
+							v.normalize("NFKC").toUpperCase().toLowerCase();
+						const matches = list.filter(
+							(o) =>
+								propertyKey(o.id) === found.option ||
+								key(o.name) === key(found.name),
+						);
+						return (
+							matches.length === 1 &&
+							matches[0]?.name === found.name &&
+							propertyKey(matches[0].id) === found.option
+						);
+					}) &&
+					(found.name !== "Workflow Run" ||
+						(!!occurred &&
+							agrees("Occurred At", occurred) &&
+							verifiedColumn(
+								{ "Occurred At": occurred },
+								"Occurred At",
+								row.properties["Occurred At"],
+								"date",
+							)))
+				);
+			})
+		);
+	}
+	return { dates };
+}
+// One reader per command. Every observed schema must support the candidate,
+// even when a later response returns to its initial shape.
+export function bindingReader(...args: Parameters<typeof buildBindings>) {
+	type Binding = Awaited<ReturnType<typeof buildBindings>>;
+	const seen: Binding[] = [];
+	let failed = false;
+	let pending = 0;
+	return async () => {
+		try {
+			pending++;
+			const current = await buildBindings(...args);
+			seen.push(current);
+			return {
+				dates: (...values: Parameters<Binding["dates"]>) =>
+					!pending &&
+					!failed &&
+					seen.every((schema) => schema.dates(...values)),
+			};
+		} catch (error) {
+			failed = true;
+			throw error;
+		} finally {
+			pending--;
+		}
+	};
+}
