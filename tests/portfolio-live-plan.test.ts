@@ -102,10 +102,12 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 				}
 
 				return {
+					object: "list",
 					has_more: false,
 					next_cursor: null,
 					results: rows.map((row: Record<string, unknown>) => ({
 						...row,
+						object: "page",
 						created_time: row.createdTime,
 						last_edited_time: row.lastEditedTime,
 						archived: data.lifecycle === "trash" ? undefined : false,
