@@ -736,3 +736,25 @@ test("a flattened title alone cannot prove a page match", async () => {
 		expect(result[0]?.state).not.toBe("matched");
 	}
 });
+test("preserve category spelling and require every stack member", () => {
+	for (const stack of [
+		Object.assign(new Array<unknown>(3), { 0: "Rust", 2: "Go" }),
+		["Rust", null],
+		["Rust", " "],
+		["Rust", {}],
+		["Rust", "Go"],
+	]) {
+		const index = indexTruthProjects({
+			projects: [
+				{
+					...project("key", "example", "Example"),
+					declared: { category: " Tools " },
+					derived: { stack },
+				},
+			],
+		});
+		const row = resolveTruthProject(index, { path: "example" }).row;
+		expect(row?.declared.category).toBe(" Tools ");
+		expect(row?.derived.stack).toEqual(stack[1] === "Go" ? stack : []);
+	}
+});
