@@ -1,3 +1,5 @@
+import JSZip from "jszip";
+import { SaxesParser } from "saxes";
 import type ExcelJS from "exceljs";
 import { readWorkbook } from "../workbooks/file-workbook.js";
 import { validKey, indexLabels } from "./portfolio-truth.js";
@@ -81,8 +83,21 @@ function formulaRanges(sheet: ExcelJS.Worksheet) {
 			(r) => r.left <= col && r.right >= col && r.top <= row && r.bottom >= row,
 		);
 }
+// ExcelJS erases the extent of what-if tables. Reject workbooks containing
+// these formulas before consulting any decoded cells, using the same bytes.
+async function requireLiteralTables(bytes: Buffer) {
+	const zip = await JSZip.loadAsync(bytes);
+	for (const part of zip.file(/^xl\/worksheets\/[^/]+\.xml$/i)) {
+		const parser = new SaxesParser({ xmlns: true });
+		parser.on("opentag", (tag) => {
+			if (tag.local === "f" && tag.attributes["t"]?.value === "dataTable")
+				throw new Error("Unsupported workbook data table");
+		});
+		parser.write(await part.async("string")).close();
+	}
+}
 export async function loadWorkbookRows(file: string) {
-	const workbook = await readWorkbook(file);
+	const workbook = await readWorkbook(file, requireLiteralTables);
 	const worksheet = workbook.getWorksheet("Projects");
 	if (!worksheet)
 		throw new Error("Portfolio workbook lacks the Projects sheet");
@@ -113,8 +128,12 @@ export async function loadWorkbookRows(file: string) {
 	const blocked = new Set<string>();
 	let malformed = 0;
 	let unresolved = false;
-	for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
-		const row = worksheet.getRow(rowIndex);
+	const populated: ExcelJS.Row[] = [];
+	worksheet.eachRow((row, number) => {
+		if (number > 1) populated.push(row);
+	});
+	for (const row of populated) {
+		const rowIndex = row.number;
 		if (keyColumn) {
 			const key = row.getCell(keyColumn);
 			if (covered(rowIndex, keyColumn)) unresolved = true;

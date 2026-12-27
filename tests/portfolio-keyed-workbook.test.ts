@@ -1,3 +1,5 @@
+import JSZip from "jszip";
+import { readFile, writeFile } from "node:fs/promises";
 import { test, expect } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -134,6 +136,39 @@ test("exclude cached array followers and invalid identity spellings", async () =
 			if (column === "C") expect(result.get("B", "b")?.Score).toBe("");
 			else expect(result.get("A", "a")).toBeUndefined();
 		}
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("sparse sheet coverage excludes gaps and what-if data tables cannot publish cached facts", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "sparse-"));
+	try {
+		const file = join(dir, "sparse.xlsx");
+		const book = createWorkbook();
+		const sheet = book.addWorksheet("Projects");
+		sheet.addRows([
+			["Project Name", "Project Key", "Score"],
+			["Alpha", "a", 8],
+		]);
+		sheet.getRow(50000).values = ["Beta", "b", 9];
+		await writeWorkbookFile(book, file);
+		expect((await loadWorkbookRows(file)).coverage).toMatchObject({
+			unique: 2,
+			malformed: 0,
+			rows: 2,
+		});
+		const zip = await JSZip.loadAsync(await readFile(file));
+		const part = "xl/worksheets/sheet1.xml";
+		const xml = await zip.file(part)!.async("string");
+		const edited = xml.replace(
+			"<v>8</v>",
+			'<f t="dataTable" ref="C2:C50000" r1="F1"/><v>8</v>',
+		);
+		expect(edited).not.toBe(xml);
+		zip.file(part, edited);
+		await writeFile(file, await zip.generateAsync({ type: "nodebuffer" }));
+		await expect(loadWorkbookRows(file)).rejects.toThrow(/data table/);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
