@@ -245,6 +245,7 @@ export async function runActivityRefreshCommand(
 				)
 			: [];
 
+	const buildReadFailures: string[] = [];
 	const sourceReadFailures: string[] = [];
 	const ownershipReadFailures: string[] = [];
 	const completeBuildInventory =
@@ -479,7 +480,11 @@ export async function runActivityRefreshCommand(
 					eventPages,
 					config.phase5ExternalSignals?.events.dataSourceId,
 					buildSchema.properties,
-				))
+				).catch(() => {
+					if (!buildReadFailures.includes(page.id))
+						buildReadFailures.push(page.id);
+					return false;
+				}))
 			) {
 				delete updates["Last Build Session Date"];
 				delete change.lastBuildSessionDate;
@@ -499,7 +504,11 @@ export async function runActivityRefreshCommand(
 						latestSessions,
 						config.relatedDataSources.buildLogId,
 						at,
-					)))
+					).catch(() => {
+						if (!buildReadFailures.includes(page.id))
+							buildReadFailures.push(page.id);
+						return false;
+					})))
 			) {
 				delete updates["Build Sessions"];
 				delete change.buildSessionsLinked;
@@ -571,6 +580,7 @@ export async function runActivityRefreshCommand(
 
 	const unavailable = dataset.scope.sourceCoverage.source === "unavailable";
 	if (
+		buildReadFailures.length ||
 		sourceReadFailures.length ||
 		ownershipReadFailures.length ||
 		unavailable ||
@@ -583,7 +593,9 @@ export async function runActivityRefreshCommand(
 			: undefined,
 		ownershipReadFailures,
 		sourceReadFailures,
+		buildReadFailures,
 		ok:
+			!buildReadFailures.length &&
 			!sourceReadFailures.length &&
 			!ownershipReadFailures.length &&
 			!unavailable &&

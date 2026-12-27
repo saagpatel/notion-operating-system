@@ -254,7 +254,7 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 		);
 		const book = createWorkbook();
 		book.addWorksheet("Projects").addRows([
-			["Project Name", "Notes"],
+			["Project Name", "Notes", "Project Key"],
 			["Alpha", "unsafe"],
 			[
 				{ richText: [{ text: "Al" }, { text: "pha", font: { bold: true } }] },
@@ -262,7 +262,7 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			],
 			["Beta", "unsafe"],
 			["Beta", "unsafe"],
-			[{ richText: [{ text: "other", font: { bold: true } }] }, "safe"],
+			[{ richText: [{ text: "other", font: { bold: true } }] }, "safe", "k-c"],
 		]);
 		await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
 		const { projects, scope, lookupTruth } =
@@ -294,6 +294,42 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			["k-b", "demo", ""],
 			["k-c", "other", "safe"],
 		]);
+		const original = await import("node:fs/promises");
+		const initial = await original.readFile(file);
+		const old = join(root, "other"),
+			replacement = join(root, "ITPRJsViaClaude", "other");
+		await original.mkdir(join(root, "ITPRJsViaClaude"), { recursive: true });
+		await original.rename(old, replacement);
+		await writeFile(
+			file,
+			JSON.stringify({
+				projects: [project("new", "ITPRJsViaClaude/other", "Gamma")],
+			}),
+		);
+		for (const key of ["k-c", null]) {
+			if (key === null) {
+				const legacy = createWorkbook();
+				legacy.addWorksheet("Projects").addRows([
+					["Project Name", "Notes", "Status", "Merged Into", "Stack"],
+					["other", "unsafe", "Running", "retired", "unsafe stack"],
+				]);
+				await writeWorkbookFile(
+					legacy,
+					join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+				);
+			}
+			const current = (await buildProjectIntelligenceDataset()).projects.find(
+				(x) => x.projectKey === "new",
+			);
+			expect(current).toMatchObject({
+				canonicalNotes: "",
+				mergedInto: "",
+				workbookSelections: {},
+			});
+			expect(current?.verifiedStack).not.toContain("unsafe stack");
+		}
+		await original.rename(replacement, old);
+		await writeFile(file, initial);
 		const stale = createWorkbook();
 		stale.addWorksheet("Projects").addRows([
 			["Project Name", "Notes", "Status"],
@@ -365,8 +401,8 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			updated
 				.addWorksheet("Projects")
 				.addRows([
-					["Project Name", "Status"],
-					["other", duplicate ? "Running" : status],
+					["Project Name", "Status", "Project Key"],
+					["other", duplicate ? "Running" : status, "k-c"],
 					["demo", "Running"],
 					...(duplicate ? [["other", "Hold"]] : []),
 				]);

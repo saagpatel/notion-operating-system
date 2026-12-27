@@ -166,6 +166,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			: Promise.resolve([]),
 	]);
 
+	const buildReadFailures: string[] = [];
 	const sourceReadFailures: string[] = [];
 	const ownershipReadFailures: string[] = [];
 	const completeBuildInventory =
@@ -372,7 +373,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					config.relatedDataSources.buildLogId,
 					eventPages,
 					config.phase5ExternalSignals?.events.dataSourceId,
-				))
+				).catch(() => {
+					if (!buildReadFailures.includes(page.id))
+						buildReadFailures.push(page.id);
+					return false;
+				}))
 			) {
 				delete plan.properties[buildField];
 				withheldSources++;
@@ -433,7 +438,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	}
 
 	const unavailable = scope.sourceCoverage.source === "unavailable";
-	if (sourceReadFailures.length || ownershipReadFailures.length || unavailable)
+	if (
+		buildReadFailures.length ||
+		sourceReadFailures.length ||
+		ownershipReadFailures.length ||
+		unavailable
+	)
 		process.exitCode = 1;
 	const output = {
 		portfolioError: unavailable
@@ -441,7 +451,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			: undefined,
 		ownershipReadFailures,
 		sourceReadFailures,
+		buildReadFailures,
 		ok:
+			!buildReadFailures.length &&
 			!sourceReadFailures.length &&
 			!ownershipReadFailures.length &&
 			!unavailable &&

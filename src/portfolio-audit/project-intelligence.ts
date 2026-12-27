@@ -57,6 +57,7 @@ const PATH_NAME_OVERRIDES = new Map<string, string>([
 
 const CANONICAL_COLUMNS = [
 	"Project Name",
+	"Project Key",
 	"Status",
 	"Pipeline Stage",
 	"Category",
@@ -340,7 +341,7 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 					));
 			const workbookRow =
 				row && inventoryNames.get(name) === project && !conflict
-					? sources.workbookRows.get(name)
+					? sources.workbookRows.get(name, row.identity.project_key)
 					: undefined;
 			const registry = match.row?.registry;
 			if (registry) registryMatches++;
@@ -1009,12 +1010,24 @@ async function loadWorkbookRows() {
 	});
 	const identityColumn = headerIndex.get("Project Name");
 	if (!identityColumn) throw new Error("Portfolio workbook lacks Project Name");
+	const keys = new Set<string>();
+	const duplicateKeys = new Set<string>();
+	const keyColumn = headerIndex.get("Project Key");
 	const rows: WorkbookRow[] = [];
 	const blocked = new Set<string>();
 	let malformed = 0;
 	let unresolved = false;
 	for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
 		const row = worksheet.getRow(rowIndex);
+		if (keyColumn) {
+			const key = row.getCell(keyColumn);
+			if (key.isMerged || (key.value != null && typeof key.value !== "string"))
+				unresolved = true;
+			if (typeof key.value === "string") {
+				if (keys.has(key.value)) duplicateKeys.add(key.value);
+				keys.add(key.value);
+			}
+		}
 		const cell = row.getCell(identityColumn);
 		// ExcelJS can expose an obsolete cached result through text, even
 		// for shared formulas or merged followers. It cannot establish uniqueness.
@@ -1072,8 +1085,14 @@ async function loadWorkbookRows() {
 	if (unresolved) for (const row of rows) blocked.add(row["Project Name"]);
 	const index = indexLabels(rows, (row) => row["Project Name"], blocked);
 	return {
-		evidence: [rows, [...blocked], malformed, unresolved],
-		get: index.get,
+		evidence: [rows, [...blocked], malformed, unresolved, [...duplicateKeys]],
+		get(name: string, key: string) {
+			// Current inventory uniqueness cannot establish ownership of a legacy row.
+			const row = index.get(name);
+			return key && row?.["Project Key"] === key && !duplicateKeys.has(key)
+				? row
+				: undefined;
+		},
 		coverage: { ...index.coverage, rows: rows.length + malformed, malformed },
 	};
 }

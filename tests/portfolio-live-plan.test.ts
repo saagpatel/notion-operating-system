@@ -6,6 +6,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		driftTitle: false as boolean | string,
 		advance: false,
 		creation: "match",
+		rejectEvent: false,
 		rejectSource: false,
 		changedWorkbook: false,
 		missingDoc: false,
@@ -89,6 +90,8 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 				if (method === "post") {
 					const source = path.split("/")[1]!;
 					const repeat = cache.has(source);
+					if (repeat && data.rejectEvent && source !== data.buildId)
+						throw new Error("events unreadable");
 					const rows = repeat
 						? structuredClone(cache.get(source))
 						: await builds();
@@ -610,6 +613,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 			"duplicate",
 			"reread",
 			"reject",
+			"events",
 			"workbook",
 			"document",
 			"unavailable",
@@ -620,6 +624,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 					refresh
 						? runActivityRefreshCommand({ live: true })
 						: main(["--live"]);
+				data.rejectEvent = dispute === "events";
 				data.rejectSource = dispute === "reject";
 				data.missingDoc = dispute === "document";
 				data.incompleteInventory = dispute === "partial";
@@ -656,6 +661,13 @@ test("live writes withhold renamed select options and disputed owners while pres
 				const prev = process.exitCode;
 				try {
 					await command();
+					if (dispute === "events") {
+						expect(process.exitCode).toBe(1);
+						expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
+							ok: false,
+							buildReadFailures: [id],
+						});
+					}
 					if (dispute === "reject") {
 						expect(process.exitCode).toBe(1);
 						expect(
@@ -677,6 +689,13 @@ test("live writes withhold renamed select options and disputed owners while pres
 				}
 				expect(update).toHaveBeenCalledTimes(1);
 				const props = update.mock.calls[0]?.[0].properties;
+				if (dispute === "events") {
+					expect(props["Last Active"]).toEqual({
+						date: { start: "2024-02-02" },
+					});
+					expect(props).not.toHaveProperty("Last Build Session Date");
+					continue;
+				}
 				expect(props).not.toHaveProperty("Status");
 				expect(props["Last Build Session Date"]).toEqual({
 					date: { start: "2024-01-02" },
@@ -690,6 +709,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 			}
 	} finally {
 		data.incompleteInventory = data.unavailable = data.missingDoc = false;
+		data.rejectEvent = false;
 		data.rejectSource = false;
 		data.changedWorkbook = false;
 		data.rename = false;
