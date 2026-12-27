@@ -1,4 +1,8 @@
-import { incompleteEnvelope } from "./property-evidence.js";
+import {
+	incompleteEnvelope,
+	propertyKey,
+	markedPayload,
+} from "./property-evidence.js";
 import { registerProjectPage } from "../portfolio-audit/project-page-proof.js";
 import { singleTitle } from "./project-title-schema.js";
 import {
@@ -191,10 +195,10 @@ export async function fetchAllPages(
 				typeof id !== "string" ||
 				!id.trim() ||
 				id.trim() !== id ||
-				ids.has(id)
+				ids.has(propertyKey(id)!)
 			)
 				throw new Error("Invalid or duplicate project schema property ID");
-			ids.add(id);
+			ids.add(propertyKey(id)!);
 		}
 	}
 	function uniqueCellId(
@@ -203,7 +207,9 @@ export async function fetchAllPages(
 	) {
 		return (
 			Object.values(properties ?? {}).filter(
-				(value) => (value as { id?: unknown } | null)?.id === id,
+				(value) =>
+					propertyKey((value as { id?: unknown } | null)?.id) ===
+					propertyKey(id),
 			).length === 1
 		);
 	}
@@ -215,10 +221,11 @@ export async function fetchAllPages(
 		const expected = schema?.properties[name];
 		return (
 			!!expected &&
+			!markedPayload(expected) &&
 			expected.type === cell?.type &&
 			typeof expected.id === "string" &&
 			!!expected.id.trim() &&
-			expected.id === cell?.id &&
+			propertyKey(expected.id) === propertyKey(cell?.id) &&
 			uniqueCellId(properties, expected.id)
 		);
 	}
@@ -903,6 +910,13 @@ function selectorEvidence(
 	];
 }
 
+export function sameTitleEvidence(before: unknown, after: unknown) {
+	try {
+		return isDeepStrictEqual(titleEvidence(before), titleEvidence(after));
+	} catch {
+		return false;
+	}
+}
 function titleEvidence(input: unknown) {
 	const cell = input as NotionPageProperty | undefined;
 	if (
