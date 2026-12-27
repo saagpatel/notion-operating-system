@@ -2176,6 +2176,15 @@ test("confirmation checks both hydrated content and visible preview", async () =
 		rawParent: { ...parent, page_id: id },
 	});
 	await expect(confirm()).rejects.toThrow(DestinationConflict);
+	const { [field]: date, ...others } = properties;
+	read.mockResolvedValueOnce({
+		...current,
+		properties: { ...others, Other: date },
+	});
+	const [moved] = await scan();
+	await expect(
+		confirmPage(client, moved!, projectSchema.id, [field], properties),
+	).rejects.toThrow(DestinationConflict);
 	Reflect.deleteProperty(client, "retrievePageState");
 	const raw = { ...page, parent, url: "" };
 	const http = { requestJson: vi.fn().mockResolvedValue(raw) };
@@ -2260,6 +2269,9 @@ test("normalizing a partial selector never clears an ambiguous date ID", async (
 			true,
 		);
 		expect(row?.properties["Project Key"]?.type).toBe("missing");
+		await expect(
+			confirmPage(client, { ...row! }, projectSchema.id, [field], properties),
+		).rejects.toThrow(DestinationConflict);
 		const result = confirmPage(
 			client,
 			row!,

@@ -132,9 +132,21 @@ export function projectParent(value: unknown, source: string) {
 	);
 }
 
-const conflictingIds = new WeakMap<DataSourcePageRef, Set<string>>();
-export function ambiguousInventoryId(page: DataSourcePageRef, key: string) {
-	return conflictingIds.get(page)?.has(key) ?? false;
+const conflictingIds = new WeakMap<
+	DataSourcePageRef,
+	{ source: string; blocked: Set<string> }
+>();
+export function ambiguousInventoryId(
+	page: DataSourcePageRef,
+	key: string,
+	source: string,
+) {
+	const proof = conflictingIds.get(page);
+	return (
+		!proof ||
+		proof.source !== normalizedReferenceId(source) ||
+		proof.blocked.has(key)
+	);
 }
 const hydrationPreviews = new WeakMap<DataSourcePageRef, unknown>();
 export function hydrationPreview(page: DataSourcePageRef) {
@@ -252,22 +264,24 @@ export async function fetchAllPages(
 	// Preserve conflicting IDs across both scans and hydration before partial
 	// selector normalization can erase an original claim.
 	const conflicts = new Map<string, Set<string>>();
+	const owners = new Map<string, Map<string, string>>();
 	function trackIds(
 		pageId: unknown,
 		cells: Record<string, unknown> | undefined,
 	) {
 		const id = normalizedReferenceId(pageId);
 		if (!id) return;
-		const seen = new Set<string>();
-		for (const value of Object.values(cells ?? {})) {
+		const seen = owners.get(id) ?? new Map<string, string>();
+		owners.set(id, seen);
+		for (const [name, value] of Object.entries(cells ?? {})) {
 			const key = propertyKey((value as { id?: unknown } | null)?.id);
 			if (!key) continue;
-			if (seen.has(key)) {
+			if (seen.has(key) && seen.get(key) !== name) {
 				const blocked = conflicts.get(id) ?? new Set<string>();
 				blocked.add(key);
 				conflicts.set(id, blocked);
 			}
-			seen.add(key);
+			seen.set(key, name);
 		}
 	}
 	const titles = new WeakMap<DataSourcePageRef, unknown>();
@@ -608,7 +622,10 @@ export async function fetchAllPages(
 		if (options.exactProjectIdentity)
 			for (const [index, page] of pages.entries()) {
 				const blocked = conflicts.get(normalizedReferenceId(page.id) ?? "");
-				if (blocked) conflictingIds.set(page, blocked);
+				conflictingIds.set(page, {
+					blocked: blocked ?? new Set<string>(),
+					source: normalizedReferenceId(dataSourceId)!,
+				});
 				pendingTitles.set(page, {
 					inventory,
 					kind: completed.has(index) ? "complete" : "inline",
