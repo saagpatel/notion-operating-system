@@ -1,10 +1,17 @@
+import { loadLocalPortfolioControlTowerConfig } from "../src/notion/local-portfolio-control-tower.js";
 import { expect, test, vi } from "vitest";
 import { main } from "../src/internal/notion-maintenance/fill-empty-local-project-fields.js";
 const { update, summary, pages, evidence } = vi.hoisted(() => ({
 	update: vi.fn(),
 	summary: vi.fn(),
 	pages: vi.fn(),
-	evidence: { lastActive: "", external: "", sync: "" },
+	evidence: {
+		lastActive: "",
+		external: "",
+		sync: "",
+		sourceId: "",
+		eventId: "",
+	},
 }));
 vi.mock("../src/cli/context.js", () => ({
 	resolveRequiredNotionToken: () => "fixture",
@@ -36,8 +43,28 @@ vi.mock(
 		...(await original<
 			typeof import("../src/notion/local-portfolio-control-tower-live.js")
 		>()),
-		fetchAllPages: async (_: unknown, id: string) =>
-			id === "projects" ? pages() : [],
+		fetchAllPages: async (_: unknown, id: string) => {
+			if (id === "projects") return pages();
+			const source = id === evidence.sourceId;
+			const start = source
+				? evidence.sync
+				: id === evidence.eventId
+					? evidence.external
+					: "";
+			if (!start) return [];
+			return [
+				{
+					id: (source ? "4" : "5").repeat(32),
+					url: "",
+					title: "Signal",
+					properties: {
+						"Local Project": { relation: [{ id: "1".repeat(32) }] },
+						Status: { select: { name: "Active" } },
+						[source ? "Last Synced At" : "Occurred At"]: { date: { start } },
+					},
+				},
+			];
+		},
 	}),
 );
 const rows = ["1", "2", "3"].map((n) => ({
@@ -119,34 +146,10 @@ test("dry runs, empty plans, acknowledged writes and total failure", async () =>
 	expect(update).not.toHaveBeenCalled();
 });
 
-vi.mock(
-	"../src/notion/local-portfolio-external-signals.js",
-	async (original) => {
-		const actual =
-			await original<
-				typeof import("../src/notion/local-portfolio-external-signals.js")
-			>();
-		return {
-			...actual,
-			buildExternalSignalSummary: (
-				input: Parameters<typeof actual.buildExternalSignalSummary>[0],
-			) => {
-				const summary = actual.buildExternalSignalSummary(input);
-				if (!evidence.external && !evidence.sync) {
-					expect(input.sources).toEqual([]);
-					expect(input.events).toEqual([]);
-					return summary;
-				}
-				return {
-					...summary,
-					latestExternalActivity: evidence.external,
-					externalSignalUpdated: evidence.sync,
-				};
-			},
-		};
-	},
-);
 test("backfill never substitutes the run date or local activity for missing events", async () => {
+	const config = await loadLocalPortfolioControlTowerConfig();
+	evidence.sourceId = config.phase5ExternalSignals!.sources.dataSourceId;
+	evidence.eventId = config.phase5ExternalSignals!.events.dataSourceId;
 	const fields = [
 		"Last Active",
 		"External Signal Updated",
@@ -197,14 +200,20 @@ test("backfill never substitutes the run date or local activity for missing even
 		);
 		expect(local).not.toHaveProperty("Latest External Activity");
 		expect(local).not.toHaveProperty("External Signal Updated");
-		evidence.external = "2023-02-01";
 		evidence.sync = "2023-02-02";
+		const synced = await patch();
+		expect(synced["External Signal Updated"]).toEqual({
+			date: { start: evidence.sync },
+		});
+		expect(synced).not.toHaveProperty("Latest External Activity");
+		// The existing summary uses event time first, and sync time only without an event.
+		evidence.external = "2023-02-01";
 		const events = await patch();
 		expect(events["Latest External Activity"]).toEqual({
 			date: { start: evidence.external },
 		});
 		expect(events["External Signal Updated"]).toEqual({
-			date: { start: evidence.sync },
+			date: { start: evidence.external },
 		});
 		const midnight = await patch("2023-03-01T01:00:00Z");
 		expect(JSON.stringify(midnight["Last Meaningful Work"])).toContain(
