@@ -44,6 +44,7 @@ test("inspect the same worksheet paths as the decoder and check cell formulas on
 			"<f>1<![CDATA[+2]]></f>",
 			'<f bx="1">4+4</f>',
 			'<f t="array" ref=" ">4+4</f>',
+			'<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Fallback><f bx="1">1</f></mc:Fallback></mc:AlternateContent>',
 			"<f/>",
 			"<f></f>",
 			"<f>  </f>",
@@ -54,7 +55,13 @@ test("inspect the same worksheet paths as the decoder and check cell formulas on
 				/formula representation|data table/,
 			);
 		}
-		zip.file(name, xml.replace("<v>8</v>", "<f>4+4</f><v>8</v>"));
+		zip.file(
+			name,
+			xml.replace(
+				"<v>8</v>",
+				'<f xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">4+4</f><v>8</v>',
+			),
+		);
 		await expect(checkCellFormulas(await bytes())).resolves.toBeUndefined();
 	}
 	zip.file(path, xml);
@@ -73,4 +80,21 @@ test("two records with the same worksheet name fail before map replacement", asy
 		"latin1",
 	);
 	await expect(checkCellFormulas(duplicate)).rejects.toThrow(/Ambiguous/);
+});
+
+test("every declared worksheet must be decoded and inspected", async () => {
+	const book = createWorkbook();
+	book.addWorksheet("Projects");
+	book.addWorksheet("Summary");
+	const zip = await JSZip.loadAsync(await book.xlsx.writeBuffer());
+	const file = "xl/_rels/workbook.xml.rels",
+		path = "xl/worksheets/sheet2.xml";
+	const xml = await zip.file(file)!.async("string");
+	const sheet = await zip.file(path)!.async("string");
+	const bytes = () => zip.generateAsync({ type: "nodebuffer" });
+	await expect(checkCellFormulas(await bytes())).resolves.toBeUndefined();
+	zip.file(file, xml.replace("sheet2.xml", "summary.xml"));
+	zip.file("xl/worksheets/summary.xml", sheet);
+	zip.remove(path);
+	await expect(checkCellFormulas(await bytes())).rejects.toThrow(/declaration/);
 });

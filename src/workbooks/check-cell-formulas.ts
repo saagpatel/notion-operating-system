@@ -16,22 +16,81 @@ export async function checkCellFormulas(bytes: Buffer) {
 	});
 	await zip.loadAsync(bytes, { createFolders: false });
 	const seen = new Set<string>();
+	const parts = new Map<string, JSZip.JSZipObject>();
 	for (const part of Object.values(zip.files)) {
 		if (part.dir) continue;
+		const name = part.name.replace(/^\//, "");
+		if (part.unsafeOriginalName !== part.name || parts.has(name))
+			throw new Error("Ambiguous workbook path");
+		parts.set(name, part);
 		const match = /xl\/worksheets\/sheet(\d+)\.xml/.exec(part.name);
 		if (!match) continue;
-		const name = part.name.replace(/^\//, "");
-		if (
-			part.unsafeOriginalName !== part.name ||
-			name !== match[0] ||
-			seen.has(name) ||
-			!/^([1-9]\d*)$/.test(match[1]!)
-		)
+
+		if (name !== match[0] || seen.has(name) || !/^([1-9]\d*)$/.test(match[1]!))
 			throw new Error("Ambiguous worksheet entry");
 		seen.add(name);
 		checkSheet(await part.async("string"));
 	}
 	if (!seen.size) throw new Error("No worksheet to inspect");
+	const rels = parts.get("xl/_rels/workbook.xml.rels"),
+		book = parts.get("xl/workbook.xml");
+	if (!rels || !book) throw new Error("Missing workbook declarations");
+	verifyTargets(await rels.async("string"), await book.async("string"), seen);
+}
+const office =
+	"http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+function verifyTargets(rels: string, book: string, seen: Set<string>) {
+	const ids = new Set<string>(),
+		sheets = new Set<string>(),
+		names = new Set<string>();
+	function invalid(): never {
+		throw new Error("Ambiguous worksheet declaration");
+	}
+	const links = new SaxesParser({ xmlns: true });
+	links.on("opentag", (tag) => {
+		if (tag.local === "AlternateContent") invalid();
+		if (tag.local !== "Relationship") return;
+		if (
+			tag.prefix ||
+			tag.uri !== "http://schemas.openxmlformats.org/package/2006/relationships"
+		)
+			invalid();
+		const id = tag.attributes["Id"]?.value ?? "",
+			type = tag.attributes["Type"]?.value;
+		if (!id || ids.has(id)) invalid();
+		ids.add(id);
+		if (type !== office + "/worksheet") return;
+		const target = tag.attributes["Target"]?.value ?? "";
+		const name = target.startsWith("/") ? target.slice(1) : "xl/" + target;
+		if (
+			(tag.attributes["TargetMode"]?.value ?? "Internal") !== "Internal" ||
+			!seen.delete(name)
+		)
+			invalid();
+		sheets.add(id);
+	});
+	links.write(rels).close();
+	if (seen.size) invalid();
+	const declarations = new SaxesParser({ xmlns: true });
+	declarations.on("opentag", (tag) => {
+		if (tag.local === "AlternateContent") invalid();
+		if (tag.local !== "sheet") return;
+		const id = tag.attributes["r:id"],
+			name = tag.attributes["name"]?.value ?? "";
+		if (
+			tag.prefix ||
+			tag.uri !== main ||
+			id?.uri !== office ||
+			!sheets.delete(id.value) ||
+			!name.trim() ||
+			names.has(name.toLowerCase())
+		)
+			invalid();
+		names.add(name.toLowerCase());
+	});
+	declarations.write(book).close();
+	if (sheets.size || !names.size) invalid();
 }
 function checkSheet(xml: string) {
 	const parser = new SaxesParser({ xmlns: true });
@@ -45,6 +104,8 @@ function checkSheet(xml: string) {
 	}
 	parser.on("opentag", (tag) => {
 		if (formula !== undefined) unsupported();
+		if (tag.local === "AlternateContent" && (stack.at(-1) ?? true))
+			unsupported();
 		const parentIsCell = stack.length === ancestry.length && stack.at(-1);
 		const matched =
 			(stack.at(-1) ?? true) && tag.local === ancestry[stack.length];
@@ -71,7 +132,10 @@ function checkSheet(xml: string) {
 		if (!["normal", "array"].includes(kind)) unsupported();
 		if (
 			Object.keys(tag.attributes).some(
-				(key) => key !== "t" && !(kind === "array" && key === "ref"),
+				(key) =>
+					tag.attributes[key]?.uri !== "http://www.w3.org/2000/xmlns/" &&
+					key !== "t" &&
+					!(kind === "array" && key === "ref"),
 			)
 		)
 			unsupported();
