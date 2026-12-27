@@ -302,6 +302,9 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 						},
 					};
 				const properties = structuredClone(data.columns);
+				Object.assign(properties, {
+					Unrelated: { id: "unrelated", type: "unsupported" },
+				});
 				Object.assign(
 					properties["Build Sessions"].relation,
 					data.mismatch === "oneway" || data.creation === "singleConflict"

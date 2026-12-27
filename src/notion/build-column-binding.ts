@@ -80,8 +80,9 @@ export async function buildBindings(
 		target = project?.("Build Sessions", "relation"),
 		relation = target?.relation;
 	const options = signal?.select?.options;
-	function local(read: typeof build, row: DataSourcePageRef) {
-		const column = read?.("Local Project", "relation");
+	const buildProject = build?.("Local Project", "relation"),
+		eventProject = event?.("Local Project", "relation");
+	function local(column: Column | undefined, row: DataSourcePageRef) {
 		return (
 			!!column &&
 			normalizedReferenceId(column.relation?.data_source_id) ===
@@ -98,8 +99,8 @@ export async function buildBindings(
 		return (
 			!!build &&
 			(!eventId || !!event) &&
-			sessions.every((row) => local(build, row)) &&
-			events.every((row) => local(event, row)) &&
+			sessions.every((row) => local(buildProject, row)) &&
+			events.every((row) => local(eventProject, row)) &&
 			sessions.every(
 				(row) =>
 					!linked(row, id) ||
@@ -157,7 +158,7 @@ export async function buildBindings(
 	) {
 		if (
 			!build ||
-			!sessions.every((row) => local(build, row)) ||
+			!sessions.every((row) => local(buildProject, row)) ||
 			!target ||
 			!relation ||
 			propertyKey(target.id) !== propertyKey(destinationId) ||
@@ -165,7 +166,7 @@ export async function buildBindings(
 				normalizedReferenceId(buildId)
 		)
 			return false;
-		const source = build?.("Local Project", "relation");
+		const source = buildProject;
 		if (!source?.relation) return false;
 		if (relation.type === "single_property")
 			return (

@@ -134,17 +134,44 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			markedPayload(envelope) ||
 			!properties ||
 			typeof properties !== "object" ||
-			Array.isArray(properties) ||
-			Object.values(properties).some(
-				(column) =>
-					!column ||
-					typeof column !== "object" ||
-					Array.isArray(column) ||
-					markedPayload(column),
-			)
+			Array.isArray(properties)
 		)
 			throw new Error("Incomplete project schema");
-		return result;
+		const seen = new Set<string>(),
+			shared = new Set<string>();
+		function key(column: ChoiceSchema["properties"][string]) {
+			try {
+				return typeof column?.id === "string" && column.id.trim()
+					? propertyKey(column.id)
+					: undefined;
+			} catch {
+				return undefined;
+			}
+		}
+		for (const column of Object.values(properties)) {
+			const id = key(column);
+			if (!id) continue;
+			if (seen.has(id)) shared.add(id);
+			seen.add(id);
+		}
+		const checked: ChoiceSchema["properties"] = Object.fromEntries(
+			Object.entries(properties).map(([name, column]) => {
+				const id = key(column);
+				if (
+					!id ||
+					shared.has(id) ||
+					typeof column.type !== "string" ||
+					markedPayload(column) ||
+					(column.name !== undefined && column.name !== name)
+				)
+					return [
+						name,
+						{ name, type: "unsupported", id: id ? column.id : undefined },
+					];
+				return [name, column];
+			}),
+		);
+		return { ...result, properties: checked };
 	};
 	const schema = await readSchema();
 	const titles = Object.keys(schema.properties).filter(
