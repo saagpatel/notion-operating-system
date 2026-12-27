@@ -51,6 +51,19 @@ export async function loadRegistry(projectsRoot: string) {
 		)
 	)
 		throw new Error("Invalid registry ownership");
+	// Shared reporting normalizes text. Only forward a stack if parsing
+	// preserved every original label exactly, including whitespace.
+	const stacks = new Map(
+		index.rows.map((row, i) => {
+			const raw: unknown = records[i]?.derived?.stack;
+			const parsed = row.derived.stack;
+			const unchanged =
+				Array.isArray(raw) &&
+				parsed.length === raw.length &&
+				parsed.every((label, j) => label === raw[j]);
+			return [row, unchanged ? parsed : []] as const;
+		}),
+	);
 	const labels = uniqueLabels(index.rows, (row) =>
 		projectLabel(row.identity.display_name),
 	);
@@ -74,7 +87,7 @@ export async function loadRegistry(projectsRoot: string) {
 			}
 			return {
 				...row.registry,
-				verifiedStack: row.derived.stack,
+				verifiedStack: stacks.get(row) ?? [],
 				tool: row.registry.tool === "unknown" ? "" : row.registry.tool,
 			};
 		};

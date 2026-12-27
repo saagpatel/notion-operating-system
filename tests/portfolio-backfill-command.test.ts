@@ -999,3 +999,77 @@ test("only complete structured Stack evidence fills confirmed empty text", async
 		evidence.projects = [];
 	}
 });
+
+vi.mock("../src/portfolio-generation-reader.js", () => ({
+	readPortfolioTruth: vi.fn(),
+}));
+test("raw Stack tokens must survive generation parsing unchanged before writing", async () => {
+	const { loadRegistry } =
+		await import("../src/portfolio-audit/generation-registry.js");
+	const { readPortfolioTruth } =
+		await import("../src/portfolio-generation-reader.js");
+	const { homedir } = await import("node:os");
+	const { join } = await import("node:path");
+	const date = "2024-01-01T00:00:00Z";
+	const owner = {
+		projectName: "Project 1",
+		relativePath: "One",
+		primaryTool: "codex",
+	};
+	const valid = ["Swift", "Rust"];
+	try {
+		for (const stack of [
+			valid,
+			["Swift", "\tRust\n"],
+			["Swift", " Rust"],
+			["x".repeat(2000) + "\n"],
+			["Swift", null],
+			["Swift", "Unknown"],
+		]) {
+			vi.mocked(readPortfolioTruth).mockResolvedValueOnce({
+				authoritative: true,
+				artifactSha256: "a".repeat(64),
+				manifestSha256: "b".repeat(64),
+				generationId: "fixture",
+				generationCreatedAt: date,
+				payload: {
+					schema_version: "0.12.0",
+					generated_at: date,
+					projects: [
+						{
+							identity: {
+								project_key: "one",
+								display_name: owner.projectName,
+								path: owner.relativePath,
+							},
+							derived: { stack },
+						},
+					],
+				},
+			});
+			const find = (await loadRegistry(join(homedir(), "Projects")))([owner]);
+			evidence.projects = [
+				{ ...owner, verifiedStack: find(owner)!.verifiedStack },
+			];
+			pages.mockReturnValue([
+				{
+					...rows[0],
+					properties: { Stack: { type: "rich_text", rich_text: [] } },
+				},
+			]);
+			update
+				.mockReset()
+				.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+			const count = stack === valid ? 1 : undefined;
+			expect((await run(false)).result.fieldCounts.Stack).toBe(count);
+			expect(update).not.toHaveBeenCalled();
+			expect((await run(true)).result.fieldCounts.Stack).toBe(count);
+			const patch = update.mock.calls[0]![0].properties;
+			if (stack === valid)
+				expect(patch.Stack.rich_text[0].text.content).toBe("Swift, Rust");
+			else expect(patch).not.toHaveProperty("Stack");
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
