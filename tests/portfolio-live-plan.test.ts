@@ -864,7 +864,11 @@ test("a reassigned workflow cannot supply either external or build activity", as
 					id: "22222222-2222-4222-8222-222222222222",
 					title: "Workflow",
 					properties: {
-						"Signal Type": { type: "select", select: { name: "Workflow Run" } },
+						"Signal Type": {
+							id: "signal",
+							type: "select",
+							select: { id: "workflow", name: "Workflow Run" },
+						},
 						"Occurred At": { type: "date", date: { start: "2024-01-02" } },
 						"Local Project": { type: "relation", relation: [{ id }] },
 					},
@@ -1046,8 +1050,9 @@ test("incomplete workflow evidence blocks an older date in both commands without
 								properties: {
 									"Local Project": relation,
 									"Signal Type": {
+										id: "signal",
 										type: "select",
-										select: { name: "Workflow Run" },
+										select: { id: "workflow", name: "Workflow Run" },
 									},
 									"Occurred At": {
 										type: "date",
