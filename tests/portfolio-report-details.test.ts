@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, expect } from "vitest";
 const date = "2024-01-10T12:00:00Z";
-const project = (key: string, relative: string) => ({
-	identity: { project_key: key, path: relative, display_name: "Same" },
+const project = (key: string, relative: string, name = "Same") => ({
+	identity: { project_key: key, path: relative, display_name: name },
 	declared: { category: "Example", notes: "sensitive note" },
 	derived: {
 		attention_state: "active-product",
@@ -14,14 +14,23 @@ const project = (key: string, relative: string) => ({
 		last_meaningful_activity_at: key === "one" ? "2024-01-02T01:00:00Z" : null,
 	},
 });
-const rows = [project("one", "one"), project("two", "nested/two")];
+const rows = [
+	project("one", "one"),
+	project("two", "nested/two"),
+	project("third", "three", "Unique"),
+];
 function hash(s: string) {
 	return createHash("sha256").update(s).digest("hex");
 }
-async function publish(root: string, projects: unknown[], schema = "0.12.0") {
+async function publish(
+	root: string,
+	projects: unknown[],
+	schema = "0.12.0",
+	generatedAt: string | null = date,
+) {
 	const truth = JSON.stringify({
 		schema_version: schema,
-		generated_at: date,
+		generated_at: generatedAt ?? undefined,
 		projects,
 	});
 	// Keep the identity input in canonical key order.
@@ -89,18 +98,22 @@ test("report preserves namesakes and unknown dates without emitting private note
 			const result = run(root);
 			expect(result.status, result.stderr).toBe(0);
 			expect(result.stdout).not.toContain("sensitive note");
-			expect(JSON.parse(result.stdout)).toMatchObject({
+			const report = JSON.parse(result.stdout);
+			expect(report).toMatchObject({
 				generationId: generation_id,
-				coverage: { usable: 2, unknownActivity: 1 },
-				projects: projects.map(({ identity }) => ({
+				coverage: { usable: 3, unknownActivity: 2 },
+			});
+			expect(report.projects).toStrictEqual(
+				projects.map(({ identity }) => ({
 					...identity,
-					shared_name: true,
+					shared_name: identity.display_name === "Same",
+					attention_state: "active-product",
 					category: "Example",
 					stack: ["TypeScript"],
 					last_activity_day_pacific:
 						identity.project_key === "one" ? "2024-01-01" : null,
 				})),
-			});
+			);
 		}
 	} finally {
 		await rm(root, { recursive: true, force: true });
@@ -128,6 +141,10 @@ test("no partial output, legacy fallback or write mode", async () => {
 			[project("one", "./one")],
 		]) {
 			await publish(root, invalid);
+			fails();
+		}
+		for (const generated of [null, "2024-01-10T12:00:00.0000001Z"]) {
+			await publish(root, rows, "0.12.0", generated);
 			fails();
 		}
 		await publish(root, rows, "unsupported");
