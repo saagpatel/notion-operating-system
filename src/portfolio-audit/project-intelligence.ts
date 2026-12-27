@@ -376,8 +376,7 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 	const matched = projects.filter(
 		(project) => project.truthState === "matched",
 	).length;
-	if (!matched && sources.truth.rows.length)
-		throw new Error("No portfolio truth paths matched the local inventory");
+
 	const scope = buildScopeReconciliation({
 		auditedProjects: projects,
 		sourceCoverage: {

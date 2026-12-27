@@ -1,3 +1,4 @@
+import { AppError } from "../utils/errors.js";
 import { isDeepStrictEqual } from "node:util";
 import { normalizedReferenceId } from "./identity-fragment.js";
 import type { DirectNotionClient } from "./direct-notion-client.js";
@@ -43,27 +44,6 @@ function linked(row: DataSourcePageRef, project: string) {
 		)
 	);
 }
-export async function confirmSignalInputs(
-	api: DirectNotionClient,
-	project: string,
-	rows: DataSourcePageRef[],
-	used: { id: string }[],
-	source?: string,
-) {
-	for (const record of used) {
-		const matches = rows.filter((row) => row.id === record.id);
-		const row = matches[0];
-		if (
-			!source ||
-			matches.length !== 1 ||
-			!row ||
-			!linked(row, project) ||
-			!(await unchanged(api, row, source, Object.keys(row.properties)))
-		)
-			return false;
-	}
-	return true;
-}
 async function unchanged(
 	api: DirectNotionClient,
 	row: DataSourcePageRef,
@@ -76,7 +56,14 @@ async function unchanged(
 		!snapshotRevision(row.lastEditedTime)
 	)
 		return false;
-	const current = await api.retrievePageState(row.id);
+	let current;
+	try {
+		current = await api.retrievePageState(row.id);
+	} catch (error) {
+		if (error instanceof AppError && error.details?.status === 404)
+			return false;
+		throw error;
+	}
 	return (
 		current.archived === false &&
 		current.inTrash === false &&

@@ -1,7 +1,6 @@
 import {
 	confirmBuildDate,
 	eligibleSource,
-	confirmSignalInputs,
 } from "../../notion/linked-build-evidence.js";
 import { normalizedReferenceId } from "../../notion/identity-fragment.js";
 import { isDeepStrictEqual } from "node:util";
@@ -44,36 +43,12 @@ import {
 	fetchAllPages,
 	fetchProjectInventory,
 	richTextValue,
-	selectPropertyValue,
 	selectValue,
 	textValue,
 	toBuildSessionRecord,
 } from "../../notion/local-portfolio-control-tower-live.js";
-import {
-	toExecutionTaskRecord,
-	toProjectDecisionRecord,
-	toWorkPacketRecord,
-} from "../../notion/local-portfolio-execution-live.js";
-import {
-	buildExternalSignalSummary,
-	type ExternalSignalEventRecord,
-	type ExternalSignalSummary,
-} from "../../notion/local-portfolio-external-signals.js";
-import {
-	toExternalSignalEventRecord,
-	toExternalSignalSourceRecord,
-} from "../../notion/local-portfolio-external-signals-live.js";
-import {
-	buildProjectIntelligenceContext,
-	buildRecommendation,
-	type ProjectRecommendation,
-} from "../../notion/local-portfolio-intelligence.js";
-import {
-	toIntelligenceProjectRecord,
-	toResearchLibraryRecord,
-	toSkillLibraryRecord,
-	toToolMatrixRecord,
-} from "../../notion/local-portfolio-intelligence-live.js";
+import type { ExternalSignalEventRecord } from "../../notion/local-portfolio-external-signals.js";
+import { toExternalSignalEventRecord } from "../../notion/local-portfolio-external-signals-live.js";
 import { renderInternalScriptHelp, shouldShowHelp } from "./help.js";
 import { WorkspaceIds } from "../../config/workspace-ids.js";
 
@@ -176,7 +151,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			renderInternalScriptHelp({
 				command: "npm run portfolio-audit:fill-empty-local-project-fields --",
 				description:
-					"Backfill missing Local Portfolio Project fields from intelligence, execution, and external-signal evidence.",
+					"Fill missing project facts and linked build dates. Intelligence and external-signal sync own recommendations and aggregates.",
 				options: [
 					{ flag: "--help, -h", description: "Show this help message." },
 					{ flag: "--live", description: "Apply the field updates in Notion." },
@@ -218,31 +193,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		{ projects: intelligenceProjects, scope, lookupTruth },
 		pages,
 		buildPages,
-		researchPages,
-		skillPages,
-		toolPages,
-		decisionPages,
-		packetPages,
-		taskPages,
-		sourcePages,
 		eventPages,
 	] = await Promise.all([
 		buildProjectIntelligenceDataset(),
 		fetchProjectInventory(sdk, source, "Name", schema, true),
 		fetchAllPages(sdk, config.relatedDataSources.buildLogId, "Title"),
-		fetchAllPages(sdk, config.relatedDataSources.researchId, "Title"),
-		fetchAllPages(sdk, config.relatedDataSources.skillsId, "Title"),
-		fetchAllPages(sdk, config.relatedDataSources.toolsId, "Title"),
-		fetchAllPages(sdk, config.phase2Execution!.decisions.dataSourceId, "Title"),
-		fetchAllPages(sdk, config.phase2Execution!.packets.dataSourceId, "Title"),
-		fetchAllPages(sdk, config.phase2Execution!.tasks.dataSourceId, "Title"),
-		config.phase5ExternalSignals
-			? fetchAllPages(
-					sdk,
-					config.phase5ExternalSignals.sources.dataSourceId,
-					"Title",
-				)
-			: Promise.resolve([]),
 		config.phase5ExternalSignals
 			? fetchAllPages(
 					sdk,
@@ -261,16 +216,6 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const buildSessions = buildPages.filter(eligibleSource).map((page) => ({
 		...toBuildSessionRecord(page),
 		sessionDate: sourceDay(page.properties["Session Date"], at),
-	}));
-	const research = researchPages.map((page) => toResearchLibraryRecord(page));
-	const skills = skillPages.map((page) => toSkillLibraryRecord(page));
-	const tools = toolPages.map((page) => toToolMatrixRecord(page));
-	const decisions = decisionPages.map((page) => toProjectDecisionRecord(page));
-	const packets = packetPages.map((page) => toWorkPacketRecord(page));
-	const tasks = taskPages.map((page) => toExecutionTaskRecord(page));
-	const sources = sourcePages.filter(eligibleSource).map((page) => ({
-		...toExternalSignalSourceRecord(page),
-		lastSyncedAt: sourceDay(page.properties["Last Synced At"], at),
 	}));
 	const events = eventPages
 		.filter(eligibleSource)
@@ -306,35 +251,6 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			at,
 		);
 		live.lastActive = activityCell ?? "";
-		const project = toIntelligenceProjectRecord(page);
-		const summary = buildExternalSignalSummary({
-			project,
-			sources,
-			events,
-			today: flags.today,
-		});
-		const recommendation = buildRecommendation(
-			buildProjectIntelligenceContext({
-				project: {
-					...project,
-					externalSignalCoverage: summary.coverage,
-					latestExternalActivity: summary.latestExternalActivity,
-					latestDeploymentStatus: summary.latestDeploymentStatus,
-					openPrCount: summary.openPrCount,
-					recentFailedWorkflowRuns: summary.recentFailedWorkflowRuns,
-					externalSignalUpdated: summary.externalSignalUpdated,
-				},
-				researchRecords: research,
-				skillRecords: skills,
-				toolRecords: tools,
-				decisions,
-				packets,
-				tasks,
-				buildSessions,
-				today: flags.today,
-			}),
-			summary,
-		);
 		const buildProperties =
 			destinationDate(
 				schema.properties,
@@ -359,8 +275,6 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					live,
 					intelligence,
 					flags.today,
-					recommendation,
-					summary,
 					buildProperties,
 					activityCell !== undefined,
 				)
@@ -383,13 +297,6 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				verifiedColumn(schema.properties, name, cell, "rich_text") &&
 				Array.isArray(cell?.rich_text) &&
 				(cell.rich_text.length === 0 || name === "Local Path")
-			)
-				continue;
-			if (
-				"number" in value &&
-				verifiedColumn(schema.properties, name, cell, "number") &&
-				cell?.number === null &&
-				Number.isFinite(value.number)
 			)
 				continue;
 			if (
@@ -481,38 +388,6 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				))
 			) {
 				delete plan.properties[buildField];
-				withheldSources++;
-			}
-			const derived = [
-				"Recommendation Lane",
-				"Recommendation Confidence",
-				"Recommendation Updated",
-				"Recommendation Score",
-				"Latest External Activity",
-				"External Signal Coverage",
-				"External Signal Updated",
-				"Latest Deployment Status",
-				"Open PR Count",
-				"Recent Failed Workflow Runs",
-			];
-			if (
-				derived.some((name) => Object.hasOwn(plan.properties, name)) &&
-				(!(await confirmSignalInputs(
-					api,
-					page.id,
-					eventPages,
-					summary.recentEvents,
-					config.phase5ExternalSignals?.events.dataSourceId,
-				)) ||
-					!(await confirmSignalInputs(
-						api,
-						page.id,
-						sourcePages,
-						summary.mappedSources,
-						config.phase5ExternalSignals?.sources.dataSourceId,
-					)))
-			) {
-				for (const name of derived) delete plan.properties[name];
 				withheldSources++;
 			}
 			const current = await readSchema();
@@ -781,8 +656,6 @@ function buildFieldPlan(
 	live: LiveProjectSnapshot,
 	intelligence: ProjectIntelligenceRow | undefined,
 	today: string,
-	recommendation: ProjectRecommendation,
-	summary: ExternalSignalSummary,
 	buildProperties: Record<string, unknown>,
 	comparable: boolean,
 ): FieldPlan | null {
@@ -842,35 +715,8 @@ function buildFieldPlan(
 	}
 	Object.assign(properties, selections);
 	updatedFields.push(...Object.keys(selections));
-	fillSelect(
-		properties,
-		updatedFields,
-		"Recommendation Lane",
-		live.recommendationLane,
-		recommendation.lane,
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Recommendation Confidence",
-		live.recommendationConfidence,
-		recommendation.confidence,
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"External Signal Coverage",
-		live.externalSignalCoverage,
-		summary.coverage,
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Latest Deployment Status",
-		live.latestDeploymentStatus,
-		summary.latestDeploymentStatus,
-	);
-
+	// Recommendations and aggregate signal fields belong to intelligence-sync
+	// and external-signal-sync. A partial maintenance scan cannot establish them.
 	fillDate(
 		properties,
 		updatedFields,
@@ -878,51 +724,8 @@ function buildFieldPlan(
 		live.lastActive,
 		activity.lastActive,
 	);
-	fillDate(
-		properties,
-		updatedFields,
-		"Recommendation Updated",
-		live.recommendationUpdated,
-		today,
-	);
-	fillDate(
-		properties,
-		updatedFields,
-		"External Signal Updated",
-		live.externalSignalUpdated,
-		summary.externalSignalUpdated || "",
-	);
-	fillDate(
-		properties,
-		updatedFields,
-		"Latest External Activity",
-		live.latestExternalActivity,
-		summary.latestExternalActivity || "",
-	);
 	Object.assign(properties, buildProperties);
 	updatedFields.push(...Object.keys(buildProperties));
-
-	fillNumber(
-		properties,
-		updatedFields,
-		"Recommendation Score",
-		live.recommendationScore,
-		recommendation.score,
-	);
-	fillNumber(
-		properties,
-		updatedFields,
-		"Open PR Count",
-		live.openPrCount,
-		summary.openPrCount,
-	);
-	fillNumber(
-		properties,
-		updatedFields,
-		"Recent Failed Workflow Runs",
-		live.recentFailedWorkflowRuns,
-		summary.recentFailedWorkflowRuns,
-	);
 
 	if (updatedFields.length === 0) {
 		return null;
@@ -1024,20 +827,6 @@ export function readLiveProjectSnapshot(
 	};
 }
 
-function fillSelect(
-	properties: Record<string, unknown>,
-	updatedFields: string[],
-	name: string,
-	current: string,
-	fallback: string,
-): void {
-	if (current.trim() || !fallback.trim()) {
-		return;
-	}
-	properties[name] = selectPropertyValue(fallback);
-	updatedFields.push(name);
-}
-
 function fillDate(
 	properties: Record<string, unknown>,
 	updatedFields: string[],
@@ -1049,20 +838,6 @@ function fillDate(
 		return;
 	}
 	properties[name] = datePropertyValue(fallback);
-	updatedFields.push(name);
-}
-
-function fillNumber(
-	properties: Record<string, unknown>,
-	updatedFields: string[],
-	name: string,
-	current: number | null,
-	fallback: number,
-): void {
-	if (typeof current === "number") {
-		return;
-	}
-	properties[name] = { number: fallback };
 	updatedFields.push(name);
 }
 

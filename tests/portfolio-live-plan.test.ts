@@ -3,6 +3,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 	update: vi.fn(),
 	data: {
 		row: {},
+		disjoint: false,
 		sources: new Map<string, unknown>(),
 		moved: false,
 		real: false,
@@ -98,7 +99,7 @@ vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 	}),
 	joinIntelligencePages: (rows: unknown[]) =>
 		rows.map(() =>
-			rows.length !== 1
+			data.disjoint || rows.length !== 1
 				? { state: "ambiguous" }
 				: {
 						state: "matched",
@@ -597,6 +598,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			expect(update).toHaveBeenCalledTimes(moved ? 0 : 1);
 		}
 	} finally {
+		data.disjoint = false;
 		data.moved = false;
 		log.mockRestore();
 	}
@@ -727,11 +729,12 @@ test("a reassigned workflow cannot supply either external or build activity", as
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
 		data.source = "generation";
+		data.disjoint = true;
 		projects.mockReset().mockResolvedValue([row]);
 		for (const moved of [false, true]) {
 			data.moved = moved;
 			builds.mockReset();
-			for (let i = 0; i < 8; i++) builds.mockResolvedValueOnce([]);
+			for (let i = 0; i < 1; i++) builds.mockResolvedValueOnce([]);
 			builds.mockResolvedValueOnce([
 				{
 					id: "22222222-2222-4222-8222-222222222222",
@@ -749,11 +752,55 @@ test("a reassigned workflow cannot supply either external or build activity", as
 			if (!moved)
 				expect(
 					Object.keys(update.mock.calls[0]?.[0].properties).sort(),
-				).toEqual(["Last Build Session Date", "Latest External Activity"]);
+				).toEqual(["Last Build Session Date"]);
 		}
 	} finally {
+		data.disjoint = false;
 		data.moved = false;
 		data.source = "legacy";
 		log.mockRestore();
 	}
+});
+
+test("a missing build source permits an independent witness, authentication failure does not", async () => {
+	const { AppError } = await import("../src/utils/errors.js");
+	const { confirmBuildDate } =
+		await import("../src/notion/linked-build-evidence.js");
+	const project = "11111111-1111-4111-8111-111111111111";
+	const rows = [
+		"22222222-2222-4222-8222-222222222222",
+		"66666666-6666-4666-8666-666666666666",
+	].map((id) => ({
+		id,
+		title: "Build",
+		url: "",
+		lastEditedTime: "2024-02-02T16:00:00Z",
+		properties: {
+			"Local Project": { type: "relation", relation: [{ id: project }] },
+			"Session Date": { type: "date", date: { start: "2024-02-01" } },
+		},
+	}));
+	const read = (status: number) =>
+		confirmBuildDate(
+			{
+				retrievePageState: async (id: string) => {
+					if (id === rows[0]!.id) throw new AppError("unavailable", { status });
+					return {
+						...rows[1]!,
+						parentType: "data_source_id",
+						parentDataSourceId: data.buildId,
+						archived: false,
+						inTrash: false,
+					};
+				},
+			} as unknown as Parameters<typeof confirmBuildDate>[0],
+			project,
+			"2024-02-01",
+			"2024-02-03T01:00:00Z",
+			rows,
+			data.buildId,
+			[],
+		);
+	await expect(read(404)).resolves.toBe(true);
+	await expect(read(401)).rejects.toThrow(/unavailable/);
 });

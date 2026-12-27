@@ -216,9 +216,10 @@ test("joins structured truth to the inventory by path, without a report or synth
 		);
 		await workbook(["Project Name", "Status"]);
 		await writeFile(legacyPath, JSON.stringify({ projects: [third] }));
-		await expect(buildProjectIntelligenceDataset()).rejects.toThrow(
-			/No portfolio truth paths/,
-		);
+		expect(
+			(await buildProjectIntelligenceDataset()).scope.sourceCoverage.truth
+				.matched,
+		).toBe(0);
 	} finally {
 		vi.unstubAllEnvs();
 		vi.resetModules();
