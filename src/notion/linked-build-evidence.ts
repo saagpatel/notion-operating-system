@@ -152,6 +152,10 @@ export async function confirmNewLinks(
 // Refuse any change in project membership or evidence, even if the day ties.
 export async function confirmLatest(
 	sdk: Parameters<typeof readBuildSources>[0],
+	policy: {
+		observed: string;
+		observeSessions?: (rows: DataSourcePageRef[]) => void;
+	},
 	...args: Parameters<typeof confirmBuildDate>
 ) {
 	const [, project, day, at, builds, buildId, events, eventId, columns] = args;
@@ -159,6 +163,7 @@ export async function confirmLatest(
 		readBuildSources(sdk, buildId),
 		eventId ? readBuildSources(sdk, eventId) : Promise.resolve([]),
 	]);
+	policy.observeSessions?.(sessions);
 	if (
 		!completeRanking(
 			project,
@@ -191,5 +196,19 @@ export async function confirmLatest(
 				: "",
 		),
 	];
-	return days.sort().at(-1) === day && confirmBuildDate(...args);
+	return (
+		latestObservedDay(days, policy.observed, at) === day &&
+		confirmBuildDate(...args)
+	);
+}
+
+export function latestObservedDay(
+	dates: string[],
+	observed: string,
+	at: string,
+) {
+	return dates.reduce<string>((best, value) => {
+		const day = activityDate(value, observed, [at]);
+		return day && day > best ? day : best;
+	}, "");
 }

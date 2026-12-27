@@ -6,7 +6,10 @@ import {
 	readBuildSources,
 	completeRanking,
 } from "../../notion/build-source-reader.js";
-import { confirmLatest } from "../../notion/linked-build-evidence.js";
+import {
+	confirmLatest,
+	latestObservedDay,
+} from "../../notion/linked-build-evidence.js";
 import { normalizedReferenceId } from "../../notion/identity-fragment.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -333,6 +336,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				day &&
 				!(await confirmLatest(
 					sdk,
+					{ observed: flags.today < TODAY ? flags.today : TODAY },
 					api,
 					page.id,
 					day,
@@ -778,10 +782,7 @@ export function buildDateProperties(
 		...input.buildSessions.map((session) => session.sessionDate),
 		...input.workflowRuns.map((run) => run.occurredAt),
 	];
-	const latest = dates.reduce<string>((best, value) => {
-		const day = activityDate(value, observed, [at]);
-		return day && day > best ? day : best;
-	}, "");
+	const latest = latestObservedDay(dates, observed, at);
 	return !current.trim() && latest
 		? { "Last Build Session Date": datePropertyValue(latest) }
 		: {};

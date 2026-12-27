@@ -29,7 +29,10 @@ import { resolveRequiredNotionToken } from "../cli/context.js";
 import { isDirectExecution, runLegacyCliPath } from "../cli/legacy.js";
 import { joinIntelligencePages } from "../portfolio-audit/project-intelligence.js";
 
-import { DirectNotionClient } from "./direct-notion-client.js";
+import {
+	DirectNotionClient,
+	TitleHydrationConflict,
+} from "./direct-notion-client.js";
 import {
 	DEFAULT_LOCAL_PORTFOLIO_CONTROL_TOWER_PATH,
 	loadLocalPortfolioControlTowerConfig,
@@ -243,6 +246,7 @@ export async function runActivityRefreshCommand(
 	const completeBuildInventory =
 		completeBuildLinks(buildPages) && completeBuildLinks(eventPages);
 	const at = new Date().toISOString();
+	const observed = losAngelesToday();
 	const matches = joinIntelligencePages(
 		projectPages,
 		dataset.projects,
@@ -307,7 +311,7 @@ export async function runActivityRefreshCommand(
 				buildSessions: buildPagesByProjectId.get(page.id) ?? [],
 				workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
 			},
-			undefined,
+			observed,
 			at,
 		);
 
@@ -439,28 +443,17 @@ export async function runActivityRefreshCommand(
 				}
 			}
 			if (!Object.keys(updates).length) continue;
-			if (
-				change.buildSessionsLinked &&
-				nextBuildSessionIds &&
-				!(await confirmNewLinks(
-					api,
-					page.id,
-					nextBuildSessionIds.filter(
-						(id) => !currentBuildSessionIds.includes(id),
-					),
-					buildPages,
-					config.relatedDataSources.buildLogId,
-				))
-			) {
-				delete updates["Build Sessions"];
-				delete change.buildSessionsLinked;
-				buildRelationUpdates--;
-				withheldSources++;
-			}
+			let latestSessions = buildPages;
 			if (
 				change.lastBuildSessionDate &&
 				!(await confirmLatest(
 					sdk,
+					{
+						observed,
+						observeSessions: (rows) => {
+							latestSessions = rows;
+						},
+					},
 					api,
 					page.id,
 					change.lastBuildSessionDate.to,
@@ -475,6 +468,25 @@ export async function runActivityRefreshCommand(
 				delete updates["Last Build Session Date"];
 				delete change.lastBuildSessionDate;
 				buildDateUpdates--;
+				withheldSources++;
+			}
+			if (
+				change.buildSessionsLinked &&
+				nextBuildSessionIds &&
+				(!completeBuildLinks(latestSessions) ||
+					!(await confirmNewLinks(
+						api,
+						page.id,
+						nextBuildSessionIds.filter(
+							(id) => !currentBuildSessionIds.includes(id),
+						),
+						latestSessions,
+						config.relatedDataSources.buildLogId,
+					)))
+			) {
+				delete updates["Build Sessions"];
+				delete change.buildSessionsLinked;
+				buildRelationUpdates--;
 				withheldSources++;
 			}
 			if (!Object.keys(updates).length) continue;
@@ -514,7 +526,11 @@ export async function runActivityRefreshCommand(
 					currentSchema.properties,
 				);
 			} catch (error) {
-				if (!(error instanceof DestinationConflict)) throw error;
+				if (
+					!(error instanceof DestinationConflict) &&
+					!(error instanceof TitleHydrationConflict)
+				)
+					throw error;
 				conflicts.push(page.id);
 				if (change.lastActive) lastActiveUpdates--;
 				if (change.buildSessionsLinked) buildRelationUpdates--;

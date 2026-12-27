@@ -3,7 +3,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 	update: vi.fn(),
 	data: {
 		row: {},
-		driftTitle: false,
+		driftTitle: false as boolean | string,
 		advance: false,
 		creation: "match",
 		changedWorkbook: false,
@@ -92,6 +92,8 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 						? structuredClone(cache.get(source))
 						: await builds();
 					cache.set(source, rows);
+					if (repeat && data.creation === "moved" && rows.length)
+						rows[0].properties["Local Project"].relation = [];
 					if (repeat && data.advance && rows.length === 2)
 						rows[1].properties["Session Date"].date.start = "2024-01-05";
 					for (const row of rows) {
@@ -153,16 +155,23 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 	},
 }));
 vi.mock("../src/notion/direct-notion-client.js", () => ({
+	TitleHydrationConflict: class extends Error {},
 	PageIdentityReader: class {
 		retrieveFullTitle = async () =>
 			Array.from({ length: 25 }, () => ({ plain_text: "A" }));
 		retrievePageState = async (id: string) => data.pages.get(id);
 	},
 	DirectNotionClient: class {
-		retrieveFullTitle = async () =>
-			Array.from({ length: 25 }, () => ({
+		retrieveFullTitle = async () => {
+			if (data.driftTitle === "throw") {
+				const { TitleHydrationConflict } =
+					await import("../src/notion/direct-notion-client.js");
+				throw new TitleHydrationConflict("changed");
+			}
+			return Array.from({ length: 25 }, () => ({
 				plain_text: data.driftTitle ? "B" : "A",
 			}));
+		};
 		retrieveDataSource = async () => ({
 			id: data.sourceId,
 			titlePropertyName: "Name",
@@ -645,10 +654,11 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			"missing",
 			"different",
 			"advance",
+			"moved",
 		]) {
 			data.creation = mode;
 			data.advance = mode === "advance";
-			const key = ["missing", "different", "advance"].includes(mode)
+			const key = ["missing", "different", "advance", "moved"].includes(mode)
 				? "Session Date"
 				: mode;
 			builds
@@ -687,6 +697,10 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			update.mockClear();
 			await runActivityRefreshCommand({ live: true });
 			const patch = update.mock.calls[0]?.[0].properties;
+			if (mode === "moved") {
+				expect(update).not.toHaveBeenCalled();
+				continue;
+			}
 			expect(patch["Build Sessions"].relation).toContainEqual({ id: session });
 			expect(patch["Last Build Session Date"]).toEqual(
 				mode === "Session Date" ? { date: { start: "2024-01-03" } } : undefined,
@@ -1169,7 +1183,7 @@ test("hydrated destinations recheck the full title before writing", async () => 
 	try {
 		data.real = true;
 		for (const refresh of [true, false])
-			for (const drift of [false, true]) {
+			for (const drift of [false, true, "throw"]) {
 				data.driftTitle = drift;
 				projects.mockReset().mockImplementation(async () =>
 					[id, other].map((key, i) => ({
@@ -1235,6 +1249,59 @@ test("hydrated destinations recheck the full title before writing", async () => 
 	} finally {
 		data.real = false;
 		data.driftTitle = false;
+		log.mockRestore();
+	}
+});
+test("maintenance confirms the same historical cutoff as its dry run", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		projects.mockReset().mockResolvedValue([
+			{
+				id,
+				title: "Alpha",
+				url: "",
+				properties: {
+					"Last Build Session Date": { id: "when", type: "date", date: null },
+				},
+			},
+		]);
+		for (const live of [false, true]) {
+			builds
+				.mockReset()
+				.mockResolvedValueOnce(
+					[
+						"22222222-2222-4222-8222-222222222222",
+						"66666666-6666-4666-8666-666666666666",
+					].map((key, i) => ({
+						id: key,
+						properties: {
+							"Session Date": {
+								type: "date",
+								id: "session",
+								date: { start: i ? "2024-01-02" : "2023-12-30" },
+							},
+							"Local Project": { type: "relation", relation: [{ id }] },
+						},
+					})),
+				)
+				.mockResolvedValue([]);
+			update.mockClear();
+			await main(["--today", "2024-01-01", ...(live ? ["--live"] : [])]);
+			expect(
+				JSON.parse(log.mock.calls.at(-1)?.[0]).fieldCounts[
+					"Last Build Session Date"
+				],
+			).toBe(1);
+			if (live)
+				expect(
+					update.mock.calls[0]?.[0].properties["Last Build Session Date"],
+				).toEqual({ date: { start: "2023-12-30" } });
+			else expect(update).not.toHaveBeenCalled();
+		}
+	} finally {
 		log.mockRestore();
 	}
 });
