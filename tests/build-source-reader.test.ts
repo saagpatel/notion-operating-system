@@ -194,3 +194,33 @@ test("requires page and list kinds and rejects conflicting relation evidence", a
 	for (const owner of [project, other])
 		expect(completeRanking(owner, broken, [], at)).toBe(false);
 });
+test("checks supplied session dates before considering creation-time evidence", async () => {
+	const valid = "2026-01-31T22:00:00-08:00",
+		future = "2026-02-01T12:00:00.0001Z";
+	const dated = (start: string) => ({ start, end: null });
+	for (const [date, created_time, expected] of [
+		[dated("invalid"), valid, false],
+		[dated("2026-02-30"), valid, false],
+		[dated(future), valid, false],
+		[dated(valid), undefined, true],
+		[null, valid, true],
+		[null, undefined, false],
+		[null, "invalid", false],
+		[null, "2026-01-01", false],
+		[null, future, false],
+	] as const) {
+		const builds = await read(
+			page({
+				...row,
+				archived: false,
+				created_time,
+				properties: {
+					...row.properties,
+					"Session Date": { type: "date", date },
+				},
+			}),
+		);
+		expect(completeRanking(project, builds, [], at)).toBe(expected);
+		expect(completeRanking(other, builds, [], at)).toBe(true);
+	}
+});
