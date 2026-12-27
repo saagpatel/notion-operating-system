@@ -367,7 +367,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				++data.sourceReads === 2
 			)
 				return {
-					...data.sources.get(id),
+					...(data.sources.get(id) as object),
 					properties: {
 						"Local Project": {
 							type: "relation",
@@ -1327,41 +1327,50 @@ test("incomplete workflow evidence blocks an older date in both commands without
 						relation: [{ id }],
 						has_more: false,
 					};
-					builds
-						.mockReset()
-						.mockResolvedValueOnce([
-							{
-								id: sid,
-								properties: {
-									"Local Project": relation,
-									"Session Date": {
-										type: "date",
-										date: { start: "2024-01-01" },
+					const seed = () =>
+						builds
+							.mockReset()
+							.mockResolvedValueOnce([
+								{
+									id: sid,
+									properties: {
+										"Local Project": relation,
+										"Session Date": {
+											type: "date",
+											date: { start: "2024-01-01" },
+										},
 									},
 								},
-							},
-						])
-						.mockResolvedValueOnce([
-							{
-								id: eid,
-								properties: {
-									"Local Project":
-										mismatch === "excluded"
-											? { ...relation, relation: [] }
-											: relation,
-									"Signal Type": {
-										id: "signal",
-										type: "select",
-										select: { id: "workflow", name: "Workflow Run" },
-									},
-									"Occurred At": {
-										type: "date",
-										date: { start: "2024-01-02" },
-										...(incomplete ? { incomplete: true } : {}),
+							])
+							.mockResolvedValueOnce([
+								{
+									id: eid,
+									properties: {
+										"Local Project":
+											mismatch === "excluded"
+												? { ...relation, relation: [] }
+												: relation,
+										"Signal Type": {
+											id: "signal",
+											type: "select",
+											select: { id: "workflow", name: "Workflow Run" },
+										},
+										"Occurred At": {
+											type: "date",
+											date: { start: "2024-01-02" },
+											...(incomplete ? { incomplete: true } : {}),
+										},
 									},
 								},
-							},
-						]);
+							]);
+					if (refresh && mismatch === "disputed") {
+						seed();
+						await runActivityRefreshCommand({ live: false });
+						expect(
+							JSON.parse(log.mock.calls.at(-1)?.[0]).buildRelationUpdates,
+						).toBe(0);
+					}
+					seed();
 					update.mockClear();
 					if (refresh) await runActivityRefreshCommand({ live: true });
 					else await main(["--live"]);
