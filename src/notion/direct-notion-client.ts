@@ -713,7 +713,7 @@ function mapPropertySchema(
 	shared: ReadonlySet<string>,
 ): PropertySchema {
 	if (!property || typeof property.type !== "string" || !property.type.trim())
-		return { name, type: "unknown", writable: false, unsupported: true };
+		return { name, type: "unknown", writable: false, ...{ unsupported: true } };
 	// A descriptor cannot redirect another key or assert a different selection type.
 	const selection = selectionMetadata(name, property);
 	const conflicting =
