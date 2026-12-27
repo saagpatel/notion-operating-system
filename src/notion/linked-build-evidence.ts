@@ -160,7 +160,11 @@ export async function confirmBuildDate(
 		checkedSchema = false;
 	for (const row of builds) {
 		if (!linked(row, project)) continue;
-		const session = sourceDay(row.properties["Session Date"], at);
+		const session = sourceDay(
+			row.properties["Session Date"],
+			at,
+			row.lastEditedTime,
+		);
 		const created =
 			!session && fallbackColumns && createdFallback(row, fallbackColumns, at);
 		if ((session || created) !== day) continue;
@@ -197,7 +201,7 @@ export async function confirmBuildDate(
 				signal?.type !== "select" ||
 				markedPayload(signal) ||
 				signal.select?.name !== "Workflow Run" ||
-				sourceDay(row.properties["Occurred At"], at) !== day
+				sourceDay(row.properties["Occurred At"], at, row.lastEditedTime) !== day
 			)
 				continue;
 			const result = await unchanged(api, row, eventId, [
@@ -311,12 +315,12 @@ export async function confirmLatest(
 		...Array.from(
 			members(sessions).values(),
 			(row) =>
-				sourceDay(row.properties["Session Date"], at) ||
+				sourceDay(row.properties["Session Date"], at, row.lastEditedTime) ||
 				(columns ? createdFallback(row, columns, at) : ""),
 		),
 		...Array.from(members(runs).values(), (row) =>
 			row.properties["Signal Type"]?.select?.name === "Workflow Run"
-				? sourceDay(row.properties["Occurred At"], at)
+				? sourceDay(row.properties["Occurred At"], at, row.lastEditedTime)
 				: "",
 		),
 	];

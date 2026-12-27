@@ -1,3 +1,4 @@
+import { AppError } from "../utils/errors.js";
 import { maintenanceDataset } from "./maintenance-dataset.js";
 import {
 	eligibleSource,
@@ -244,6 +245,7 @@ export async function runActivityRefreshCommand(
 				)
 			: [];
 
+	const ownershipReadFailures: string[] = [];
 	const completeBuildInventory =
 		completeBuildLinks(buildPages) && completeBuildLinks(eventPages);
 	const at = new Date().toISOString();
@@ -276,7 +278,11 @@ export async function runActivityRefreshCommand(
 		.map((page) => ({
 			localProjectIds: relationIds(page.properties["Local Project"]),
 			signalType: page.properties["Signal Type"]?.select?.name,
-			occurredAt: sourceDay(page.properties["Occurred At"], at),
+			occurredAt: sourceDay(
+				page.properties["Occurred At"],
+				at,
+				page.lastEditedTime,
+			),
 		}))
 		.filter((event) => event.signalType === "Workflow Run" && event.occurredAt)
 		.reduce<Map<string, WorkflowRunEvidence[]>>((map, event) => {
@@ -424,7 +430,10 @@ export async function runActivityRefreshCommand(
 					projectSchema.titlePropertyName,
 					projectSchema,
 					true,
-				);
+				).catch(() => {
+					ownershipReadFailures.push(page.id);
+					return [];
+				});
 				const joined = joinIntelligencePages(
 					fresh,
 					dataset.projects,
@@ -530,6 +539,7 @@ export async function runActivityRefreshCommand(
 				);
 			} catch (error) {
 				if (
+					!(error instanceof AppError && error.details?.status === 404) &&
 					!(error instanceof DestinationConflict) &&
 					!(error instanceof TitleHydrationConflict)
 				)
@@ -555,12 +565,14 @@ export async function runActivityRefreshCommand(
 	}
 
 	const unavailable = dataset.scope.sourceCoverage.source === "unavailable";
-	if (unavailable || conflicts.length) process.exitCode = 1;
+	if (ownershipReadFailures.length || unavailable || conflicts.length)
+		process.exitCode = 1;
 	const output = {
 		portfolioError: unavailable
 			? "Could not read portfolio dataset. Portfolio fields withheld."
 			: undefined,
-		ok: !unavailable && !conflicts.length,
+		ownershipReadFailures,
+		ok: !ownershipReadFailures.length && !unavailable && !conflicts.length,
 		conflicts,
 		withheldSources,
 		completeBuildInventory,
@@ -593,7 +605,11 @@ function toBuildSessionEvidence(
 	return {
 		id: page.id,
 		title: page.title,
-		sessionDate: sourceDay(page.properties["Session Date"], at),
+		sessionDate: sourceDay(
+			page.properties["Session Date"],
+			at,
+			page.lastEditedTime,
+		),
 		createdDate: createdFallback(page, columns, at),
 	};
 }

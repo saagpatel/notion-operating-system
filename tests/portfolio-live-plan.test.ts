@@ -217,8 +217,13 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			titlePropertyName: "Name",
 			properties: data.columns,
 		});
-		retrievePageState = async (id: string) =>
-			data.pages.get(id) ?? data.sources.get(id);
+		retrievePageState = async (id: string) => {
+			if (data.driftTitle === "gone" && id.startsWith("11111111")) {
+				const { AppError } = await import("../src/utils/errors.js");
+				throw new AppError("gone", { status: 404 });
+			}
+			return data.pages.get(id) ?? data.sources.get(id);
+		};
 		updatePageProperties = update;
 	},
 }));
@@ -266,18 +271,15 @@ vi.mock(
 			schema: unknown,
 			partial: boolean,
 		) => {
-			data.pages.clear();
 			const rows = await projects();
+			data.pages.clear();
 			for (const row of rows) {
 				row.properties[name] ??= {
 					type: "title",
 					id: "title",
 					title: [{ plain_text: row.title }],
 				};
-				row.lastEditedTime =
-					data.creation === "other" && row.properties["Occurred At"]
-						? "2026-03-23T16:01:00Z"
-						: "2024-02-03T01:00:00Z";
+				row.lastEditedTime = "2024-02-03T01:00:00Z";
 				data.pages.set(row.id, {
 					...row,
 					archived: data.lifecycle === "trash" ? undefined : false,
@@ -600,6 +602,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 		for (const dispute of [
 			"stable",
 			"duplicate",
+			"reread",
 			"workbook",
 			"document",
 			"unavailable",
@@ -619,6 +622,8 @@ test("live writes withhold renamed select options and disputed owners while pres
 					.mockReset()
 					.mockResolvedValueOnce([row])
 					.mockResolvedValue(dispute === "duplicate" ? [row, other] : [row]);
+				if (dispute === "reread")
+					projects.mockRejectedValueOnce(new Error("unavailable"));
 				builds
 					.mockReset()
 					.mockResolvedValueOnce([
@@ -643,6 +648,12 @@ test("live writes withhold renamed select options and disputed owners while pres
 				const prev = process.exitCode;
 				try {
 					await command();
+					if (dispute === "reread") {
+						expect(process.exitCode).toBe(1);
+						expect(
+							JSON.parse(log.mock.calls.at(-1)?.[0]).ownershipReadFailures,
+						).toEqual([id]);
+					}
 					if (data.unavailable) {
 						expect(process.exitCode).toBe(1);
 						expect(log.mock.calls.at(-1)?.[0]).toContain("portfolioError");
@@ -1130,7 +1141,7 @@ test("hydrated destinations recheck the full title before writing", async () => 
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
 		for (const refresh of [true, false])
-			for (const drift of [false, true, "throw"]) {
+			for (const drift of [false, true, "throw", "gone"]) {
 				data.driftTitle = drift;
 				projects.mockReset().mockImplementation(async () =>
 					[id, other].map((key, i) => ({
@@ -1181,6 +1192,12 @@ test("hydrated destinations recheck the full title before writing", async () => 
 					await run;
 					if (drift) {
 						expect(process.exitCode).toBe(1);
+						if (refresh)
+							expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
+								buildDateUpdates: 1,
+								changedRows: 1,
+								ok: false,
+							});
 						if (refresh)
 							expect(JSON.parse(log.mock.calls.at(-1)?.[0]).conflicts).toEqual([
 								id,
@@ -1318,6 +1335,76 @@ test("a fresh event elsewhere preserves this date, conflicting session identitie
 	} finally {
 		data.creation = "match";
 		vi.useRealTimers();
+		log.mockRestore();
+	}
+});
+
+test("scheduled sessions do not displace eligible workflow dates", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		projects.mockReset().mockResolvedValue([
+			{
+				id,
+				title: "Alpha",
+				url: "",
+				properties: {
+					"Last Build Session Date": { type: "date", id: "when", date: null },
+				},
+			},
+		]);
+		for (const refresh of [true, false])
+			for (const live of [true, false])
+				for (const start of ["2099-01-02", "2024-03-02", "invalid"]) {
+					const relation = { type: "relation", relation: [{ id }] };
+					builds
+						.mockReset()
+						.mockResolvedValueOnce([
+							{
+								id: "22222222-2222-4222-8222-222222222222",
+								properties: {
+									"Local Project": relation,
+									"Session Date": { type: "date", date: { start } },
+								},
+							},
+						])
+						.mockResolvedValueOnce([
+							{
+								id: "66666666-6666-4666-8666-666666666666",
+								properties: {
+									"Local Project": relation,
+									"Occurred At": {
+										type: "date",
+										date: { start: "2024-01-02" },
+									},
+									"Signal Type": {
+										type: "select",
+										id: "signal",
+										select: { id: "run", name: "Workflow Run" },
+									},
+								},
+							},
+						]);
+					update.mockClear();
+					if (refresh) await runActivityRefreshCommand({ live });
+					else await main(live ? ["--live"] : []);
+					const result = JSON.parse(log.mock.calls.at(-1)?.[0]);
+					expect(
+						refresh
+							? result.buildDateUpdates
+							: (result.fieldCounts["Last Build Session Date"] ?? 0),
+					).toBe(start === "invalid" ? 0 : 1);
+					if (live && start !== "invalid")
+						expect(
+							update.mock.calls[0]?.[0].properties["Last Build Session Date"],
+						).toEqual({ date: { start: "2024-01-02" } });
+					else expect(update).not.toHaveBeenCalled();
+				}
+	} finally {
 		log.mockRestore();
 	}
 });

@@ -155,6 +155,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			: Promise.resolve([]),
 	]);
 
+	const ownershipReadFailures: string[] = [];
 	const completeBuildInventory =
 		completeBuildLinks(buildPages) && completeBuildLinks(eventPages);
 	const at = new Date().toISOString();
@@ -165,7 +166,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	);
 	const buildSessions = buildPages.filter(eligibleSource).map((page) => ({
 		localProjectIds: relationIds(page.properties["Local Project"]),
-		sessionDate: sourceDay(page.properties["Session Date"], at),
+		sessionDate: sourceDay(
+			page.properties["Session Date"],
+			at,
+			page.lastEditedTime,
+		),
 	}));
 	const events = eventPages
 		.filter(eligibleSource)
@@ -177,7 +182,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		.map((page) => ({
 			localProjectIds: relationIds(page.properties["Local Project"]),
 			signalType: page.properties["Signal Type"]?.select?.name ?? undefined,
-			occurredAt: sourceDay(page.properties["Occurred At"], at),
+			occurredAt: sourceDay(
+				page.properties["Occurred At"],
+				at,
+				page.lastEditedTime,
+			),
 		}));
 	const buildSessionsByProjectId = groupBuildSessionsByProjectId(buildSessions);
 	const workflowRunsByProjectId = groupWorkflowRunsByProjectId(events);
@@ -307,7 +316,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					titleName,
 					schema,
 					true,
-				);
+				).catch(() => {
+					ownershipReadFailures.push(page.id);
+					return [];
+				});
 				if (
 					!(await sourcesUnchanged(
 						plan.updatedFields.includes("Primary Context Doc")
@@ -406,12 +418,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	}
 
 	const unavailable = scope.sourceCoverage.source === "unavailable";
-	if (unavailable) process.exitCode = 1;
+	if (ownershipReadFailures.length || unavailable) process.exitCode = 1;
 	const output = {
 		portfolioError: unavailable
 			? "Could not read portfolio dataset. Portfolio fields withheld."
 			: undefined,
-		ok: !unavailable && failures.length === 0,
+		ownershipReadFailures,
+		ok: !ownershipReadFailures.length && !unavailable && failures.length === 0,
 		live: flags.live,
 		scannedProjects: pages.length,
 		sourceCoverage: scope.sourceCoverage,
