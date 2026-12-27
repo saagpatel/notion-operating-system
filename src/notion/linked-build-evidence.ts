@@ -200,6 +200,16 @@ export async function confirmBuildDate(
 			return false;
 		const schema = await api.retrieveDataSource(buildId);
 		if (
+			!isDeepStrictEqual(
+				schema.properties["Local Project"],
+				fallbackColumns["Local Project"],
+			) ||
+			normalizedReferenceId(schema.id) !== normalizedReferenceId(buildId)
+		) {
+			onSourceConflict?.();
+			return false;
+		}
+		if (
 			normalizedReferenceId(schema.id) !== normalizedReferenceId(buildId) ||
 			!isDeepStrictEqual(
 				sourceCell(schema.properties, "Session Date"),

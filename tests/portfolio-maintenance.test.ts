@@ -294,6 +294,23 @@ test("joins structured truth to the inventory by path, without a report or synth
 		const testsDir = join(root, "AB", "tests");
 		await mkdir(testsDir);
 		await writeFile(join(root, "AB", "Cargo.toml"), "[package]");
+		await mkdir(join(testsDir, "target"));
+		await writeFile(join(testsDir, "target", "helper.rs"), "fn example() {}");
+		expect(
+			(await buildProjectIntelligenceDataset()).projects.find(
+				(p) => p.projectKey === "key-b",
+			)?.testPosture,
+		).toBe("Unknown");
+		await writeFile(
+			join(testsDir, "target", "main.rs"),
+			"#[test] fn example() {}",
+		);
+		expect(
+			(await buildProjectIntelligenceDataset()).projects.find(
+				(p) => p.projectKey === "key-b",
+			)?.testPosture,
+		).toBe("Some");
+		await rm(join(testsDir, "target"), { recursive: true });
 		await writeFile(join(testsDir, "integration.rs"), "#[test] fn works() {}");
 		expect(
 			(await buildProjectIntelligenceDataset()).projects.find(

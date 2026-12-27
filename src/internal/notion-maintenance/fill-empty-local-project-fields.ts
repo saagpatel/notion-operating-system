@@ -1,6 +1,9 @@
 import { buildBindings } from "../../notion/build-column-binding.js";
 import "../../config/load-default-env.js";
-import { maintenanceDataset } from "../../notion/maintenance-dataset.js";
+import {
+	inventoryConflicts,
+	maintenanceDataset,
+} from "../../notion/maintenance-dataset.js";
 import {
 	eligibleSource,
 	completeBuildLinks,
@@ -260,7 +263,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const plans: FieldPlan[] = [];
 	const failures: Array<{ title: string; error: string }> = [];
 
+	const observedPages = inventoryConflicts(pages);
 	for (const [index, page] of pages.entries()) {
+		if (observedPages.conflicts.has(page.id)) {
+			ownershipReadFailures.push(page.id);
+			continue;
+		}
 		const intelligence =
 			scope.sourceCoverage.source === "generation"
 				? matches[index]?.row
@@ -386,15 +394,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					ownershipReadFailures.push(page.id);
 					return [];
 				});
-				const refreshed = fresh.find((candidate) => candidate.id === page.id);
-				if (
-					!failed &&
-					(!refreshed ||
-						fresh.filter((candidate) => candidate.id === page.id).length !==
-							1 ||
-						refreshed.lastEditedTime !== page.lastEditedTime ||
-						!isDeepStrictEqual(refreshed.properties, page.properties))
-				) {
+				if (!failed) observedPages.observe(fresh);
+				if (observedPages.conflicts.has(page.id)) {
 					ownershipReadFailures.push(page.id);
 
 					continue;

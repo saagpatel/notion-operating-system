@@ -1062,7 +1062,8 @@ async function inspectProjectSignals(
 					continue;
 				}
 				const cargo =
-					dir === root &&
+					(dir === root ||
+						(path.dirname(dir) === root && file.name === "main.rs")) &&
 					filenames.has("Cargo.toml") &&
 					entry.name === "tests" &&
 					/^[^.].*\.rs$/.test(file.name);

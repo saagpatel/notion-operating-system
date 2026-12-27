@@ -1,6 +1,9 @@
 import { buildBindings } from "./build-column-binding.js";
 import { AppError } from "../utils/errors.js";
-import { maintenanceDataset } from "./maintenance-dataset.js";
+import {
+	inventoryConflicts,
+	maintenanceDataset,
+} from "./maintenance-dataset.js";
 import {
 	eligibleSource,
 	completeBuildLinks,
@@ -336,7 +339,12 @@ export async function runActivityRefreshCommand(
 		oversizedBuildRelations = 0;
 	const sampleChanges: ActivityRefreshProjectChange[] = [];
 
+	const observedPages = inventoryConflicts(projectPages);
 	for (const [index, page] of projectPages.entries()) {
+		if (observedPages.conflicts.has(page.id)) {
+			ownershipReadFailures.push(page.id);
+			continue;
+		}
 		const project =
 			dataset.scope.sourceCoverage.source === "generation"
 				? matches[index]?.row
@@ -490,15 +498,8 @@ export async function runActivityRefreshCommand(
 					ownershipReadFailures.push(page.id);
 					return [];
 				});
-				const refreshed = fresh.find((candidate) => candidate.id === page.id);
-				if (
-					!failed &&
-					(!refreshed ||
-						fresh.filter((candidate) => candidate.id === page.id).length !==
-							1 ||
-						refreshed.lastEditedTime !== page.lastEditedTime ||
-						!isDeepStrictEqual(refreshed.properties, page.properties))
-				) {
+				if (!failed) observedPages.observe(fresh);
+				if (observedPages.conflicts.has(page.id)) {
 					ownershipReadFailures.push(page.id);
 					if (change.lastActive) lastActiveUpdates--;
 					if (change.lastBuildSessionDate) buildDateUpdates--;

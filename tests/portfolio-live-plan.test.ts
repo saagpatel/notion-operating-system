@@ -398,7 +398,9 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				plain_text: data.driftTitle ? "B" : "A",
 			}));
 		};
+		buildReads = 0;
 		retrieveDataSource = async (id: string) => {
+			if (id === data.buildId) this.buildReads++;
 			if (
 				id !== data.sourceId &&
 				data.initial ===
@@ -441,7 +443,10 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 												: "links",
 										},
 										data_source_id:
-											(data.initial === "wrongBuild" && id === data.buildId) ||
+											((data.initial === "wrongBuild" ||
+												(data.initial === "changedBuild" &&
+													this.buildReads > 1)) &&
+												id === data.buildId) ||
 											(data.mismatch === "wrongEvent" && id !== data.buildId)
 												? data.buildId
 												: data.sourceId,
@@ -518,7 +523,7 @@ vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 	},
 	joinIntelligencePages: (rows: unknown[]) =>
 		rows.map(() =>
-			data.disjoint || rows.length !== 1
+			data.disjoint || (!data.stale && rows.length !== 1)
 				? { state: "ambiguous" }
 				: {
 						state: "matched",
@@ -2009,6 +2014,7 @@ test("initial source outages preserve independent updates and report failure", a
 						"SDK session schema",
 						"SDK project schema",
 						"wrongBuild",
+						"changedBuild",
 						"lastBinding",
 						"numeric",
 					]
@@ -2067,11 +2073,13 @@ test("initial source outages preserve independent updates and report failure", a
 					initial !== "sessions" &&
 					initial !== "SDK session schema" &&
 					initial !== "wrongBuild" &&
+					initial !== "changedBuild" &&
 					initial !== "SDK project schema"
 						? { "Build Sessions": { relation: [{ id: session }] } }
 						: {}),
 				});
 				if (
+					initial === "changedBuild" ||
 					initial === "wrongBuild" ||
 					initial === "numeric" ||
 					initial === "lastBinding"
@@ -2113,9 +2121,16 @@ test("a newer inventory edit vetoes a stale direct read", async () => {
 						"Last Build Session Date": { type: "date", id: "when", date: null },
 					},
 				};
+				const other = {
+					...row,
+					id: "99999999-9999-4999-8999-999999999999",
+					properties: {
+						"Last Build Session Date": { type: "date", id: "when", date: null },
+					},
+				};
 				projects
 					.mockReset()
-					.mockResolvedValueOnce([row])
+					.mockResolvedValueOnce([row, other])
 					.mockResolvedValue(
 						omit
 							? []
@@ -2139,7 +2154,10 @@ test("a newer inventory edit vetoes a stale direct read", async () => {
 							id: "22222222-2222-4222-8222-222222222222",
 							properties: {
 								"Session Date": { type: "date", date: { start: "2024-01-01" } },
-								"Local Project": { type: "relation", relation: [{ id }] },
+								"Local Project": {
+									type: "relation",
+									relation: [{ id }, { id: other.id }],
+								},
 							},
 						},
 					])
