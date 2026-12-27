@@ -4,6 +4,7 @@ import {
 	activeSource,
 	readBuildSources,
 	completeRanking,
+	completeBuildLinks,
 } from "./build-source-reader.js";
 import { AppError } from "../utils/errors.js";
 import { isDeepStrictEqual } from "node:util";
@@ -129,6 +130,9 @@ export async function confirmBuildDate(
 	fallbackColumns?: Columns,
 ) {
 	if (
+		!normalizedReferenceId(buildId) ||
+		((events.length > 0 || eventId !== undefined) &&
+			!normalizedReferenceId(eventId)) ||
 		!activityDate(day, undefined, [at]) ||
 		!completeRanking(
 			project,
@@ -206,6 +210,7 @@ export async function confirmNewLinks(
 		const row = rows[0];
 		if (
 			rows.length !== 1 ||
+			!completeBuildLinks(rows) ||
 			!row ||
 			!linked(row, project) ||
 			!(await unchanged(api, row, source, []))
