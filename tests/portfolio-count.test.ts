@@ -130,6 +130,28 @@ test("session pages enforce membership and complete pagination", async () => {
 	Object.assign(client, { http: { requestJson } });
 	const read = () => client.retrieveSessionIds("page", "sessions");
 	const prop = { type: "relation", id: "sessions" };
+	for (const bad of [
+		{
+			property_item: { ...prop, relation: { id: "1".repeat(32) } },
+			results: [],
+		},
+		{
+			property_item: prop,
+			results: [
+				{
+					...prop,
+					next_url:
+						"https://api.notion.com/v1/pages/page/properties/sessions?start_cursor=x",
+					relation: { id: "1".repeat(32) },
+				},
+			],
+		},
+	]) {
+		requestJson.mockReset().mockResolvedValueOnce({ ...bad, has_more: false });
+		await expect(read()).rejects.toThrow(/session/);
+		expect(requestJson).toHaveBeenCalledTimes(1);
+	}
+	requestJson.mockReset();
 	const page = (n: string, next: string | null) => ({
 		property_item: prop,
 		results: [{ ...prop, relation: { id: n.repeat(32) } }],
@@ -231,6 +253,238 @@ test("schema projection preserves nested warnings on required descriptors", asyn
 	}
 });
 
+test("property endpoint binds encoded identifiers and rejects conflicting aggregates", async () => {
+	const { PageIdentityReader } =
+		await import("../src/notion/direct-notion-client.js");
+	const requestJson = vi.fn();
+	const reader = new PageIdentityReader({ requestJson });
+	const fragment = {
+		type: "text",
+		text: { content: "Session" },
+		plain_text: "Session",
+	};
+	for (const result of [
+		{ type: "rich_text", rich_text: fragment },
+		{ type: "title", title: [] },
+		{ type: "title", title: [fragment, fragment] },
+		{ type: "title", title: fragment },
+	]) {
+		const item = { id: "count", type: "rollup" };
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce({
+				results: [{ id: "title", ...result }],
+				has_more: true,
+				next_cursor: "more",
+				property_item: {
+					...item,
+					rollup: { function: "count", type: "incomplete", incomplete: {} },
+				},
+			})
+			.mockResolvedValueOnce({
+				results: [],
+				has_more: false,
+				property_item: {
+					...item,
+					rollup: { function: "count", type: "number", number: 26 },
+				},
+			});
+		const read = reader.retrieveRollupCount("page", "count");
+		if (result.title === fragment) await expect(read).resolves.toBe(26);
+		else {
+			await expect(read).rejects.toThrow(/rollup/);
+			expect(requestJson).toHaveBeenCalledTimes(1);
+		}
+	}
+	requestJson.mockReset();
+	requestJson
+		.mockResolvedValueOnce({
+			results: [],
+			has_more: true,
+			next_cursor: "second",
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "incomplete" },
+			},
+		})
+		.mockResolvedValueOnce({
+			results: [],
+			has_more: false,
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+			},
+		});
+	await expect(reader.retrieveRollupCount("page", "count")).rejects.toThrow(
+		/rollup/,
+	);
+	expect(requestJson).toHaveBeenCalledTimes(1);
+	requestJson.mockReset();
+	for (const [object, formula, ok] of [
+		["property_item", { type: "number", number: 3 }, true],
+		["list", { type: "number", number: 3 }, false],
+		["property_item", { type: "number", number: 3, string: "three" }, false],
+		["property_item", { type: "number", number: "three" }, false],
+	] as const) {
+		requestJson.mockResolvedValueOnce({
+			results: [{ id: "amount", type: "formula", formula }],
+			has_more: false,
+			property_item: {
+				object,
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+			},
+		});
+		const result = reader.retrieveRollupCount("page", "count");
+		if (ok) await expect(result).resolves.toBe(26);
+		else await expect(result).rejects.toThrow(/rollup/);
+	}
+	for (const number of [3, null]) {
+		requestJson.mockResolvedValueOnce({
+			results: [{ id: "amount", type: "number", number }],
+			has_more: false,
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+			},
+		});
+		await expect(reader.retrieveRollupCount("page", "count")).resolves.toBe(26);
+	}
+	requestJson
+		.mockReset()
+		.mockResolvedValueOnce({
+			results: [],
+			has_more: true,
+			next_cursor: "next",
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: {
+					function: "count",
+					type: "incomplete",
+					incomplete: { number: 3 },
+				},
+			},
+		})
+		.mockResolvedValueOnce({
+			results: [],
+			has_more: false,
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+			},
+		});
+	await expect(reader.retrieveRollupCount("page", "count")).rejects.toThrow(
+		/rollup/,
+	);
+	expect(requestJson).toHaveBeenCalledTimes(1);
+	requestJson.mockReset();
+	for (const result of [
+		{ type: "formula", formula: [] },
+		{
+			type: "formula",
+			formula: [
+				{ type: "number", number: 3 },
+				{ type: "string", string: "x" },
+			],
+		},
+		{ type: "number", number: { number: 3, string: "three" } },
+		{ type: "number", number: [3] },
+		{ type: "number", number: "3" },
+
+		{
+			type: "title",
+			title: { type: "text", text: { content: "entry" }, plain_text: "entry" },
+			rollup: { function: "count", type: "number", number: 3 },
+		},
+		{ type: "title" },
+		{ type: "number", number: 3, title: null },
+		{ type: "id", id: "a" },
+		null,
+	]) {
+		requestJson.mockResolvedValueOnce({
+			results: [result],
+			has_more: false,
+			property_item: {
+				id: "count",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+			},
+		});
+		await expect(reader.retrieveRollupCount("page", "count")).rejects.toThrow(
+			/rollup/,
+		);
+	}
+	for (const extra of [
+		{ rollup: { type: "number", function: "count", number: 3 } },
+		{ number: 3 },
+		{},
+	]) {
+		requestJson.mockResolvedValueOnce({
+			object: "list",
+			type: "property_item",
+			request_id: "request",
+			next_cursor: null,
+			results: [
+				{
+					object: "property_item",
+					id: "title",
+					type: "title",
+					title: {
+						type: "text",
+						text: { content: "entry" },
+						plain_text: "entry",
+					},
+				},
+			],
+			has_more: false,
+			property_item: {
+				id: "A%3AB",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+			},
+			...extra,
+		});
+		const read = reader.retrieveRollupCount("page", "A:B");
+		if (Object.keys(extra).length) await expect(read).rejects.toThrow(/rollup/);
+		else await expect(read).resolves.toBe(26);
+	}
+	for (const extra of [{ number: 3 }, { array: [] }, { relation: null }]) {
+		requestJson.mockResolvedValueOnce({
+			results: [],
+			has_more: false,
+			property_item: {
+				id: "A%3AB",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26 },
+				...extra,
+			},
+		});
+		await expect(reader.retrieveRollupCount("page", "A:B")).rejects.toThrow(
+			/rollup/,
+		);
+	}
+	for (const extra of [{ array: [] }, { date: null }, { incomplete: {} }, {}]) {
+		requestJson.mockResolvedValueOnce({
+			results: [],
+			has_more: false,
+			property_item: {
+				id: "A%3AB",
+				type: "rollup",
+				rollup: { function: "count", type: "number", number: 26, ...extra },
+			},
+		});
+		const result = reader.retrieveRollupCount("page", "A:B");
+		if (Object.keys(extra).length)
+			await expect(result).rejects.toThrow(/rollup/);
+		else await expect(result).resolves.toBe(26);
+	}
+});
 test("canonical paths and target properties survive destination parsing", async () => {
 	const requestJson = vi.fn().mockResolvedValueOnce({
 		results: [],
@@ -372,4 +626,101 @@ test("canonical paths and target properties survive destination parsing", async 
 	).toEqual(old);
 	expect(properties["Sessions"]?.relation?.data_source_id).toBe(id);
 	expect(properties["Count"]?.rollup?.rollup_property_id).toBe("title");
+});
+
+test("count results retain one source property across pages", async () => {
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const requestJson = vi.fn();
+	Object.assign(client, { http: { requestJson } });
+	const number = (id: string) => ({ id, type: "number", number: 5 });
+	const response = (results: unknown[], next_cursor: string | null) => ({
+		results,
+		next_cursor,
+		has_more: !!next_cursor,
+		property_item: {
+			type: "rollup",
+			id: "count",
+			rollup: {
+				type: "number",
+				function: "count",
+				number: next_cursor ? 1 : 2,
+			},
+		},
+	});
+	requestJson
+		.mockReset()
+		.mockResolvedValueOnce(response([number("cost")], "next"));
+	await expect(
+		client.retrieveRollupCount("page", "count", "hours"),
+	).rejects.toThrow(/Conflicting rollup source/);
+	expect(requestJson).toHaveBeenCalledTimes(1);
+	for (const first of [true, false]) {
+		requestJson.mockReset();
+		if (!first)
+			requestJson.mockResolvedValueOnce(response([number("hours")], "next"));
+		requestJson.mockResolvedValueOnce(
+			response([{ type: "number", number: 5 }], first ? "next" : null),
+		);
+		await expect(
+			client.retrieveRollupCount("page", "count", "hours"),
+		).rejects.toThrow(/rollup source/);
+		expect(requestJson).toHaveBeenCalledTimes(first ? 1 : 2);
+	}
+	for (const row of [
+		number("cost"),
+		number("title"),
+		{ type: "title", title: { plain_text: "entry" } },
+		{
+			id: "title",
+			type: "title",
+			title: { type: "text", plain_text: "entry" },
+		},
+	]) {
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce(response([row], "next"))
+			.mockResolvedValueOnce(response([row], null));
+		await expect(
+			client.retrieveRollupCount("page", "count", "title"),
+		).rejects.toThrow(/rollup/);
+		expect(requestJson).toHaveBeenCalledTimes(1);
+	}
+	for (const id of ["0123456789abcdef0123456789abcdef", "bad"]) {
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce(
+				response(
+					[{ type: "relation", id: "link%3Aid", relation: { id } }],
+					null,
+				),
+			);
+		const actual = client.retrieveRollupCount("page", "count", "link:id");
+		if (id === "bad") await expect(actual).rejects.toThrow(/rollup/);
+		else await expect(actual).resolves.toBe(2);
+	}
+	for (const next of [
+		number("cost"),
+		number("hours%3Aworked"),
+		{
+			id: "hours:worked",
+			type: "formula",
+			formula: { type: "number", number: 5 },
+		},
+	]) {
+		requestJson
+			.mockReset()
+			.mockResolvedValueOnce(response([number("hours:worked")], "next"))
+			.mockResolvedValueOnce(response([next], null));
+		const read = client.retrieveRollupCount("page", "count");
+		if (next.id === "hours%3Aworked") await expect(read).resolves.toBe(2);
+		else await expect(read).rejects.toThrow(/Conflicting rollup source/);
+	}
+	requestJson
+		.mockReset()
+		.mockResolvedValueOnce(response([number("hours"), number("cost")], null));
+	await expect(client.retrieveRollupCount("page", "count")).rejects.toThrow(
+		/Conflicting rollup source/,
+	);
 });

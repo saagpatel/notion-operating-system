@@ -69,3 +69,25 @@ export function propertyKey(value: unknown): string | undefined;
 export function propertyKey(value: unknown) {
 	return typeof value === "string" ? encodeNotionPathSegment(value) : undefined;
 }
+
+export function exclusiveRollupPayload(result: {
+	type?: string;
+	incomplete?: unknown;
+}) {
+	return (
+		(result.type === "number" || result.type === "incomplete") &&
+		(result.type === "number" ||
+			(result.type === "incomplete" &&
+				!!result.incomplete &&
+				typeof result.incomplete === "object" &&
+				!Array.isArray(result.incomplete) &&
+				Object.keys(result.incomplete).length === 0)) &&
+		Object.keys(result).every(
+			(key) =>
+				key === result.type ||
+				key === "type" ||
+				key === "function" ||
+				key === "request_status",
+		)
+	);
+}

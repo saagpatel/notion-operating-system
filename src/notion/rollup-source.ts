@@ -13,6 +13,7 @@ export class RollupSource {
 	constructor(expectedSourceId?: string) {
 		if (expectedSourceId !== undefined) this.key = sourceKey(expectedSourceId);
 	}
+	/** Call once per validated property item, including the final page. Empty pages leave the binding unchanged. */
 	check(row: { id?: unknown; type?: unknown }) {
 		const key = sourceKey(row?.id);
 		if (

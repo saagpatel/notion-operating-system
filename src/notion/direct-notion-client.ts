@@ -1,4 +1,6 @@
+import { RollupSource } from "./rollup-source.js";
 import {
+	exclusiveRollupPayload,
 	encodeNotionPathSegment,
 	propertyKey,
 	marked,
@@ -218,10 +220,15 @@ export class DirectNotionClient implements NotionApi {
 			propertyId,
 		);
 	}
-	public async retrieveRollupCount(pageId: string, propertyId: string) {
+	public async retrieveRollupCount(
+		pageId: string,
+		propertyId: string,
+		expectedSourceId?: string,
+	) {
 		return new PageIdentityReader(this.http).retrieveRollupCount(
 			pageId,
 			propertyId,
+			expectedSourceId,
 		);
 	}
 	public async retrievePagePropertyItems(input: {
@@ -708,6 +715,98 @@ function continuationMatches(
 		return false;
 	}
 }
+function propertyList(response: object) {
+	const list = response as { type?: unknown; object?: unknown };
+	return (
+		(list.type === undefined || list.type === "property_item") &&
+		(list.object === undefined || list.object === "list") &&
+		Object.keys(response).every((key) =>
+			[
+				"type",
+				"object",
+				"property_item",
+				"results",
+				"has_more",
+				"next_cursor",
+				"request_id",
+				"request_status",
+			].includes(key),
+		)
+	);
+}
+function exclusiveDescriptor(item: object, type: string) {
+	if (!exclusiveItem(item, type, true)) return false;
+	const payload = (item as Record<string, unknown>)[type];
+	return (
+		!Object.hasOwn(item, type) ||
+		(!!payload &&
+			typeof payload === "object" &&
+			!Array.isArray(payload) &&
+			Object.keys(payload).length === 0)
+	);
+}
+function exclusiveItem(item: object, type: string, descriptor = false) {
+	if (!descriptor && "next_url" in item && item.next_url != null) return false;
+	if ("id" in item && (typeof item.id !== "string" || !item.id.trim()))
+		return false;
+	if ("object" in item && item.object !== "property_item") return false;
+	return Object.keys(item).every((key) =>
+		["object", "id", "type", "request_status", "next_url", type].includes(key),
+	);
+}
+// The result rows contain the rolled-up values, not the aggregate.
+// Their property IDs and types may differ from the count descriptor.
+// Limit this reader to session title, relation and numeric count inputs.
+// Other rollup families need a separate contract before use here.
+function singularResult(value: unknown): boolean {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const row = value as Record<string, unknown>;
+	const type = row["type"];
+	if (
+		typeof type !== "string" ||
+		!exclusiveItem(row, type) ||
+		!Object.hasOwn(row, type)
+	)
+		return false;
+	const payload = row[type];
+	if (type === "number") return payload === null || Number.isFinite(payload);
+	if (type === "formula") {
+		if (!payload || typeof payload !== "object" || Array.isArray(payload))
+			return false;
+		const formula = payload as Record<string, unknown>;
+		return (
+			Object.keys(formula).every((k) => k === "type" || k === "number") &&
+			formula["type"] === "number" &&
+			(formula["number"] === null || Number.isFinite(formula["number"]))
+		);
+	}
+	if (type === "relation")
+		return (
+			!!payload &&
+			typeof payload === "object" &&
+			Object.keys(payload).length === 1 &&
+			"id" in payload &&
+			!!normalizedReferenceId(payload.id)
+		);
+	if (
+		type !== "title" ||
+		!payload ||
+		typeof payload !== "object" ||
+		Array.isArray(payload)
+	)
+		return false;
+	const part = payload as IdentityFragment;
+	if (
+		!part.type ||
+		(part.type === "text" && typeof part.text?.content !== "string")
+	)
+		return false;
+	return (
+		Object.keys(payload).every((k) =>
+			["type", "plain_text", "href", "annotations", part.type].includes(k),
+		) && validReference(part)
+	);
+}
 export class PageIdentityReader {
 	constructor(
 		private readonly http: {
@@ -746,10 +845,12 @@ export class PageIdentityReader {
 			}>(path + "?" + params.toString());
 			const prop = page.property_item;
 			if (
+				!propertyList(page) ||
 				marked(page) ||
 				markedPayload(prop) ||
 				marked(page.request_status) ||
 				prop?.type !== "relation" ||
+				!exclusiveDescriptor(prop, "relation") ||
 				!same(prop.id) ||
 				!Array.isArray(page.results) ||
 				typeof page.has_more !== "boolean" ||
@@ -765,6 +866,7 @@ export class PageIdentityReader {
 					incompleteEnvelope(item) ||
 					markedPayload(item.relation) ||
 					item.type !== "relation" ||
+					!exclusiveItem(item, "relation") ||
 					!same(item.id) ||
 					ids.has(id)
 				)
@@ -792,7 +894,9 @@ export class PageIdentityReader {
 	public async retrieveRollupCount(
 		pageId: string,
 		propertyId: string,
+		expectedSourceId?: string,
 	): Promise<number> {
+		const source = new RollupSource(expectedSourceId);
 		let largest = 0;
 		const seen = new Set<string>();
 		let cursor: string | undefined;
@@ -827,22 +931,28 @@ export class PageIdentityReader {
 			if (
 				!Array.isArray(response.results) ||
 				typeof response.has_more !== "boolean" ||
+				!propertyList(response) ||
 				marked(response) ||
 				incompleteEnvelope(item) ||
 				marked(response.request_status) ||
 				item?.type !== "rollup" ||
+				!exclusiveItem(item, "rollup", true) ||
 				typeof item.id !== "string" ||
 				encodeNotionPathSegment(item.id) !==
 					encodeNotionPathSegment(propertyId) ||
 				rollup?.function !== "count" ||
 				"unsupported" in rollup ||
+				!exclusiveRollupPayload(rollup) ||
 				incompleteStatus(rollup) ||
+				!response.results.every(singularResult) ||
 				markedPayload(response.results) ||
 				(response.request_status !== undefined &&
 					(response.request_status?.type !== "complete" ||
 						response.request_status.incomplete_reason != null))
 			)
 				throw new Error("Unverified rollup response");
+			for (const value of response.results)
+				source.check(value as { id?: unknown; type?: unknown });
 			if (rollup.type === "number" && typeof rollup.number === "number") {
 				if (rollup.number < largest) throw new Error("Decreasing rollup count");
 				largest = rollup.number;
@@ -977,9 +1087,11 @@ export class PageIdentityReader {
 			);
 			if (
 				!Array.isArray(response.results) ||
+				!propertyList(response) ||
 				incompleteEnvelope(response) ||
 				markedPayload(response.property_item) ||
 				response.property_item?.type !== field ||
+				!exclusiveDescriptor(response.property_item, field) ||
 				propertyKey(response.property_item.id) !== propertyKey(propertyId) ||
 				typeof response.has_more !== "boolean" ||
 				(response.request_status !== undefined &&
@@ -993,6 +1105,7 @@ export class PageIdentityReader {
 					incompleteEnvelope(raw) ||
 					markedPayload(raw[field]) ||
 					raw.type !== field ||
+					!exclusiveItem(raw, field) ||
 					(field === "title" ? "rich_text" : "title") in raw ||
 					"unsupported" in raw ||
 					"incomplete" in raw
