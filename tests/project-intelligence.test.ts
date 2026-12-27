@@ -178,3 +178,30 @@ test("an unescaped separator in a generated project name vetoes an alias", () =>
 		expect(registry([project])(project)).toBeUndefined();
 	}
 });
+
+test("ambiguous serialized labels are vetoes, never sources", () => {
+	const lookup = (
+		labels: string[],
+		projectName: string,
+		relativePath: string,
+	) => {
+		const project = { projectName, relativePath };
+		const rows = labels.map(
+			(label, i) => "| " + label + " | active | tool" + i + " |",
+		);
+		return parseRegistry(
+			["| Project | Status | Tool |", "|---|---|---|", ...rows].join("\n"),
+		)([project])(project);
+	};
+	for (const labels of [
+		["App [v2]", "App-v2"],
+		["App-v2", "App [v2]"],
+	]) {
+		expect(lookup(labels, "App [v2]", "current")).toBeUndefined();
+		expect(lookup(labels, "App-v2", "current")).toBeUndefined();
+	}
+	const raw = "A\\|B [Group/A\\|B]";
+	expect(lookup([raw], "A|B", "Group/A|B")).toBeUndefined();
+	expect(lookup([raw], "A\\|B", "Group/A\\|B")).toBeUndefined();
+	expect(lookup(["A\\|B"], "AB", "current")).toBeUndefined();
+});

@@ -1169,7 +1169,7 @@ export function parseRegistry(registryText: string) {
 			.slice(1)
 			.replace(/\|$/, "")
 			.split(/(?<!\\)\|/)
-			.map((cell) => cell.trim().replace(/\\\|/g, "|"));
+			.map((cell) => cell.trim());
 		if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue;
 		if (!header) {
 			if (cells[0] === "Project" && cells[1] === "Status") header = cells;
@@ -1196,16 +1196,21 @@ export function parseRegistry(registryText: string) {
 			status: row.Status,
 			tool: row.Tool,
 			contextQuality: row["Context Quality"],
-			notes: row.Notes,
+			notes: row.Notes?.replace(/\\\|/g, "|"),
 		});
 	}
 
 	// A qualified label can only authorize its exact name and path.
+	// The generator emits raw names. Ambiguous separators may veto matches
+	// but cannot supply values, even through an otherwise unique alias.
+	const unsafe = (label: string) => /[\\|]/.test(label);
 	const exact = uniqueLabels(entries, (row) => row.label);
 	// Reserve every possible prefix. A path or a display name can itself contain brackets.
 	const reserved = new Set<string>();
 	const bare = entries.filter(({ label }) => {
-		if (!label.endsWith("]") || !label.includes(" [")) return true;
+		if (!unsafe(label) && !(label.endsWith("]") && label.includes(" [")))
+			return true;
+		reserved.add(projectLabel(label));
 		for (const match of label.matchAll(/ \[/g)) {
 			reserved.add(projectLabel(label.slice(0, match.index)));
 		}
@@ -1217,6 +1222,7 @@ export function parseRegistry(registryText: string) {
 		const owners = uniqueLabels(inventory, (p) => projectLabel(p.projectName));
 		return (project: Project): RegistryEntry | undefined => {
 			const qualified = project.projectName + " [" + project.relativePath + "]";
+			if (unsafe(qualified)) return;
 			if (exact.has(qualified)) {
 				if (
 					qualified.indexOf(" [") !== qualified.lastIndexOf(" [") ||
@@ -1226,7 +1232,13 @@ export function parseRegistry(registryText: string) {
 				return exact.get(qualified) ?? undefined;
 			}
 			const key = projectLabel(project.projectName);
-			if (!owners.get(key) || reserved.has(key)) return;
+			if (
+				!owners.get(key) ||
+				reserved.has(key) ||
+				(project.projectName.endsWith("]") &&
+					project.projectName.includes(" ["))
+			)
+				return;
 			return aliases.get(key) ?? undefined;
 		};
 	};
