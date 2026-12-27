@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 const data = {
 	sourceId: "33333333-3333-4333-8333-333333333333",
 	buildId: "44444444-4444-4444-8444-444444444444",
@@ -251,7 +251,14 @@ test("fresh query ranking ignores unrelated assets and checks source, membership
 		expect(queries).toBe(2);
 		expect(linked).toBe(mode === "moved" ? 1 : 2);
 		expect(
-			await confirmNewLinks(api, project, [rows[0]!.id], rows, source),
+			await confirmNewLinks(
+				api,
+				project,
+				[rows[0]!.id],
+				rows,
+				source,
+				"2024-02-06T12:00:00Z",
+			),
 		).toBe(mode !== "parent");
 	}
 });
@@ -392,7 +399,7 @@ test("workflow evidence compares identity and classification separately from dis
 				"2024-01-03T10:00:00Z",
 				[],
 				data.buildId,
-				events,
+				events.map((row) => ({ ...row, id: row.id.replaceAll("-", "") })),
 				data.sourceId,
 			),
 		).toBe(mode === "color" || mode === "stableOther");
@@ -565,19 +572,60 @@ test("unchanged candidates still require the newest day within the cutoff, compl
 	expect(
 		await confirmBuildDate(tied, project, late, at, rows, source, [event]),
 	).toBe(false);
-	expect(await confirmNewLinks(api, project, [latest.id], rows, source)).toBe(
-		true,
-	);
+	expect(
+		await confirmNewLinks(
+			api,
+			project,
+			[latest.id],
+			rows,
+			source,
+			"2024-02-06T12:00:00Z",
+		),
+	).toBe(true);
 	const ids = rows.map((row) => row.id);
-	expect(await confirmNewLinks(api, project, ids, rows, source)).toBe(true);
+	expect(
+		await confirmNewLinks(
+			api,
+			project,
+			ids,
+			rows,
+			source,
+			"2024-02-06T12:00:00Z",
+		),
+	).toBe(true);
 	rows[0]!.properties["Local Project"]!.id = "different";
-	expect(await confirmNewLinks(api, project, ids, rows, source)).toBe(false);
+	expect(
+		await confirmNewLinks(
+			api,
+			project,
+			ids,
+			rows,
+			source,
+			"2024-02-06T12:00:00Z",
+		),
+	).toBe(false);
 	rows[0]!.properties["Local Project"]!.id = "%72elation";
-	expect(await confirmNewLinks(api, project, ids, rows, source)).toBe(true);
+	expect(
+		await confirmNewLinks(
+			api,
+			project,
+			ids,
+			rows,
+			source,
+			"2024-02-06T12:00:00Z",
+		),
+	).toBe(true);
 	Object.assign(latest.properties["Local Project"]!, { select: null });
-	expect(await confirmNewLinks(api, project, [latest.id], rows, source)).toBe(
-		false,
-	);
+	expect(
+		await confirmNewLinks(
+			api,
+			project,
+			[latest.id],
+			rows,
+			source,
+			"2024-02-06T12:00:00Z",
+		),
+	).toBe(false);
 });
 test("tied fallback witnesses read the shared schema once and require stable IDs", async () => {
 	const { confirmBuildDate, confirmNewLinks } =
@@ -684,7 +732,144 @@ test("tied fallback witnesses read the shared schema once and require stable IDs
 			expect(pages).toBe(2);
 		}
 		expect(
-			await confirmNewLinks(api, project, [rows[0]!.id], rows, source),
+			await confirmNewLinks(
+				api,
+				project,
+				[rows[0]!.id],
+				rows,
+				source,
+				"2024-02-06T12:00:00Z",
+			),
 		).toBe(!["missingLink", "changed"].includes(mode));
+	}
+});
+test("link and date eligibility respect independent observation and revision cutoffs", async () => {
+	const { completeSessionLinks, verifiedRanking } =
+		await import("../src/notion/linked-build-evidence.js");
+	const { sourceDay } =
+		await import("../src/notion/portfolio-date-evidence.js");
+	const project = "11111111-1111-4111-8111-111111111111";
+	const at = "2026-01-05T10:00:00Z",
+		revision = "2026-01-02T10:00:00Z";
+	const cell = {
+		type: "date",
+		id: "when",
+		date: { start: "2026-01-04", end: null },
+	};
+	const row = {
+		id: data.buildId,
+		title: "build",
+		url: "",
+		lastEditedTime: revision,
+		properties: {
+			"Session Date": cell,
+			"Local Project": {
+				id: "link",
+				type: "relation",
+				has_more: false,
+				relation: [{ id: project }],
+			},
+		},
+	};
+	expect(verifiedRanking(project, [row], [], at)).toBe(true);
+	expect(sourceDay(cell, at, revision)).toBe("");
+	expect(sourceDay(cell, at, at)).toBe("2026-01-04");
+	expect(completeSessionLinks(project, [row], at)).toBe(true);
+	expect(
+		completeSessionLinks(project, [{ ...row, lastEditedTime: at }], revision),
+	).toBe(false);
+});
+
+test("a delayed event query cannot validate a future session revision", async () => {
+	const { readBuildSources } =
+		await import("../src/notion/build-source-list.js");
+	const { confirmNewLinks, confirmLatest } =
+		await import("../src/notion/linked-build-evidence.js");
+	const project = "11111111-1111-4111-8111-111111111111",
+		source = data.buildId;
+	const at = "2026-01-02T10:00:00Z",
+		later = "2026-01-02T10:02:00.000Z";
+	const parent = { type: "data_source_id", data_source_id: source };
+	const row = (future: boolean) => ({
+		id: future
+			? "22222222-2222-4222-8222-222222222222"
+			: "55555555-5555-4555-8555-555555555555",
+		object: "page",
+		parent,
+		archived: false,
+		last_edited_time: future ? "2026-01-02T10:01:00Z" : at,
+		properties: {
+			"Local Project": {
+				id: "link",
+				type: "relation",
+				has_more: false,
+				relation: [{ id: project }],
+			},
+			"Session Date": {
+				id: "date",
+				type: "date",
+				date: { start: "2026-01-01", end: null },
+			},
+		},
+	});
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		for (const mode of ["absent", "early", "visible"]) {
+			const future = mode !== "absent";
+			vi.setSystemTime(new Date(mode === "visible" ? later : at));
+			const unrelated = row(true);
+			unrelated.properties["Local Project"].relation = [];
+			const sdk = {
+				request: async ({ path }: { path: string }) => {
+					const event = path.includes(data.sourceId);
+					if (event) {
+						await Promise.resolve();
+						vi.setSystemTime(new Date(later));
+					}
+					return {
+						object: "list",
+						type: "page_or_data_source",
+						page_or_data_source: {},
+						has_more: false,
+						next_cursor: null,
+						results: event
+							? []
+							: future
+								? [row(false), unrelated]
+								: [row(false)],
+					};
+				},
+			} as never;
+			const rows = await readBuildSources(sdk, source);
+			const api = {
+				retrievePageState: async () => ({
+					...rows[0],
+					archived: false,
+					parentType: parent.type,
+					parentDataSourceId: source,
+					rawParent: parent,
+				}),
+			} as never;
+			expect(
+				await confirmLatest(
+					sdk,
+					{ observed: "2026-01-02" },
+					api,
+					project,
+					"2026-01-01",
+					at,
+					rows.slice(0, 1),
+					source,
+					[],
+					data.sourceId,
+				),
+			).toBe(mode !== "early");
+			expect(new Date().toISOString()).toBe(later);
+			expect(
+				await confirmNewLinks(api, project, [rows[0]!.id], rows, source, later),
+			).toBe(mode !== "early");
+		}
+	} finally {
+		vi.useRealTimers();
 	}
 });

@@ -45,7 +45,7 @@ type SourcePage = {
 	properties: DataSourcePageRef["properties"];
 };
 export async function readBuildSources(sdk: Client, source: string) {
-	const pages: DataSourcePageRef[] = [];
+	const pages: (DataSourcePageRef & { sourceObservedAt: string })[] = [];
 	const ids = new Set<string>(),
 		cursors = new Set<string>();
 	let cursor: string | undefined;
@@ -67,6 +67,7 @@ export async function readBuildSources(sdk: Client, source: string) {
 				...(cursor ? { start_cursor: cursor } : {}),
 			},
 		});
+		const sourceObservedAt = new Date().toISOString();
 		if (
 			incompleteEnvelope(result) ||
 			result.object !== "list" ||
@@ -99,6 +100,7 @@ export async function readBuildSources(sdk: Client, source: string) {
 			if (ids.has(id)) throw new Error("Duplicate build inventory row");
 			ids.add(id);
 			pages.push({
+				sourceObservedAt,
 				id,
 				title: "",
 				url: row.url ?? "",
