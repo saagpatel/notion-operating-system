@@ -489,3 +489,89 @@ test("unchanged candidates still require the newest day within the cutoff, compl
 		false,
 	);
 });
+test("tied fallback witnesses read the shared schema once and require stable IDs", async () => {
+	const { confirmBuildDate, confirmNewLinks } =
+		await import("../src/notion/linked-build-evidence.js");
+	const project = "11111111-1111-4111-8111-111111111111",
+		source = data.buildId;
+	const parent = { type: "data_source_id", data_source_id: source };
+	const schema = { "Session Date": { id: "date", type: "date" } };
+	for (const mode of [
+		"ok",
+		"missingDate",
+		"missingLink",
+		"blank",
+		"changed",
+		"alias",
+	]) {
+		let schemas = 0,
+			pages = 0;
+		const rows = [
+			"22222222-2222-4222-8222-222222222222",
+			"55555555-5555-4555-8555-555555555555",
+		].map((id) => ({
+			id,
+			title: "",
+			url: "",
+			lastEditedTime: "2024-02-02T12:00:00Z",
+			createdTime: "2024-02-01T12:00:00Z",
+			properties: {
+				"Session Date": {
+					type: "date",
+					date: null,
+					...(mode === "missingDate"
+						? {}
+						: { id: mode === "blank" ? "%20" : "date" }),
+				},
+				"Local Project": {
+					type: "relation",
+					has_more: false,
+					relation: [{ id: project }],
+					...(mode === "missingLink" ? {} : { id: "link" }),
+				},
+			},
+		}));
+		const api = {
+			retrieveDataSource: async () => {
+				schemas++;
+				return { properties: schema };
+			},
+			retrievePageState: async (id: string) => {
+				pages++;
+				const row = rows.find((r) => r.id === id)!;
+				const properties = structuredClone(row.properties);
+				if (mode === "alias") properties["Local Project"].id = "%6Cink";
+				if (mode === "changed") properties["Local Project"].id = "other";
+				return {
+					...row,
+					properties,
+					archived: false,
+					parentType: parent.type,
+					parentDataSourceId: source,
+					rawParent: parent,
+				};
+			},
+		} as never;
+		const valid = mode === "ok" || mode === "alias";
+		expect(
+			await confirmBuildDate(
+				api,
+				project,
+				"2024-02-01",
+				"2024-02-03T12:00:00Z",
+				rows,
+				source,
+				[],
+				undefined,
+				schema,
+			),
+		).toBe(valid);
+		if (valid) {
+			expect(schemas).toBe(1);
+			expect(pages).toBe(2);
+		}
+		expect(
+			await confirmNewLinks(api, project, [rows[0]!.id], rows, source),
+		).toBe(!["missingLink", "changed"].includes(mode));
+	}
+});
