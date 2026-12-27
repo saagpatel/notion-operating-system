@@ -1,6 +1,8 @@
 import {
 	confirmBuildDate,
 	eligibleSource,
+	completeBuildLinks,
+	readBuildSources,
 } from "../../notion/linked-build-evidence.js";
 import { normalizedReferenceId } from "../../notion/identity-fragment.js";
 import { isDeepStrictEqual } from "node:util";
@@ -40,7 +42,6 @@ import {
 	type DataSourcePageRef,
 	dateValue,
 	datePropertyValue,
-	fetchAllPages,
 	fetchProjectInventory,
 	richTextValue,
 	selectValue,
@@ -188,6 +189,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		return result;
 	};
 	const schema = await readSchema();
+	const titles = Object.keys(schema.properties).filter(
+		(name) => schema.properties[name]?.type === "title",
+	);
+	const titleName = titles[0];
+	if (!titleName || titles.length !== 1)
+		throw new Error("Expected one project title");
 
 	const [
 		{ projects: intelligenceProjects, scope, lookupTruth },
@@ -196,17 +203,15 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		eventPages,
 	] = await Promise.all([
 		buildProjectIntelligenceDataset(),
-		fetchProjectInventory(sdk, source, "Name", schema, true),
-		fetchAllPages(sdk, config.relatedDataSources.buildLogId, "Title"),
+		fetchProjectInventory(sdk, source, titleName, schema, true),
+		readBuildSources(sdk, config.relatedDataSources.buildLogId),
 		config.phase5ExternalSignals
-			? fetchAllPages(
-					sdk,
-					config.phase5ExternalSignals.events.dataSourceId,
-					"Title",
-				)
+			? readBuildSources(sdk, config.phase5ExternalSignals.events.dataSourceId)
 			: Promise.resolve([]),
 	]);
 
+	const completeBuildInventory =
+		completeBuildLinks(buildPages) && completeBuildLinks(eventPages);
 	const at = new Date().toISOString();
 	const matches = joinIntelligencePages(
 		pages,
@@ -252,6 +257,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		);
 		live.lastActive = activityCell ?? "";
 		const buildProperties =
+			completeBuildInventory &&
 			destinationDate(
 				schema.properties,
 				"Last Build Session Date",
@@ -351,7 +357,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				const fresh = await fetchProjectInventory(
 					sdk,
 					source,
-					"Name",
+					titleName,
 					schema,
 					true,
 				);
@@ -456,6 +462,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			.length,
 		projectsNeedingUpdates: plans.length,
 		withheldSources,
+		completeBuildInventory,
 		withheldOwnership,
 		withheldSchema,
 		fieldCounts: Object.fromEntries(

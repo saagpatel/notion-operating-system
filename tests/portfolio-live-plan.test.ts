@@ -3,6 +3,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 	update: vi.fn(),
 	data: {
 		row: {},
+		envelope: {} as Record<string, unknown>,
 		disjoint: false,
 		sources: new Map<string, unknown>(),
 		moved: false,
@@ -72,7 +73,43 @@ vi.mock("../src/config/workspace-ids.js", () => ({
 }));
 vi.mock("../src/notion/notion-sdk.js", () => ({
 	createNotionSdkClient: () => ({
-		request: async () => {
+		request: async ({ path, method }: { path: string; method: string }) => {
+			if (method === "post") {
+				const source = path.split("/")[1]!;
+				const rows = await builds();
+				for (const row of rows) {
+					if (row.properties["Local Project"])
+						row.properties["Local Project"].has_more ??= false;
+					row.lastEditedTime = "2024-02-04T01:00:00Z";
+					data.sources.set(row.id, {
+						...row,
+						archived: false,
+						inTrash: false,
+						parentType: "data_source_id",
+						parentDataSourceId: source,
+						properties: data.moved
+							? {
+									...row.properties,
+									"Local Project": { type: "relation", relation: [] },
+								}
+							: row.properties,
+					});
+				}
+
+				return {
+					has_more: false,
+					next_cursor: null,
+					results: rows.map((row: Record<string, unknown>) => ({
+						...row,
+						created_time: row.createdTime,
+						last_edited_time: row.lastEditedTime,
+						archived: false,
+						in_trash: false,
+						parent: { type: "data_source_id", data_source_id: source },
+					})),
+					...data.envelope,
+				};
+			}
 			const properties = structuredClone(data.columns);
 			if (data.rename && projects.mock.calls.length > 0)
 				properties.Status.select.options[0]!.name = "Parked";
@@ -177,26 +214,6 @@ vi.mock(
 					schema as never,
 					partial,
 				);
-			}
-			return rows;
-		},
-		fetchAllPages: async (_sdk: unknown, source: string) => {
-			const rows = await builds();
-			for (const row of rows) {
-				row.lastEditedTime = "2024-02-04T01:00:00Z";
-				data.sources.set(row.id, {
-					...row,
-					archived: false,
-					inTrash: false,
-					parentType: "data_source_id",
-					parentDataSourceId: source,
-					properties: data.moved
-						? {
-								...row.properties,
-								"Local Project": { type: "relation", relation: [] },
-							}
-						: row.properties,
-				});
 			}
 			return rows;
 		},
@@ -803,4 +820,65 @@ test("a missing build source permits an independent witness, authentication fail
 		);
 	await expect(read(404)).resolves.toBe(true);
 	await expect(read(401)).rejects.toThrow(/unavailable/);
+});
+
+test("partial source inventories cannot advance a date in either command", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const row = {
+		id,
+		title: "Alpha",
+		url: "",
+		properties: {
+			"Last Build Session Date": { id: "when", type: "date", date: null },
+		},
+	};
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		projects.mockReset().mockResolvedValue([row]);
+		for (const command of [
+			() => main(["--live"]),
+			() => runActivityRefreshCommand({ live: true }),
+		])
+			for (const envelope of [
+				{},
+				{ request_status: { type: "incomplete" } },
+				{ has_more: true, next_cursor: null },
+			]) {
+				data.envelope = envelope;
+				builds
+					.mockReset()
+					.mockResolvedValueOnce(
+						[
+							"22222222-2222-4222-8222-222222222222",
+							"66666666-6666-4666-8666-666666666666",
+						].map((sid, i) => ({
+							id: sid,
+							properties: {
+								"Session Date": {
+									type: "date",
+									date: { start: i ? "2024-02-02" : "2024-01-01" },
+								},
+								"Local Project": {
+									type: "relation",
+									relation: i ? [] : [{ id }],
+									has_more: i === 1,
+								},
+							},
+						})),
+					)
+					.mockResolvedValue([]);
+				update.mockClear();
+				if (Object.keys(envelope).length)
+					await expect(command()).rejects.toThrow(/Incomplete build/);
+				else await command();
+				expect(update).not.toHaveBeenCalled();
+			}
+	} finally {
+		data.envelope = {};
+		log.mockRestore();
+	}
 });

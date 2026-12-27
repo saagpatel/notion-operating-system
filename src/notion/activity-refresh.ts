@@ -1,5 +1,7 @@
 import {
 	eligibleSource,
+	completeBuildLinks,
+	readBuildSources,
 	confirmBuildDate,
 	createdFallback,
 	confirmNewLinks,
@@ -32,7 +34,6 @@ import {
 } from "./local-portfolio-control-tower.js";
 import {
 	type DataSourcePageRef,
-	fetchAllPages,
 	fetchProjectInventory,
 	relationIds,
 	relationValue,
@@ -228,21 +229,18 @@ export async function runActivityRefreshCommand(
 			projectSchema,
 			true,
 		),
-		fetchAllPages(
-			sdk,
-			config.relatedDataSources.buildLogId,
-			buildSchema.titlePropertyName,
-		),
+		readBuildSources(sdk, config.relatedDataSources.buildLogId),
 	]);
 	const eventPages =
 		config.phase5ExternalSignals && eventSchema
-			? await fetchAllPages(
+			? await readBuildSources(
 					sdk,
 					config.phase5ExternalSignals.events.dataSourceId,
-					eventSchema.titlePropertyName,
 				)
 			: [];
 
+	const completeBuildInventory =
+		completeBuildLinks(buildPages) && completeBuildLinks(eventPages);
 	const at = new Date().toISOString();
 	const matches = joinIntelligencePages(
 		projectPages,
@@ -379,6 +377,7 @@ export async function runActivityRefreshCommand(
 		}
 
 		const shouldAdvanceBuildDate =
+			completeBuildInventory &&
 			buildEvidence.latest.date !== "" &&
 			currentLastBuildDate !== undefined &&
 			(currentLastBuildDate === null ||
@@ -518,6 +517,7 @@ export async function runActivityRefreshCommand(
 	const output = {
 		ok: true,
 		withheldSources,
+		completeBuildInventory,
 		withheldSchema,
 		withheldOwnership,
 		live,
