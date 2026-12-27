@@ -28,3 +28,22 @@ test("classification retains the property, option and literal name", () => {
 	expect(read("option")).not.toEqual(read("option", "green", "Other"));
 	for (const id of [undefined, "", " "]) expect(read(id)).toBeUndefined();
 });
+test("unpaired surrogates cannot throw or suppress unrelated evidence", () => {
+	for (const id of ["\uD800", "\uDFFF"]) {
+		const valid = { type: "date", id: "date", date: null };
+		expect(sourceCell({ Date: { ...valid, id } }, "Date")).toBeUndefined();
+		expect(sourceCell({ Date: valid, Other: { id } }, "Date")).toEqual(valid);
+		expect(
+			sourceCell(
+				{
+					"Signal Type": {
+						id: "signal",
+						type: "select",
+						select: { id, name: "Workflow Run" },
+					},
+				},
+				"Signal Type",
+			),
+		).toBeUndefined();
+	}
+});
