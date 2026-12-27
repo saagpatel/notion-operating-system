@@ -26,6 +26,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		lifecycle: "both",
 		rename: false,
 		mismatch: "",
+		history: [] as string[][],
 		sourceId: "33333333-3333-4333-8333-333333333333",
 		buildId: "44444444-4444-4444-8444-444444444444",
 		pages: new Map<string, Record<string, unknown>>(),
@@ -118,9 +119,16 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 					const rows = repeat
 						? structuredClone(cache.get(source))
 						: await builds();
-					cache.set(source, rows);
+					if (!repeat) cache.set(source, structuredClone(rows));
 					if (
-						data.mismatch === "otherWinner" &&
+						data.mismatch === "otherFailure" &&
+						repeat &&
+						source === data.buildId &&
+						eventReads === 0
+					)
+						throw new Error("first session failure");
+					if (
+						["otherWinner", "otherFailure"].includes(data.mismatch) &&
 						repeat &&
 						source !== data.buildId &&
 						++eventReads === 1
@@ -164,6 +172,12 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 								},
 							},
 						});
+					if (
+						["otherWinner", "otherFailure"].includes(data.mismatch) &&
+						source !== data.buildId &&
+						repeat
+					)
+						data.history.push(rows.map((r: { id: string }) => r.id));
 					if (repeat && data.creation === "moved" && rows.length)
 						rows[0].properties["Local Project"].relation = [];
 					if (repeat && data.advance && rows.length === 2)
@@ -2227,8 +2241,11 @@ test("earlier confirmations retain later project conflicts and undated sessions 
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
 		for (const refresh of [true, false])
-			for (const other of [false, true]) {
-				data.mismatch = other ? "otherWinner" : "";
+			for (const other of [false, true, "failure"]) {
+				data.history = [];
+				const previous = process.exitCode;
+				data.mismatch =
+					other === "failure" ? "otherFailure" : other ? "otherWinner" : "";
 				const ids = other ? [a, b] : [a];
 				projects.mockReset().mockResolvedValue(
 					ids.map((id) => ({
@@ -2279,6 +2296,13 @@ test("earlier confirmations retain later project conflicts and undated sessions 
 				update.mockClear();
 				if (refresh) await runActivityRefreshCommand({ live: true });
 				else await main(["--live"]);
+				process.exitCode = previous;
+				if (other)
+					expect(data.history.map((ids) => ids.length)).toEqual([3, 2]);
+				if (other === "failure") {
+					expect(update).not.toHaveBeenCalled();
+					continue;
+				}
 				if (other || refresh) {
 					expect(update).toHaveBeenCalledTimes(1);
 					expect(update.mock.calls[0]?.[0]).toMatchObject({

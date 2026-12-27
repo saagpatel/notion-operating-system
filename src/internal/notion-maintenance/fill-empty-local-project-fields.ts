@@ -289,8 +289,6 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		live.lastActive = activityCell ?? "";
 		const buildProperties =
 			completeBuildInventory &&
-			!sessionsSeen.conflicts(page.id) &&
-			!eventsSeen.conflicts(page.id) &&
 			binding.dates(page.id, buildPages, eventPages) &&
 			// This command only fills explicit dates. An undated session could outrank the workflow.
 			verifiedRanking(page.id, buildPages, eventPages, at, () => false) &&
@@ -442,7 +440,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			)?.date?.start;
 			if (
 				day &&
-				!(await confirmLatest(
+				(!(await confirmLatest(
 					sdk,
 					{
 						bind,
@@ -458,11 +456,16 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					config.relatedDataSources.buildLogId,
 					eventPages,
 					config.phase5ExternalSignals?.events.dataSourceId,
+					undefined,
+					undefined,
+					{ sessions: sessionsSeen, events: eventsSeen },
 				).catch(() => {
 					if (!buildReadFailures.includes(page.id))
 						buildReadFailures.push(page.id);
 					return false;
-				}))
+				})) ||
+					sessionsSeen.conflicts(page.id) ||
+					eventsSeen.conflicts(page.id))
 			) {
 				delete plan.properties[buildField];
 				withheldSources++;

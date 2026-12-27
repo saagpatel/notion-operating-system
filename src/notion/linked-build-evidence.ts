@@ -37,6 +37,9 @@ export function createdFallback(
 		? (activityDate(row.createdTime, undefined, [at]) ?? "")
 		: "";
 }
+type Watch = ReturnType<
+	typeof import("./ranking-observations.js").rankingObservations
+>;
 async function unchanged(
 	api: DirectNotionClient,
 	row: DataSourcePageRef,
@@ -45,6 +48,7 @@ async function unchanged(
 	checkCreation = false,
 	onDateChange?: () => void,
 	onMembershipChange?: () => void,
+	watch?: Watch,
 ) {
 	if (
 		!normalizedReferenceId(row.id) ||
@@ -55,7 +59,9 @@ async function unchanged(
 	let current;
 	try {
 		current = await api.retrievePageState(row.id);
+		watch?.witness(row, current);
 	} catch (error) {
+		watch?.witness(row, undefined);
 		if (error instanceof AppError && error.details?.status === 404)
 			return undefined;
 		throw error;
@@ -160,6 +166,7 @@ export async function confirmBuildDate(
 	eventId?: string,
 	fallbackColumns?: Columns,
 	onSourceConflict?: () => void,
+	history?: { sessions: Watch; events: Watch },
 ) {
 	if (
 		!normalizedReferenceId(buildId) ||
@@ -236,6 +243,7 @@ export async function confirmBuildDate(
 			!!created,
 			undefined,
 			onSourceConflict,
+			history?.sessions,
 		);
 		if (result === undefined) onSourceConflict?.();
 		if (result === false) return false;
@@ -252,10 +260,16 @@ export async function confirmBuildDate(
 				sourceDay(row.properties["Occurred At"], at, row.lastEditedTime) !== day
 			)
 				continue;
-			const result = await unchanged(api, row, eventId, [
-				"Occurred At",
-				"Signal Type",
-			]);
+			const result = await unchanged(
+				api,
+				row,
+				eventId,
+				["Occurred At", "Signal Type"],
+				false,
+				undefined,
+				undefined,
+				history?.events,
+			);
 			if (result === false) return false;
 			if (result) witnessed = true;
 		}
@@ -285,6 +299,7 @@ export async function confirmNewLinks(
 	source: string,
 	at: string,
 	onDateChange?: () => void,
+	watch?: Watch,
 ) {
 	if (!completeSessionLinks(project, builds, at)) return false;
 	for (const id of ids) {
@@ -296,7 +311,16 @@ export async function confirmNewLinks(
 			rows.length !== 1 ||
 			!row ||
 			!linked(row, project) ||
-			!(await unchanged(api, row, source, [], false, onDateChange))
+			!(await unchanged(
+				api,
+				row,
+				source,
+				[],
+				false,
+				onDateChange,
+				undefined,
+				watch,
+			))
 		)
 			return false;
 	}
@@ -326,12 +350,16 @@ export async function confirmLatest(
 		readBuildSources(sdk, buildId),
 		eventId ? readBuildSources(sdk, eventId) : Promise.resolve([]),
 	]);
+	if (sessionResult.status === "fulfilled")
+		policy.observeSessions?.(structuredClone(sessionResult.value));
+	if (runResult.status === "fulfilled")
+		policy.observeEvents?.(structuredClone(runResult.value));
 	if (sessionResult.status === "rejected") throw sessionResult.reason;
 	const sessions = sessionResult.value;
-	policy.observeSessions?.(structuredClone(sessions));
+
 	if (runResult.status === "rejected") throw runResult.reason;
 	const runs = runResult.value;
-	policy.observeEvents?.(structuredClone(runs));
+
 	if (policy.bind) {
 		const binding = await policy.bind();
 		if (

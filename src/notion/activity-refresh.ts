@@ -448,8 +448,6 @@ export async function runActivityRefreshCommand(
 
 		const shouldAdvanceBuildDate =
 			completeBuildInventory &&
-			!sessionsSeen.conflicts(page.id) &&
-			!eventsSeen.conflicts(page.id) &&
 			binding.dates(page.id, buildPages, eventPages) &&
 			buildPages.every(
 				(row) =>
@@ -552,7 +550,7 @@ export async function runActivityRefreshCommand(
 			let linksAt = at;
 			if (
 				change.lastBuildSessionDate &&
-				!(await confirmLatest(
+				(!(await confirmLatest(
 					sdk,
 					{
 						observed,
@@ -579,11 +577,14 @@ export async function runActivityRefreshCommand(
 					() => {
 						sourceConflict = true;
 					},
+					{ sessions: sessionsSeen, events: eventsSeen },
 				).catch(() => {
 					if (!buildReadFailures.includes(page.id))
 						buildReadFailures.push(page.id);
 					return false;
-				}))
+				})) ||
+					sessionsSeen.conflicts(page.id) ||
+					eventsSeen.conflicts(page.id))
 			) {
 				delete updates["Last Build Session Date"];
 				delete change.lastBuildSessionDate;
@@ -623,6 +624,7 @@ export async function runActivityRefreshCommand(
 				}
 				const paired =
 					!sourceConflict &&
+					!sessionsSeen.membershipConflict(page.id) &&
 					latestSessions &&
 					completeBuildLinks(latestSessions) &&
 					finalBinding.paired(
@@ -649,6 +651,7 @@ export async function runActivityRefreshCommand(
 						() => {
 							dateChanged = true;
 						},
+						sessionsSeen,
 					).catch(() => {
 						if (!buildReadFailures.includes(page.id))
 							buildReadFailures.push(page.id);

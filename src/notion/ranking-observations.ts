@@ -41,7 +41,68 @@ export function rankingObservations(
 	const original = collect(initial);
 	const disputed = new Set<string>();
 	let invalid = !original;
+	const membership = new Set<string>();
+	function mark(row: DataSourcePageRef, changed: boolean) {
+		const refs = row.properties["Local Project"]?.relation;
+		if (!Array.isArray(refs)) {
+			invalid = true;
+			return;
+		}
+		for (const ref of refs) {
+			const id = normalizedReferenceId(ref?.id);
+			if (!id) {
+				invalid = true;
+				return;
+			}
+			disputed.add(id);
+			if (changed) membership.add(id);
+		}
+	}
 	return {
+		witness(
+			row: DataSourcePageRef,
+			current:
+				| Awaited<
+						ReturnType<
+							import("./direct-notion-client.js").DirectNotionClient["retrievePageState"]
+						>
+				  >
+				| undefined,
+		) {
+			const after = current && { ...row, properties: current.properties };
+			const moved =
+				!after ||
+				!isDeepStrictEqual(
+					row.properties["Local Project"],
+					after.properties["Local Project"],
+				);
+			if (
+				moved ||
+				!current ||
+				current.lastEditedTime !== row.lastEditedTime ||
+				!isDeepStrictEqual(
+					row.properties[kind === "session" ? "Session Date" : "Occurred At"],
+					current.properties[
+						kind === "session" ? "Session Date" : "Occurred At"
+					],
+				) ||
+				(kind === "session" &&
+					row.properties["Session Date"]?.date === null &&
+					row.createdTime !== current.createdTime) ||
+				(kind === "event" &&
+					!isDeepStrictEqual(
+						row.properties["Signal Type"],
+						current.properties["Signal Type"],
+					))
+			) {
+				mark(row, moved);
+				if (after) mark(after, moved);
+			}
+		},
+		membershipConflict(project: string) {
+			const id = normalizedReferenceId(project);
+			return invalid || !id || membership.has(id);
+		},
 		observe(rows: DataSourcePageRef[]) {
 			if (invalid || !original) return;
 			const current = collect(rows);
@@ -50,6 +111,10 @@ export function rankingObservations(
 				return;
 			}
 			for (const owner of new Set([...original.keys(), ...current.keys()])) {
+				const before = original.get(owner),
+					after = current.get(owner);
+				if (before && [...before.keys()].some((id) => !after?.has(id)))
+					membership.add(owner);
 				if (!isDeepStrictEqual(original.get(owner), current.get(owner)))
 					disputed.add(owner);
 			}
