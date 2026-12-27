@@ -931,7 +931,7 @@ function titleEvidence(input: unknown) {
 		) ||
 		cell.title.some((item) => typeof item?.plain_text !== "string")
 	)
-		throw new Error("Invalid inline project title");
+		throw new Error("Inconsistent or invalid inline project title");
 	let references = 0;
 	for (const item of cell.title) {
 		const capped = cappedReference(item) && ++references > 25;
