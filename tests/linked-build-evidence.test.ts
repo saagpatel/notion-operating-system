@@ -688,3 +688,39 @@ test("tied fallback witnesses read the shared schema once and require stable IDs
 		).toBe(!["missingLink", "changed"].includes(mode));
 	}
 });
+test("link and date eligibility respect independent observation and revision cutoffs", async () => {
+	const { completeSessionLinks, verifiedRanking } =
+		await import("../src/notion/linked-build-evidence.js");
+	const { sourceDay } =
+		await import("../src/notion/portfolio-date-evidence.js");
+	const project = "11111111-1111-4111-8111-111111111111";
+	const at = "2026-01-05T10:00:00Z",
+		revision = "2026-01-02T10:00:00Z";
+	const cell = {
+		type: "date",
+		id: "when",
+		date: { start: "2026-01-04", end: null },
+	};
+	const row = {
+		id: data.buildId,
+		title: "build",
+		url: "",
+		lastEditedTime: revision,
+		properties: {
+			"Session Date": cell,
+			"Local Project": {
+				id: "link",
+				type: "relation",
+				has_more: false,
+				relation: [{ id: project }],
+			},
+		},
+	};
+	expect(verifiedRanking(project, [row], [], at)).toBe(true);
+	expect(sourceDay(cell, at, revision)).toBe("");
+	expect(sourceDay(cell, at, at)).toBe("2026-01-04");
+	expect(completeSessionLinks(project, [row], at)).toBe(true);
+	expect(
+		completeSessionLinks(project, [{ ...row, lastEditedTime: at }], revision),
+	).toBe(false);
+});
