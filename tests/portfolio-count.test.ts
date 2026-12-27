@@ -871,6 +871,32 @@ test("live selection schemas retain exact option identities and reject gaps and 
 			).toEqual(options);
 		if (type === "status") {
 			const group = (...option_ids: string[]) => ({ option_ids });
+			const uuid = "AABBCCDD-ABCD-4ABC-8123-ABCDEF123456";
+			const exact = [
+				{ id: uuid, name: "One" },
+				{ id: "a", name: "Two" },
+				{ id: "A", name: "Three" },
+			];
+			expect(
+				(
+					await read({
+						status: {
+							options: exact,
+							groups: [group(uuid.toLowerCase(), "A", "a")],
+						},
+					})
+				)?.selectionOptions,
+			).toEqual(exact);
+			for (const alternative of [
+				uuid.toLowerCase(),
+				uuid.replaceAll("-", ""),
+			]) {
+				const duplicate = await read({
+					status: { options: [exact[0], { id: alternative, name: "Other" }] },
+				});
+				expect(duplicate).toMatchObject({ unsupported: true, writable: false });
+				expect(duplicate?.selectionOptions).toBeUndefined();
+			}
 			const conflict = await read({
 				status: {
 					options: [good[0]],

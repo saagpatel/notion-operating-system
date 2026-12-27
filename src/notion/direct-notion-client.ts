@@ -617,6 +617,13 @@ function schemaKey(id: unknown) {
 		return undefined;
 	}
 }
+function optionIdentity(id: string) {
+	return /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(
+		id,
+	)
+		? id.replaceAll("-", "").toLowerCase()
+		: id;
+}
 function selectionMetadata(
 	key: string,
 	property: {
@@ -688,11 +695,11 @@ function selectionMetadata(
 			typeof option.name !== "string" ||
 			!option.name.trim() ||
 			(property.type !== "status" && option.name.includes(",")) ||
-			ids.has(option.id) ||
+			ids.has(optionIdentity(option.id)) ||
 			names.has(option.name.toLowerCase())
 		)
 			return { unsupported: true };
-		ids.add(option.id);
+		ids.add(optionIdentity(option.id));
 		names.add(option.name.toLowerCase());
 		selectionOptions.push({ id: option.id, name: option.name });
 	}
@@ -715,13 +722,14 @@ function selectionMetadata(
 				if (
 					typeof group.id !== "string" ||
 					!group.id.trim() ||
-					groupIds.has(group.id)
+					groupIds.has(optionIdentity(group.id))
 				)
 					return { unsupported: true };
-				groupIds.add(group.id);
+				groupIds.add(optionIdentity(group.id));
 			}
 			for (const id of group.option_ids)
-				if (!ids.delete(id)) return { unsupported: true };
+				if (typeof id !== "string" || !ids.delete(optionIdentity(id)))
+					return { unsupported: true };
 		}
 		if (ids.size) return { unsupported: true };
 	}
