@@ -36,14 +36,37 @@ vi.mock(
 		...(await original<
 			typeof import("../src/notion/local-portfolio-control-tower-live.js")
 		>()),
-		fetchAllPages: async (_: unknown, id: string) => data[id] ?? [],
+		fetchAllPages: async (_: unknown, id: string) => {
+			if (id === "projects" && data.provider) {
+				const { fetchAllPages } =
+					await original<
+						typeof import("../src/notion/local-portfolio-control-tower-live.js")
+					>();
+				const client = {
+					request: async () => ({
+						results: data.provider,
+						has_more: false,
+						next_cursor: null,
+					}),
+				};
+				return fetchAllPages(
+					client as unknown as Parameters<typeof fetchAllPages>[0],
+					id,
+					"Name",
+				);
+			}
+			return data[id] ?? [];
+		},
 	}),
 );
 const id = (n: number) => "aaaaaaaa-aaaa-4aaa-8aaa-" + String(n).repeat(12);
 const page = (n: number, title: string, path: string) => ({
 	id: id(n),
 	title,
-	properties: { "Local Path": { rich_text: [{ plain_text: path }] } },
+	properties: {
+		"Build Sessions": { type: "relation", has_more: false, relation: [] },
+		"Local Path": { rich_text: [{ plain_text: path }] },
+	},
 });
 const source = (
 	projectName: string,
@@ -89,7 +112,11 @@ test("neither identical nor punctuation-colliding paths can transfer builds or w
 			...linked,
 			properties: {
 				...linked.properties,
-				"Build Sessions": { relation: [{ id: id(8) }] },
+				"Build Sessions": {
+					type: "relation",
+					has_more: false,
+					relation: [{ id: id(8) }],
+				},
 			},
 		},
 		page(2, "Two", "Group/AB"),
@@ -250,4 +277,48 @@ test("compact destinations receive dashed evidence without changing the write ta
 			"Last Build Session Date": { date: { start: "2024-02-14" } },
 		},
 	});
+});
+
+test("provider previews cannot replace a partial or unknown relation, but direct dates still advance", async () => {
+	const links = Array.from({ length: 26 }, (_, i) => ({
+		id: "bbbbbbbb-bbbb-4bbb-8bbb-" + String(i).padStart(12, "0"),
+	}));
+	data.builds = [build];
+	data.events = [];
+	data.sources = [];
+	try {
+		for (const has_more of [true, undefined, false]) {
+			const relation = has_more === false ? links : links.slice(0, 25);
+			data.provider = [
+				{
+					id: id(1),
+					url: "",
+					properties: {
+						Name: { type: "title", title: [{ plain_text: "Atlas" }] },
+						"Build Sessions": {
+							id: "build",
+							type: "relation",
+							relation,
+							has_more,
+						},
+					},
+				},
+			];
+			const result = await run();
+			expect(result.buildDateUpdates).toBe(1);
+			const patch = update.mock.calls[0]![0].properties;
+			expect(patch["Last Build Session Date"].date.start).toBe("2024-02-01");
+			if (has_more === false)
+				expect(patch["Build Sessions"].relation).toEqual([
+					...links,
+					{ id: id(4) },
+				]);
+			else {
+				expect(patch).not.toHaveProperty("Build Sessions");
+				expect(result.withheldBuildRelations).toBe(1);
+			}
+		}
+	} finally {
+		delete data.provider;
+	}
 });

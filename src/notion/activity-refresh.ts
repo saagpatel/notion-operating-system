@@ -231,6 +231,7 @@ export async function runActivityRefreshCommand(
 	let lastActiveUpdates = 0;
 	let buildDateUpdates = 0;
 	let buildRelationUpdates = 0;
+	let withheldBuildRelations = 0;
 	const sampleChanges: ActivityRefreshProjectChange[] = [];
 
 	for (const page of projectPages) {
@@ -245,9 +246,14 @@ export async function runActivityRefreshCommand(
 		const currentLastBuildDate = dateValue(
 			page.properties["Last Build Session Date"],
 		);
-		const currentBuildSessionIds = relationIds(
-			page.properties["Build Sessions"],
-		);
+		const cell = page.properties["Build Sessions"];
+		// Relation updates replace the entire array. A partial preview cannot authorize one.
+		const complete =
+			cell?.type === "relation" &&
+			cell.has_more === false &&
+			Array.isArray(cell.relation) &&
+			cell.relation.every((ref) => normalizedReferenceId(ref?.id));
+		const currentBuildSessionIds = complete ? relationIds(cell) : [];
 		const nextBuildSessionIds = uniqueIds([
 			...currentBuildSessionIds,
 			...buildEvidence.buildSessionIds,
@@ -269,12 +275,20 @@ export async function runActivityRefreshCommand(
 			nextBuildSessionIds.length > 0 &&
 			!sameIds(currentBuildSessionIds, nextBuildSessionIds)
 		) {
-			updates["Build Sessions"] = relationValue(nextBuildSessionIds);
-			change.buildSessionsLinked = {
-				from: currentBuildSessionIds.length,
-				to: nextBuildSessionIds.length,
-			};
-			buildRelationUpdates += 1;
+			if (
+				!complete ||
+				!nextBuildSessionIds.every((id) => normalizedReferenceId(id)) ||
+				nextBuildSessionIds.length > 100
+			) {
+				withheldBuildRelations++;
+			} else {
+				updates["Build Sessions"] = relationValue(nextBuildSessionIds);
+				change.buildSessionsLinked = {
+					from: currentBuildSessionIds.length,
+					to: nextBuildSessionIds.length,
+				};
+				buildRelationUpdates += 1;
+			}
 		}
 
 		const shouldAdvanceBuildDate =
@@ -319,6 +333,7 @@ export async function runActivityRefreshCommand(
 		lastActiveUpdates,
 		buildDateUpdates,
 		buildRelationUpdates,
+		withheldBuildRelations,
 		sampleChanges,
 	};
 	recordCommandOutputSummary(output);
