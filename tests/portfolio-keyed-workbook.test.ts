@@ -113,14 +113,20 @@ test("exclude cached array followers and invalid identity spellings", async () =
 			const book = createWorkbook();
 			const sheet = book.addWorksheet("Projects");
 			sheet.addRows([
-				["Project Name", "Project Key", "Score", "Other"],
-				["A", "a", 8, "x"],
-				["B", "b", 9, "x"],
-				["C", " ", 0],
-				["D", " d", 1],
+				["Project Name", "Other", "Score", "Another", "Project Key"],
+				["A", "x", 8, "x", "a"],
+				["B", "x", 9, "x", "b"],
+				["C", "", 0, "", " "],
+				["D", "", 1, "", " d"],
 			]);
-			if (column === "C") sheet.fillFormula("C2:C3", "ROW()", [8, 9], "array");
-			else sheet.fillFormula("A2:B2", '"x"', ["A", "a"], "array");
+			const fill = sheet.fillFormula.bind(sheet) as (
+				range: string,
+				formula: string,
+				results: (string | number)[],
+				kind: "array",
+			) => void;
+			if (column === "C") fill("C2:C3", "ROW()", [8, 9], "array");
+			else fill("D2:E2", '"x"', ["A", "a"], "array");
 			await writeWorkbookFile(book, file);
 			const result = await loadWorkbookRows(file);
 			expect(result.get("C", " ")).toBeUndefined();
