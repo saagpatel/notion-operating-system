@@ -26,12 +26,29 @@ function validId(id: unknown) {
 		return false;
 	}
 }
+function completeSchema(schema: unknown) {
+	if (!schema || typeof schema !== "object" || Array.isArray(schema))
+		return false;
+	const { properties, ...envelope } = schema as Record<string, unknown>;
+	return (
+		!!properties &&
+		typeof properties === "object" &&
+		!Array.isArray(properties) &&
+		Object.getPrototypeOf(properties) === Object.prototype &&
+		!markedPayload(envelope) &&
+		(!("has_more" in envelope) || envelope.has_more === false) &&
+		envelope.next_cursor == null &&
+		(!("archived" in envelope) || envelope.archived === false) &&
+		(!("in_trash" in envelope) || envelope.in_trash === false)
+	);
+}
 async function columns(sdk: Client, id: string) {
 	const schema = await sdk.request<{
 		id: string;
 		properties: Record<string, Column>;
 	}>({ method: "get", path: "data_sources/" + id });
 	const { properties, ...envelope } = structuredClone(schema);
+	if (!completeSchema(schema)) throw new Error("Invalid schema envelope");
 	if (
 		!normalizedReferenceId(id) ||
 		normalizedReferenceId(schema.id) !== normalizedReferenceId(id) ||
@@ -129,10 +146,11 @@ async function buildBindings(
 	}
 	const buildProject = build?.("Local Project", "relation"),
 		eventProject = event?.("Local Project", "relation");
-	const directLocal = directBuild?.properties["Local Project"];
+	const directLocal = directBuild?.properties?.["Local Project"];
 	const consistent =
-		!directBuild ||
-		(!!directLocal &&
+		directBuild === undefined ||
+		(completeSchema(directBuild) &&
+			!!directLocal &&
 			Object.values(directBuild.properties).filter(
 				(other) => propertyKey(other?.id) === propertyKey(directLocal.id),
 			).length === 1 &&
@@ -166,9 +184,11 @@ async function buildBindings(
 			!!normalizedReferenceId(projectId) &&
 			consistent &&
 			(!eventId || !!event) &&
-			(!directEvents ||
-				normalizedReferenceId(directEvents.id) ===
-					normalizedReferenceId(eventId)) &&
+			(directEvents === undefined ||
+				(completeSchema(directEvents) &&
+					!!eventId &&
+					normalizedReferenceId(directEvents.id) ===
+						normalizedReferenceId(eventId))) &&
 			(!events.length || agrees("Local Project", eventProject)) &&
 			sessions.every((row) => local(buildProject, row)) &&
 			events.every((row) => local(eventProject, row)) &&

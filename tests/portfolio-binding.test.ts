@@ -73,6 +73,27 @@ test("an intermediate option rename affects later dependent owners only", async 
 	expect((await waiting).dates(a, [], [row])).toBe(true);
 	expect(before.dates(b, [], [row])).toBe(false);
 	expect((await check()).dates(b, [], [row])).toBe(false);
+	for (const descriptor of [
+		direct.properties["Occurred At"],
+		properties["Occurred At"],
+	]) {
+		const readDate = bindingReader(sdk, project, build, events, [], direct);
+		const original = await readDate();
+		expect(original.dates(b, [], [row])).toBe(true);
+		descriptor.id = "changed";
+		expect((await readDate()).dates(a, [], [row])).toBe(true);
+		descriptor.id = "date";
+		expect((await readDate()).dates(b, [], [row])).toBe(false);
+		expect(original.dates(b, [], [row])).toBe(false);
+	}
+	const envelope = bindingReader(sdk, project, build, events, [], direct);
+	const prior = await envelope();
+	expect(prior.dates(b, [], [row])).toBe(true);
+	Object.assign(direct, { has_more: true });
+	await envelope();
+	Reflect.deleteProperty(direct, "has_more");
+	expect(prior.dates(b, [], [row])).toBe(false);
+	expect((await envelope()).dates(b, [], [row])).toBe(false);
 	const readOptions = bindingReader(sdk, project, build, events, [], direct);
 	const original = await readOptions();
 	expect(original.dates(b, [], [row])).toBe(true);
@@ -161,6 +182,26 @@ test("restoring the direct session ID cannot erase an earlier change", async () 
 			},
 		},
 	};
+	const raw = await sdk.request<{ properties: typeof properties }>({
+		path: "unused",
+		method: "get",
+	});
+	const changeSdk = bindingReader(
+		{ request: async () => raw } as unknown as typeof sdk,
+		project,
+		build,
+		undefined,
+		[],
+		undefined,
+		direct,
+	);
+	const previous = await changeSdk();
+	expect(previous.dates(b, [row], [])).toBe(true);
+	raw.properties["Session Date"].id = "changed";
+	expect((await changeSdk()).dates(a, [row], [])).toBe(true);
+	raw.properties["Session Date"].id = "session";
+	expect(previous.dates(b, [row], [])).toBe(false);
+	expect((await changeSdk()).dates(b, [row], [])).toBe(false);
 	const read = bindingReader(
 		sdk,
 		project,
