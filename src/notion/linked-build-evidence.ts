@@ -73,12 +73,12 @@ async function unchanged(
 function identified(
 	project: string,
 	rows: DataSourcePageRef[],
-	sessions: boolean,
+	sessions: boolean | null,
 ) {
 	const ids = new Map<string, string>();
 	return rows.every((row) => {
 		const fields = ["Local Project"];
-		if (linked(row, project)) {
+		if (sessions !== null && linked(row, project)) {
 			if (sessions) fields.push("Session Date");
 			else {
 				fields.push("Signal Type");
@@ -186,6 +186,8 @@ export async function confirmNewLinks(
 	builds: DataSourcePageRef[],
 	source: string,
 ) {
+	if (!completeBuildLinks(builds) || !identified(project, builds, null))
+		return false;
 	for (const id of ids) {
 		const rows = builds.filter(
 			(row) => normalizedReferenceId(row.id) === normalizedReferenceId(id),
@@ -193,7 +195,6 @@ export async function confirmNewLinks(
 		const row = rows[0];
 		if (
 			rows.length !== 1 ||
-			!completeBuildLinks(rows) ||
 			!row ||
 			!linked(row, project) ||
 			!(await unchanged(api, row, source, []))

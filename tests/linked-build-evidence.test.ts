@@ -470,7 +470,7 @@ test("unchanged candidates still require the newest day within the cutoff, compl
 		id: "66666666-6666-4666-8666-666666666666",
 		properties: {
 			...latest.properties,
-			"Occurred At": latest.properties["Session Date"]!,
+			"Occurred At": { ...latest.properties["Session Date"]!, id: "occurred" },
 			"Signal Type": {
 				type: "select",
 				id: "signal",
@@ -478,12 +478,46 @@ test("unchanged candidates still require the newest day within the cutoff, compl
 			},
 		},
 	};
+	const tied = {
+		retrievePageState: async (id: string) => {
+			const isEvent = id === event.id;
+			const rawParent = {
+				type: "data_source_id",
+				data_source_id: isEvent ? data.sourceId : source,
+			};
+			return {
+				...(isEvent ? event : rows.find((r) => r.id === id)),
+				archived: false,
+				parentType: rawParent.type,
+				parentDataSourceId: rawParent.data_source_id,
+				rawParent,
+			};
+		},
+	} as never;
 	expect(
-		await confirmBuildDate(api, project, late, at, rows, source, [event]),
+		await confirmBuildDate(
+			tied,
+			project,
+			late,
+			at,
+			rows,
+			source,
+			[event],
+			data.sourceId,
+		),
+	).toBe(true);
+	expect(
+		await confirmBuildDate(tied, project, late, at, rows, source, [event]),
 	).toBe(false);
 	expect(await confirmNewLinks(api, project, [latest.id], rows, source)).toBe(
 		true,
 	);
+	const ids = rows.map((row) => row.id);
+	expect(await confirmNewLinks(api, project, ids, rows, source)).toBe(true);
+	rows[0]!.properties["Local Project"]!.id = "different";
+	expect(await confirmNewLinks(api, project, ids, rows, source)).toBe(false);
+	rows[0]!.properties["Local Project"]!.id = "%72elation";
+	expect(await confirmNewLinks(api, project, ids, rows, source)).toBe(true);
 	Object.assign(latest.properties["Local Project"]!, { select: null });
 	expect(await confirmNewLinks(api, project, [latest.id], rows, source)).toBe(
 		false,
