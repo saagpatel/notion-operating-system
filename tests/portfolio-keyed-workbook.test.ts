@@ -51,3 +51,44 @@ test("workbook keys require one literal owner across plain and formatted text", 
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+test("native scores and dates survive without interpreting formulas as facts", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "facts-"));
+	try {
+		const file = join(dir, "scores.xlsx");
+		const book = createWorkbook();
+		book.addWorksheet("Projects").addRows([
+			[
+				"Project Name",
+				"Project Key",
+				"Score",
+				"Max Score",
+				"Date Scored",
+				"Date Updated",
+			],
+			[
+				"Alpha",
+				"a",
+				8,
+				10,
+				new Date("2024-01-02T00:00:00Z"),
+				new Date("2024-01-03T00:00:00Z"),
+			],
+			["Beta", "b", 0, { formula: "1+1", result: 2 }],
+		]);
+		await writeWorkbookFile(book, file);
+		const rows = await loadWorkbookRows(file);
+		expect(rows.get("Alpha", "a")).toMatchObject({
+			Score: "8",
+			"Max Score": "10",
+			"Date Scored": "2024-01-02",
+			"Date Updated": "2024-01-03",
+		});
+		expect(rows.get("Beta", "b")).toMatchObject({
+			Score: "0",
+			"Max Score": "",
+		});
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});

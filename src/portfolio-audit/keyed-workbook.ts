@@ -112,11 +112,17 @@ export async function loadWorkbookRows(file: string) {
 				const field = row.getCell(index);
 				if (field.isMerged) return [column, ""];
 				if (
-					column === "Date Updated" &&
+					(column === "Date Updated" || column === "Date Scored") &&
 					field.value instanceof Date &&
 					Number.isFinite(field.value.getTime())
 				)
 					return [column, field.value.toISOString().slice(0, 10)];
+				if (
+					(column === "Score" || column === "Max Score") &&
+					typeof field.value === "number" &&
+					Number.isFinite(field.value)
+				)
+					return [column, String(field.value)];
 				return [column, literal(field) ?? ""];
 			}),
 		) as WorkbookRow;
