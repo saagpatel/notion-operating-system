@@ -167,3 +167,14 @@ test("competing rows cannot disappear behind bracket splits or escaped pipes", (
 		table(["| One | active | codex | build \\| deploy |"])([entry])(entry),
 	).toMatchObject({ tool: "codex", notes: "build | deploy" });
 });
+
+test("an unescaped separator in a generated project name vetoes an alias", () => {
+	const project = { projectName: "A|B", relativePath: "ab" };
+	const lines = ["| A|B | active | codex |", "| A-B | parked | gpt |"];
+	for (const order of [lines, [...lines].reverse()]) {
+		const registry = parseRegistry(
+			["| Project | Status | Tool |", "|---|---|---|", ...order].join("\n"),
+		);
+		expect(registry([project])(project)).toBeUndefined();
+	}
+});

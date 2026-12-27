@@ -1177,7 +1177,12 @@ export function parseRegistry(registryText: string) {
 		}
 		if (cells.length !== header.length) {
 			// An unreadable row must still veto another row claiming this label.
-			if (cells[0]) entries.push({ label: cells[0] });
+			// The producer prints raw labels. Any surplus separator may be in the name.
+			const maxParts = Math.max(1, cells.length - header.length + 1);
+			for (let parts = 1; parts <= maxParts; parts++) {
+				const label = cells.slice(0, parts).join("|");
+				if (label) entries.push({ label });
+			}
 			continue;
 		}
 		const row = Object.fromEntries(
