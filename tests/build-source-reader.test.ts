@@ -1,0 +1,27 @@
+import {test,expect,vi} from "vitest";
+import {readBuildSources,completeRanking} from "../src/notion/build-source-reader.js";
+const source="11111111-1111-4111-8111-111111111111",project="22222222-2222-4222-8222-222222222222",other="33333333-3333-4333-8333-333333333333",at="2026-02-01T12:00:00Z";
+const row={id:"44444444-4444-4444-8444-444444444444",parent:{type:"data_source_id",data_source_id:source},last_edited_time:at,properties:{"Local Project":{type:"relation",relation:[{id:project}],has_more:false},"Session Date":{type:"date",date:{start:"2026-01-02",end:null}}}};
+const read=(...responses:unknown[])=>readBuildSources({request:vi.fn(async()=>responses.shift())} as never,source);
+const page=(result:unknown)=>({results:[result],has_more:false,next_cursor:null});
+test("complete source inventory requires a terminal cursor and consistent lifecycle",async()=>{
+const first={has_more:true,next_cursor:"a",results:[]};
+for(const flags of [{archived:false},{in_trash:false},{archived:false,in_trash:false}]){
+const pages=await read(first,page({...row,...flags}));
+expect(pages).toHaveLength(1);expect(completeRanking(project,pages,[],at)).toBe(true);
+}
+for(const bad of [{},{in_trash:true},{archived:true,in_trash:false},{archived:0},{archived:false,parent:{...row.parent,data_source_id:other}},{in_trash:false,last_edited_time:""}])await expect(read(page({...row,...bad}))).rejects.toThrow();
+for(const broken of [{...first,next_cursor:null},first,{...first,has_more:false},{results:[],has_more:false,request_status:{type:"incomplete"}},{has_more:false}])await expect(read(first,broken)).rejects.toThrow();
+const valid={...row,archived:false};await expect(read({...first,results:[valid]},page(valid))).rejects.toThrow(/Duplicate/);
+});
+test("incomplete linked workflows veto only affected projects unless membership itself is partial",async()=>{
+const builds=await read(page({...row,in_trash:false}));
+const properties={...row.properties,"Signal Type":{type:"select",select:{name:"Workflow Run"}},"Occurred At":{type:"date",date:{start:"2026-01-15",end:null}}};
+for(const name of ["Occurred At","Signal Type"] as const){
+const events=await read(page({...row,archived:false,properties:{...properties,[name]:{...properties[name],incomplete:true}}}));
+expect(completeRanking(project,builds,events,at)).toBe(false);
+expect(completeRanking(other,builds,events,at)).toBe(true);
+}
+const hidden=await read(page({...row,archived:false,properties:{...properties,"Local Project":{...properties["Local Project"],has_more:true}}}));
+expect(completeRanking(other,builds,hidden,at)).toBe(false);
+});
