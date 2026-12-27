@@ -219,17 +219,14 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	]);
 
 	const matchProject = matchProjectLabels(intelligenceProjects, pages, (page) =>
-		textValue(page.properties["Local Path"]),
+		storedLocalPath(page),
 	);
 	// Preflight the batch as it would read back. A proposed exact path
 	// can also be a different project's old sentence-formatted path.
 	const replay = matchProjectLabels(
 		intelligenceProjects,
 		pages,
-		(page) =>
-			textValue(page.properties["Local Path"]) ||
-			matchProject(page)?.relativePath.trim() ||
-			"",
+		(page) => storedLocalPath(page) || matchProject(page)?.relativePath || "",
 	);
 	const withheldTitles: string[] = [];
 	const buildSessions = buildPages.map((page) => toBuildSessionRecord(page));
@@ -251,12 +248,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	for (const page of pages) {
 		const live = readLiveProjectSnapshot(page);
 		const intelligence = matchProject(page);
-		if (
-			intelligence === null ||
-			replay(page) !== intelligence ||
-			(intelligence &&
-				intelligence.relativePath !== intelligence.relativePath.trim())
-		) {
+		if (intelligence === null || replay(page) !== intelligence) {
 			withheldTitles.push(page.title);
 			continue;
 		}
@@ -817,6 +809,12 @@ function buildFieldPlan(
 	};
 }
 
+function storedLocalPath(page: DataSourcePageRef): string {
+	// Path whitespace is significant. Keep the value used by both ownership passes.
+	return (page.properties["Local Path"]?.rich_text ?? [])
+		.map((item) => item.plain_text ?? "")
+		.join("");
+}
 function readLiveProjectSnapshot(page: DataSourcePageRef): LiveProjectSnapshot {
 	return {
 		title: page.title,
@@ -827,7 +825,7 @@ function readLiveProjectSnapshot(page: DataSourcePageRef): LiveProjectSnapshot {
 		category: selectValue(page.properties.Category),
 		summary: textValue(page.properties.Summary),
 		sourceGroup: selectValue(page.properties["Source Group"]),
-		localPath: textValue(page.properties["Local Path"]),
+		localPath: storedLocalPath(page),
 		auditNotes: textValue(page.properties["Audit Notes"]),
 		verdict: selectValue(page.properties.Verdict),
 		oneLinePitch:

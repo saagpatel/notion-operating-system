@@ -675,3 +675,40 @@ test("a proposed path cannot appropriate a missing project's old title fallback"
 		evidence.projects = [];
 	}
 });
+test("read back significant path spaces without creating a false title dispute", async () => {
+	const first = { ...rows[0]!, title: "Dotted" };
+	const second = { ...rows[1]!, title: "Widget" };
+	try {
+		evidence.projects = [
+			{ projectName: "Dotted", relativePath: " Widget.", primaryTool: "codex" },
+			{
+				projectName: "Widget",
+				relativePath: "Group/Widget",
+				primaryTool: "gpt",
+			},
+		];
+		pages.mockReturnValue([first, second]);
+		update
+			.mockReset()
+			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+		expect((await run(true)).result.withheldTitles).toEqual([]);
+		const path =
+			update.mock.calls[0]![0].properties["Local Path"].rich_text[0].text
+				.content;
+		expect(path).toBe(" Widget.");
+		pages.mockReturnValue([
+			{
+				...first,
+				properties: { "Local Path": { rich_text: [{ plain_text: path }] } },
+			},
+			second,
+		]);
+		update.mockClear();
+		expect((await run(true)).result.withheldTitles).toEqual([]);
+		expect(update.mock.calls[0]![0].properties).not.toHaveProperty(
+			"Local Path",
+		);
+	} finally {
+		evidence.projects = [];
+	}
+});
