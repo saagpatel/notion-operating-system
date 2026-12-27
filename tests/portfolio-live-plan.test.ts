@@ -109,6 +109,12 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 					if (repeat && data.advance && rows.length === 2)
 						rows[1].properties["Session Date"].date.start = "2024-01-05";
 					for (const row of rows) {
+						for (const [key, id] of [
+							["Local Project", "relation"],
+							["Session Date", "session"],
+							["Occurred At", "occurred"],
+						] as const)
+							if (row.properties[key]) row.properties[key].id ??= id;
 						if (row.properties["Local Project"])
 							row.properties["Local Project"].has_more ??= false;
 						for (const key of ["Session Date", "Occurred At"])
@@ -242,6 +248,12 @@ vi.mock(
 			data.pages.clear();
 			const rows = await projects();
 			for (const row of rows) {
+				for (const [key, id] of [
+					["Local Project", "relation"],
+					["Session Date", "session"],
+					["Occurred At", "occurred"],
+				] as const)
+					if (row.properties[key]) row.properties[key].id ??= id;
 				row.properties[name] ??= {
 					type: "title",
 					id: "title",
