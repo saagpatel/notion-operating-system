@@ -593,6 +593,19 @@ function mapPropertySchema(
 		rollup?: PropertySchema["rollup"];
 	},
 ): PropertySchema {
+	// A descriptor cannot redirect another key or assert a different selection type.
+	const conflicting =
+		(property.name !== undefined && property.name !== name) ||
+		("select" in property && property.type !== "select") ||
+		("status" in property && property.type !== "status");
+	if (conflicting)
+		return {
+			name,
+			type: property.type,
+			id: property.id,
+			writable: false,
+			...{ unsupported: true },
+		};
 	return {
 		...markers(property),
 		...(property.type === "relation" && property.relation
@@ -600,7 +613,7 @@ function mapPropertySchema(
 			: {}),
 		...(markedPayload(property) ? { unsupported: true } : {}),
 		id: property.id,
-		name: property.name ?? name,
+		name,
 		type: property.type,
 		...(property.type === "rollup" && property.rollup
 			? {
