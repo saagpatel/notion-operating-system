@@ -14,11 +14,16 @@ test("the winning workflow must still point at the destination", async () => {
 		lastEditedTime: "2024-01-01T09:00:00Z",
 		properties: {
 			"Local Project": {
+				id: "relation",
 				type: "relation",
 				has_more: false,
 				relation: [{ id }],
 			},
-			"Occurred At": { type: "date", date: { start: "2024-01-01", end: null } },
+			"Occurred At": {
+				id: "occurred",
+				type: "date",
+				date: { start: "2024-01-01", end: null },
+			},
 			"Signal Type": {
 				id: "signal",
 				type: "select",
@@ -43,6 +48,7 @@ test("the winning workflow must still point at the destination", async () => {
 						select: { id: "workflow", name: "Workflow Run", color: "green" },
 					},
 					"Local Project": {
+						id: "relation",
 						type: "relation",
 						has_more: false,
 						relation: [{ id: moved ? data.buildId : id }],
@@ -79,11 +85,13 @@ test("a missing build source permits an independent witness, authentication fail
 		lastEditedTime: "2024-02-02T16:00:00Z",
 		properties: {
 			"Local Project": {
+				id: "relation",
 				type: "relation",
 				has_more: false,
 				relation: [{ id: project }],
 			},
 			"Session Date": {
+				id: "date",
 				type: "date",
 				date: { start: "2024-02-01", end: null },
 			},
@@ -107,6 +115,7 @@ test("a missing build source permits an independent witness, authentication fail
 								properties: {
 									...rows[0]!.properties,
 									"Session Date": {
+										id: "date",
 										type: "date",
 										date: { start: "2024-02-02" },
 									},
@@ -144,7 +153,7 @@ test("fresh query ranking ignores unrelated assets and checks source, membership
 	const project = "11111111-1111-4111-8111-111111111111",
 		source = data.buildId;
 	const parent = { type: "data_source_id", data_source_id: source };
-	const schema = { "Session Date": { type: "date", id: "date" } };
+	const schema = { "Session Date": { id: "date", type: "date", id: "date" } };
 	for (const mode of [
 		"stable",
 		"attachment",
@@ -183,6 +192,7 @@ test("fresh query ranking ignores unrelated assets and checks source, membership
 								date: i ? { start: "2024-01-01", end: null } : null,
 							},
 							"Local Project": {
+								id: "relation",
 								type: "relation",
 								has_more: false,
 								relation:
@@ -290,11 +300,13 @@ test("workflow evidence compares identity and classification separately from dis
 								last_edited_time: "2024-01-02T10:00:00Z",
 								properties: {
 									"Occurred At": {
+										id: "occurred",
 										type: "date",
 										date: { start: "2024-01-01", end: null },
 									},
 									"Signal Type": property(++scan > 1),
 									"Local Project": {
+										id: "relation",
 										type: "relation",
 										relation: [{ id: project }],
 										has_more: false,
@@ -343,6 +355,7 @@ test("direct witnesses cannot turn a date range into a point observation", async
 			lastEditedTime: "2024-02-04T12:00:00Z",
 			properties: {
 				"Local Project": {
+					id: "relation",
 					type: "relation",
 					has_more: false,
 					relation: [{ id: project }],
@@ -353,6 +366,7 @@ test("direct witnesses cannot turn a date range into a point observation", async
 					select: { name: "Workflow Run", id: "workflow" },
 				},
 				[event ? "Occurred At" : "Session Date"]: {
+					id: "date",
 					type: "date",
 					date: { start: "2024-02-01", end: "2024-02-03" },
 				},
@@ -410,10 +424,12 @@ test("unchanged candidates still require the newest day within the cutoff, compl
 				last_edited_time: at,
 				properties: {
 					"Session Date": {
+						id: "date",
 						type: "date",
 						date: { start: i ? late : early, end: null },
 					},
 					"Local Project": {
+						id: "relation",
 						type: "relation",
 						relation: [{ id: project }],
 						has_more: false,
@@ -472,4 +488,90 @@ test("unchanged candidates still require the newest day within the cutoff, compl
 	expect(await confirmNewLinks(api, project, [latest.id], rows, source)).toBe(
 		false,
 	);
+});
+test("tied fallback witnesses read the shared schema once and require stable IDs", async () => {
+	const { confirmBuildDate, confirmNewLinks } =
+		await import("../src/notion/linked-build-evidence.js");
+	const project = "11111111-1111-4111-8111-111111111111",
+		source = data.buildId;
+	const parent = { type: "data_source_id", data_source_id: source };
+	const schema = { "Session Date": { id: "date", type: "date" } };
+	for (const mode of [
+		"ok",
+		"missingDate",
+		"missingLink",
+		"blank",
+		"changed",
+		"alias",
+	]) {
+		let schemas = 0,
+			pages = 0;
+		const rows = [
+			"22222222-2222-4222-8222-222222222222",
+			"55555555-5555-4555-8555-555555555555",
+		].map((id) => ({
+			id,
+			title: "",
+			url: "",
+			lastEditedTime: "2024-02-02T12:00:00Z",
+			createdTime: "2024-02-01T12:00:00Z",
+			properties: {
+				"Session Date": {
+					type: "date",
+					date: null,
+					...(mode === "missingDate"
+						? {}
+						: { id: mode === "blank" ? "%20" : "date" }),
+				},
+				"Local Project": {
+					type: "relation",
+					has_more: false,
+					relation: [{ id: project }],
+					...(mode === "missingLink" ? {} : { id: "link" }),
+				},
+			},
+		}));
+		const api = {
+			retrieveDataSource: async () => {
+				schemas++;
+				return { properties: schema };
+			},
+			retrievePageState: async (id: string) => {
+				pages++;
+				const row = rows.find((r) => r.id === id)!;
+				const properties = structuredClone(row.properties);
+				if (mode === "alias") properties["Local Project"].id = "%6Cink";
+				if (mode === "changed") properties["Local Project"].id = "other";
+				return {
+					...row,
+					properties,
+					archived: false,
+					parentType: parent.type,
+					parentDataSourceId: source,
+					rawParent: parent,
+				};
+			},
+		} as never;
+		const valid = mode === "ok" || mode === "alias";
+		expect(
+			await confirmBuildDate(
+				api,
+				project,
+				"2024-02-01",
+				"2024-02-03T12:00:00Z",
+				rows,
+				source,
+				[],
+				undefined,
+				schema,
+			),
+		).toBe(valid);
+		if (valid) {
+			expect(schemas).toBe(1);
+			expect(pages).toBe(2);
+		}
+		expect(
+			await confirmNewLinks(api, project, [rows[0]!.id], rows, source),
+		).toBe(!["missingLink", "changed"].includes(mode));
+	}
 });
