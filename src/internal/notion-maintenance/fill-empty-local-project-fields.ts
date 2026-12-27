@@ -600,13 +600,6 @@ function buildFieldPlan(
 	fillSelect(
 		properties,
 		updatedFields,
-		"Category",
-		live.category,
-		intelligence?.canonicalCategory || inferCategory(live, intelligence),
-	);
-	fillSelect(
-		properties,
-		updatedFields,
 		"Docs Quality",
 		live.docsQuality,
 		intelligence?.docsQuality || inferDocsQuality(live),
