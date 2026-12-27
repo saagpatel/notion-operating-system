@@ -2017,3 +2017,91 @@ test("conflicting title declarations stop enumeration before a query", async () 
 	).rejects.toThrow(/project schema/);
 	expect(request).not.toHaveBeenCalled();
 });
+test("confirmation checks both hydrated content and visible preview", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const { confirmPage, DestinationConflict } =
+		await import("../src/notion/portfolio-date-evidence.js");
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const id = "1".repeat(32),
+		lastEditedTime = "2026-01-01T00:00:00Z",
+		field = "Last Build Session Date";
+	const properties = {
+		Name: {
+			id: "title",
+			type: "title",
+			has_more: true,
+			title: [{ plain_text: "Alpha" }],
+		},
+		[field]: { type: "date", id: "date", date: null },
+	};
+	const page = {
+		id,
+		properties,
+		parent: { data_source_id: projectSchema.id },
+		archived: false,
+		last_edited_time: lastEditedTime,
+	};
+	const current = {
+		id,
+		properties,
+		parentType: "data_source_id",
+		parentDataSourceId: projectSchema.id,
+		archived: false,
+		lastEditedTime,
+	};
+	const read = vi.fn().mockResolvedValue(current);
+	const full = vi
+		.fn()
+		.mockResolvedValue([...properties.Name.title, { plain_text: " beta" }]);
+	const query = vi
+		.fn()
+		.mockResolvedValue({ results: [page], has_more: false, next_cursor: null });
+	Object.assign(client, {
+		queryDataSourcePages: query,
+		retrieveFullTitle: full,
+		retrievePageState: read,
+	});
+	const schema = { ...projectSchema, properties };
+	const scan = () =>
+		fetchProjectInventory(client, projectSchema.id, "Name", schema, true);
+	query.mockResolvedValueOnce({
+		results: [
+			{
+				...page,
+				properties: {
+					...properties,
+					Name: {
+						...properties.Name,
+						has_more: false,
+						request_status: { type: "incomplete" },
+					},
+				},
+			},
+		],
+		has_more: false,
+		next_cursor: null,
+	});
+	await expect(scan()).rejects.toThrow(/inline project title/);
+	const [row] = await scan();
+	const confirm = () =>
+		confirmPage(client, row!, projectSchema.id, [field], properties);
+	await expect(confirm()).resolves.toBeUndefined();
+	full.mockResolvedValueOnce([
+		...properties.Name.title,
+		{ plain_text: " gamma" },
+	]);
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
+	read.mockResolvedValueOnce({
+		...current,
+		properties: {
+			...properties,
+			Name: { ...properties.Name, title: [{ plain_text: "Other" }] },
+		},
+	});
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
+	read.mockResolvedValueOnce({ ...current, incomplete: true });
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
+});

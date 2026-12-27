@@ -910,8 +910,7 @@ function titleEvidence(input: unknown) {
 		cell.type !== "title" ||
 		!Array.isArray(cell.title) ||
 		(cell.has_more !== undefined && typeof cell.has_more !== "boolean") ||
-		"unsupported" in cell ||
-		"incomplete" in cell ||
+		incompleteEnvelope(cell) ||
 		cell.title.some((item) => typeof item?.plain_text !== "string")
 	)
 		throw new Error("Invalid inline project title");
