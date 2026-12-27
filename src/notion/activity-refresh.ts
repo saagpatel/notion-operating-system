@@ -2,6 +2,9 @@ import {
 	eligibleSource,
 	completeBuildLinks,
 	readBuildSources,
+	completeRanking,
+} from "./build-source-reader.js";
+import {
 	confirmBuildDate,
 	createdFallback,
 	confirmNewLinks,
@@ -378,6 +381,7 @@ export async function runActivityRefreshCommand(
 
 		const shouldAdvanceBuildDate =
 			completeBuildInventory &&
+			completeRanking(page.id, buildPages, eventPages, at) &&
 			buildEvidence.latest.date !== "" &&
 			currentLastBuildDate !== undefined &&
 			(currentLastBuildDate === null ||

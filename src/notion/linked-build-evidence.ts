@@ -1,3 +1,4 @@
+import { linked, activeSource } from "./build-source-reader.js";
 import { AppError } from "../utils/errors.js";
 import { isDeepStrictEqual } from "node:util";
 import { normalizedReferenceId } from "./identity-fragment.js";
@@ -23,27 +24,6 @@ export function createdFallback(
 		? (activityDate(row.createdTime, undefined, [at]) ?? "")
 		: "";
 }
-export function eligibleSource(row: DataSourcePageRef) {
-	const cell = row.properties["Local Project"];
-	return (
-		!!normalizedReferenceId(row.id) &&
-		snapshotRevision(row.lastEditedTime) &&
-		cell?.type === "relation" &&
-		!markedPayload(cell) &&
-		Array.isArray(cell.relation) &&
-		cell.relation.every((item) => !!normalizedReferenceId(item?.id))
-	);
-}
-function linked(row: DataSourcePageRef, project: string) {
-	return (
-		eligibleSource(row) &&
-		!!normalizedReferenceId(project) &&
-		row.properties["Local Project"]?.relation?.some(
-			(item) =>
-				normalizedReferenceId(item.id) === normalizedReferenceId(project),
-		)
-	);
-}
 async function unchanged(
 	api: DirectNotionClient,
 	row: DataSourcePageRef,
@@ -65,8 +45,7 @@ async function unchanged(
 		throw error;
 	}
 	return (
-		current.archived === false &&
-		current.inTrash === false &&
+		activeSource(current.archived, current.inTrash) &&
 		current.parentType === "data_source_id" &&
 		normalizedReferenceId(current.parentDataSourceId) ===
 			normalizedReferenceId(source) &&
@@ -147,87 +126,4 @@ export async function confirmNewLinks(
 			return false;
 	}
 	return true;
-}
-
-import type { Client } from "@notionhq/client";
-import { incompleteEnvelope } from "./property-evidence.js";
-import { normalizeNotionId } from "../utils/notion-id.js";
-
-type SourcePage = {
-	id: string;
-	url?: string;
-	created_time?: string;
-	last_edited_time?: string;
-	parent?: { type?: string; data_source_id?: string };
-	archived?: boolean;
-	in_trash?: boolean;
-	properties: DataSourcePageRef["properties"];
-};
-export async function readBuildSources(sdk: Client, source: string) {
-	const pages: DataSourcePageRef[] = [];
-	const ids = new Set<string>(),
-		cursors = new Set<string>();
-	let cursor: string | undefined;
-	if (!normalizedReferenceId(source)) throw new Error("Invalid build source");
-	for (;;) {
-		const result = await sdk.request<{
-			results: SourcePage[];
-			has_more: boolean;
-			next_cursor?: string | null;
-		}>({
-			path: "data_sources/" + source + "/query",
-			method: "post",
-			body: { page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) },
-		});
-		if (
-			incompleteEnvelope(result) ||
-			!Array.isArray(result.results) ||
-			typeof result.has_more !== "boolean"
-		)
-			throw new Error("Incomplete build inventory");
-		for (const row of result.results) {
-			if (
-				incompleteEnvelope(row) ||
-				!normalizedReferenceId(row.id) ||
-				row.parent?.type !== "data_source_id" ||
-				normalizedReferenceId(row.parent.data_source_id) !==
-					normalizedReferenceId(source) ||
-				row.archived !== false ||
-				row.in_trash !== false ||
-				!snapshotRevision(row.last_edited_time) ||
-				!row.properties ||
-				typeof row.properties !== "object" ||
-				Array.isArray(row.properties)
-			)
-				throw new Error("Invalid build inventory row");
-			const id = normalizeNotionId(row.id);
-			if (ids.has(id)) throw new Error("Duplicate build inventory row");
-			ids.add(id);
-			pages.push({
-				id,
-				title: "",
-				url: row.url ?? "",
-				lastEditedTime: row.last_edited_time,
-				createdTime: row.created_time,
-				properties: row.properties,
-			});
-		}
-		if (!result.has_more) {
-			if (result.next_cursor != null)
-				throw new Error("Unexpected build cursor");
-			return pages;
-		}
-		const next = result.next_cursor;
-		if (typeof next !== "string" || !next.trim() || cursors.has(next))
-			throw new Error("Incomplete build pagination");
-		cursors.add(next);
-		cursor = next;
-	}
-}
-export function completeBuildLinks(pages: DataSourcePageRef[]) {
-	return pages.every(
-		(page) =>
-			eligibleSource(page) &&
-			page.properties["Local Project"]?.has_more === false,
-	);
 }

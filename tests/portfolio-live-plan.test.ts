@@ -8,6 +8,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		disjoint: false,
 		sources: new Map<string, unknown>(),
 		moved: false,
+		lifecycle: "both",
 		real: false,
 		rename: false,
 		sourceId: "33333333-3333-4333-8333-333333333333",
@@ -81,11 +82,14 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 				for (const row of rows) {
 					if (row.properties["Local Project"])
 						row.properties["Local Project"].has_more ??= false;
+					for (const key of ["Session Date", "Occurred At"])
+						if (row.properties[key]?.date)
+							row.properties[key].date.end ??= null;
 					row.lastEditedTime = "2024-02-04T01:00:00Z";
 					data.sources.set(row.id, {
 						...row,
-						archived: false,
-						inTrash: false,
+						archived: data.lifecycle === "trash" ? undefined : false,
+						inTrash: data.lifecycle === "archived" ? undefined : false,
 						parentType: "data_source_id",
 						parentDataSourceId: source,
 						properties: data.moved
@@ -104,8 +108,8 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 						...row,
 						created_time: row.createdTime,
 						last_edited_time: row.lastEditedTime,
-						archived: false,
-						in_trash: false,
+						archived: data.lifecycle === "trash" ? undefined : false,
+						in_trash: data.lifecycle === "archived" ? undefined : false,
 						parent: { type: "data_source_id", data_source_id: source },
 					})),
 					...data.envelope,
@@ -922,6 +926,99 @@ test("both inventory reads follow a renamed project title", async () => {
 		data.renamedTitle = false;
 		data.source = "legacy";
 		data.doc = "";
+		log.mockRestore();
+	}
+});
+
+test("incomplete workflow evidence blocks an older date in both commands without breaking an independent link", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const sid = "22222222-2222-4222-8222-222222222222";
+	const eid = "66666666-6666-4666-8666-666666666666";
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		data.real = true;
+		projects.mockReset().mockResolvedValue([
+			{
+				id: "77777777-7777-4777-8777-777777777777",
+				title: "Partial",
+				url: "",
+				properties: {
+					"Local Path": { id: "alias", type: "rich_text", rich_text: "bad" },
+				},
+			},
+			{
+				id,
+				title: "Alpha",
+				url: "",
+				properties: {
+					"Last Build Session Date": { id: "when", type: "date", date: null },
+					"Build Sessions": {
+						id: "links",
+						type: "relation",
+						relation: [],
+						has_more: false,
+					},
+				},
+			},
+		]);
+		for (const lifecycle of ["archived", "trash"])
+			for (const incomplete of [false, true])
+				for (const refresh of [false, true]) {
+					data.lifecycle = lifecycle;
+					const relation = {
+						type: "relation",
+						relation: [{ id }],
+						has_more: false,
+					};
+					builds
+						.mockReset()
+						.mockResolvedValueOnce([
+							{
+								id: sid,
+								properties: {
+									"Local Project": relation,
+									"Session Date": {
+										type: "date",
+										date: { start: "2024-01-01" },
+									},
+								},
+							},
+						])
+						.mockResolvedValueOnce([
+							{
+								id: eid,
+								properties: {
+									"Local Project": relation,
+									"Signal Type": {
+										type: "select",
+										select: { name: "Workflow Run" },
+									},
+									"Occurred At": {
+										type: "date",
+										date: { start: "2024-01-02" },
+										...(incomplete ? { incomplete: true } : {}),
+									},
+								},
+							},
+						]);
+					update.mockClear();
+					if (refresh) await runActivityRefreshCommand({ live: true });
+					else await main(["--live"]);
+					expect(
+						update.mock.calls[0]?.[0].properties["Last Build Session Date"],
+					).toEqual(incomplete ? undefined : { date: { start: "2024-01-02" } });
+					if (refresh)
+						expect(
+							update.mock.calls[0]?.[0].properties["Build Sessions"],
+						).toEqual({ relation: [{ id: sid }] });
+				}
+	} finally {
+		data.lifecycle = "both";
+		data.real = false;
 		log.mockRestore();
 	}
 });

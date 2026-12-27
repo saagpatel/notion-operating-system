@@ -1,9 +1,10 @@
 import {
-	confirmBuildDate,
 	eligibleSource,
 	completeBuildLinks,
 	readBuildSources,
-} from "../../notion/linked-build-evidence.js";
+	completeRanking,
+} from "../../notion/build-source-reader.js";
+import { confirmBuildDate } from "../../notion/linked-build-evidence.js";
 import { normalizedReferenceId } from "../../notion/identity-fragment.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -44,8 +45,6 @@ import {
 	datePropertyValue,
 	fetchProjectInventory,
 	richTextValue,
-	selectValue,
-	textValue,
 	toBuildSessionRecord,
 } from "../../notion/local-portfolio-control-tower-live.js";
 import type { ExternalSignalEventRecord } from "../../notion/local-portfolio-external-signals.js";
@@ -68,65 +67,9 @@ interface FieldPlan {
 }
 
 interface LiveProjectSnapshot {
-	title: string;
-	status: string;
-	pipelineStage: string;
-	currentState: string;
-	portfolioCall: string;
-	category: string;
-	summary: string;
-	sourceGroup: string;
-	localPath: string;
-	auditNotes: string;
-	verdict: string;
-	oneLinePitch: string;
-	nextMove: string;
-	biggestBlocker: string;
 	lastActive: string;
-	stack: string;
-	projectShape: string[];
-	deploymentSurface: string[];
-	docsQuality: string;
-	testPosture: string;
-	evidenceConfidence: string;
-	startHere: string;
-	primaryRunCommand: string;
-	primaryContextDoc: string;
-	setupFriction: string;
-	runsLocally: string;
-	lastMeaningfulWork: string;
-	primaryUser: string;
-	problemSolved: string;
-	valueOutcome: string;
-	buildMaturity: string;
-	shipReadiness: string;
-	effortToDemo: string;
-	effortToShip: string;
-	monetizationValue: string;
-	keyIntegrations: string;
-	projectHealthNotes: string;
-	knownRisks: string;
-	whatWorks: string;
-	missingCorePieces: string;
-	primaryTool: string;
-	contextQuality: string;
-	completion: string;
-	readiness: string;
-	mergedInto: string;
-	integrationTags: string[];
 	lastBuildSessionDate: string;
-	externalSignalCoverage: string;
-	latestExternalActivity: string;
-	latestDeploymentStatus: string;
-	openPrCount: number | null;
-	recentFailedWorkflowRuns: number | null;
-	externalSignalUpdated: string;
-	recommendationLane: string;
-	recommendationScore: number | null;
-	recommendationConfidence: string;
-	recommendationUpdated: string;
 }
-
 function parseFlags(argv: string[]): Flags {
 	let live = false;
 	let today = TODAY;
@@ -258,6 +201,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		live.lastActive = activityCell ?? "";
 		const buildProperties =
 			completeBuildInventory &&
+			completeRanking(page.id, buildPages, eventPages, at) &&
 			destinationDate(
 				schema.properties,
 				"Last Build Session Date",
@@ -539,7 +483,7 @@ export function identityBackfill(
 }
 
 export function backfillActivity(
-	live: Pick<LiveProjectSnapshot, "lastActive" | "currentState">,
+	live: Pick<LiveProjectSnapshot, "lastActive">,
 	intelligence:
 		Pick<ProjectIntelligenceRow, "lastActive" | "currentState"> | undefined,
 	today: string,
@@ -675,26 +619,17 @@ function buildFieldPlan(
 		const identity = identityBackfill(page, intelligence);
 		Object.assign(properties, identity);
 		updatedFields.push(...Object.keys(identity));
-		for (const [name, current, value] of [
-			[
-				"Primary Context Doc",
-				live.primaryContextDoc,
-				intelligence.primaryContextDoc,
-			],
-			[
-				"Last Meaningful Work",
-				live.lastMeaningfulWork,
-				activity.lastMeaningfulWork,
-			],
-			["Summary", live.summary, intelligence.verifiedSummary],
-			["Stack", live.stack, intelligence.verifiedStack],
-			["Merged Into", live.mergedInto, intelligence.mergedInto],
+		for (const [name, value] of [
+			["Primary Context Doc", intelligence.primaryContextDoc],
+			["Last Meaningful Work", activity.lastMeaningfulWork],
+			["Summary", intelligence.verifiedSummary],
+			["Stack", intelligence.verifiedStack],
+			["Merged Into", intelligence.mergedInto],
 		] as const) {
 			const cell = page.properties[name];
 			if (
 				!value?.trim() ||
 				value.length > 2000 ||
-				current.trim() ||
 				cell?.type !== "rich_text" ||
 				markedPayload(cell) ||
 				!Array.isArray(cell.rich_text) ||
@@ -712,7 +647,7 @@ function buildFieldPlan(
 			!notes.rich_text.length
 		) {
 			const health = healthProperties(
-				live.projectHealthNotes,
+				"",
 				{ projectHealthNotes: intelligence.verifiedHealthNotes ?? "" },
 				"",
 			);
@@ -750,90 +685,10 @@ export function readLiveProjectSnapshot(
 	page: DataSourcePageRef,
 ): LiveProjectSnapshot {
 	return {
-		title: page.title,
-		status: selectValue(page.properties.Status),
-		pipelineStage: selectValue(page.properties["Pipeline Stage"]),
-		currentState: selectValue(page.properties["Current State"]),
-		portfolioCall: selectValue(page.properties["Portfolio Call"]),
-		category: selectValue(page.properties.Category),
-		summary: textValue(page.properties.Summary),
-		sourceGroup: selectValue(page.properties["Source Group"]),
-		localPath: textValue(page.properties["Local Path"]),
-		auditNotes: textValue(page.properties["Audit Notes"]),
-		verdict: selectValue(page.properties.Verdict),
-		oneLinePitch:
-			textValue(page.properties["One-Line Pitch"]) ||
-			textValue(page.properties.Summary),
-		nextMove: textValue(page.properties["Next Move"]),
-		biggestBlocker: textValue(page.properties["Biggest Blocker"]),
-		lastActive: page.properties["Last Active"]?.date?.start ?? "",
-		stack: textValue(page.properties.Stack),
-		projectShape: (page.properties["Project Shape"]?.multi_select ?? [])
-			.map((entry) => entry.name ?? "")
-			.filter(Boolean),
-		deploymentSurface: (
-			page.properties["Deployment Surface"]?.multi_select ?? []
-		)
-			.map((entry) => entry.name ?? "")
-			.filter(Boolean),
-		docsQuality: selectValue(page.properties["Docs Quality"]),
-		testPosture: selectValue(page.properties["Test Posture"]),
-		evidenceConfidence: selectValue(page.properties["Evidence Confidence"]),
-		startHere: textValue(page.properties["Start Here"]),
-		primaryRunCommand: textValue(page.properties["Primary Run Command"]),
-		primaryContextDoc: textValue(page.properties["Primary Context Doc"]),
-		setupFriction: selectValue(page.properties["Setup Friction"]),
-		runsLocally: selectValue(page.properties["Runs Locally"]),
-		lastMeaningfulWork: textValue(page.properties["Last Meaningful Work"]),
-		primaryUser: textValue(page.properties["Primary User"]),
-		problemSolved: textValue(page.properties["Problem Solved"]),
-		valueOutcome: textValue(page.properties["Value / Outcome"]),
-		buildMaturity: selectValue(page.properties["Build Maturity"]),
-		shipReadiness: selectValue(page.properties["Ship Readiness"]),
-		effortToDemo: selectValue(page.properties["Effort to Demo"]),
-		effortToShip: selectValue(page.properties["Effort to Ship"]),
-		monetizationValue: textValue(
-			page.properties["Monetization / Strategic Value"],
-		),
-		keyIntegrations: textValue(page.properties["Key Integrations"]),
-		projectHealthNotes: textValue(page.properties["Project Health Notes"]),
-		knownRisks: textValue(page.properties["Known Risks"]),
-		whatWorks: textValue(page.properties["What Works"]),
-		missingCorePieces: textValue(page.properties["Missing Core Pieces"]),
-		primaryTool: selectValue(page.properties["Primary Tool"]),
-		contextQuality: selectValue(page.properties["Context Quality"]),
-		completion: textValue(page.properties.Completion),
-		readiness: textValue(page.properties.Readiness),
-		mergedInto: textValue(page.properties["Merged Into"]),
-		integrationTags: (page.properties["Integration Tags"]?.multi_select ?? [])
-			.map((entry) => entry.name ?? "")
-			.filter(Boolean),
+		lastActive: dateValue(page.properties["Last Active"]),
 		lastBuildSessionDate: dateValue(page.properties["Last Build Session Date"]),
-		externalSignalCoverage: selectValue(
-			page.properties["External Signal Coverage"],
-		),
-		latestExternalActivity: dateValue(
-			page.properties["Latest External Activity"],
-		),
-		latestDeploymentStatus: selectValue(
-			page.properties["Latest Deployment Status"],
-		),
-		openPrCount: page.properties["Open PR Count"]?.number ?? null,
-		recentFailedWorkflowRuns:
-			page.properties["Recent Failed Workflow Runs"]?.number ?? null,
-		externalSignalUpdated: dateValue(
-			page.properties["External Signal Updated"],
-		),
-		recommendationLane: selectValue(page.properties["Recommendation Lane"]),
-		recommendationScore:
-			page.properties["Recommendation Score"]?.number ?? null,
-		recommendationConfidence: selectValue(
-			page.properties["Recommendation Confidence"],
-		),
-		recommendationUpdated: dateValue(page.properties["Recommendation Updated"]),
 	};
 }
-
 function fillDate(
 	properties: Record<string, unknown>,
 	updatedFields: string[],
