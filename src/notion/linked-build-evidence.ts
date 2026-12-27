@@ -44,6 +44,7 @@ async function unchanged(
 	fields: string[],
 	checkCreation = false,
 	onDateChange?: () => void,
+	onMembershipChange?: () => void,
 ) {
 	if (
 		!normalizedReferenceId(row.id) ||
@@ -69,7 +70,7 @@ async function unchanged(
 				row.createdTime !== current.createdTime))
 	)
 		onDateChange();
-	return (
+	const member =
 		activeSource(current.archived, current.inTrash) &&
 		sourceParent(current.rawParent, source) &&
 		current.parentType === "data_source_id" &&
@@ -77,8 +78,16 @@ async function unchanged(
 			normalizedReferenceId(source) &&
 		normalizedReferenceId(current.id) === normalizedReferenceId(row.id) &&
 		current.lastEditedTime === row.lastEditedTime &&
+		!!sourceCell(row.properties, "Local Project") &&
+		isDeepStrictEqual(
+			sourceCell(row.properties, "Local Project"),
+			sourceCell(current.properties, "Local Project"),
+		);
+	if (!member) onMembershipChange?.();
+	return (
+		member &&
 		(!checkCreation || current.createdTime === row.createdTime) &&
-		["Local Project", ...fields].every((k) => {
+		fields.every((k) => {
 			const before = sourceCell(row.properties, k);
 			return (
 				!!before && isDeepStrictEqual(before, sourceCell(current.properties, k))
@@ -215,8 +224,10 @@ export async function confirmBuildDate(
 			buildId,
 			["Session Date"],
 			!!created,
+			undefined,
+			onSourceConflict,
 		);
-		if (!result) onSourceConflict?.();
+		if (result === undefined) onSourceConflict?.();
 		if (result === false) return false;
 		if (result) witnessed = true;
 	}

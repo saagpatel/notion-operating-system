@@ -1039,6 +1039,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 				expect(update).not.toHaveBeenCalled();
 				continue;
 			}
+			expect(patch, mode).toBeDefined();
 			expect(patch["Build Sessions"].relation).toContainEqual({ id: session });
 			expect(patch["Last Build Session Date"]).toEqual(
 				mode === "Session Date" ? { date: { start: "2024-01-03" } } : undefined,
