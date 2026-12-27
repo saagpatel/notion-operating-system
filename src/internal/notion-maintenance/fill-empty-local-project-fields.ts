@@ -125,10 +125,21 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			path: "data_sources/" + source,
 			method: "get",
 		});
+		const { properties, ...envelope } = result;
 		if (
 			!normalizedReferenceId(source) ||
 			normalizedReferenceId(result.id) !== normalizedReferenceId(source) ||
-			markedPayload(result)
+			markedPayload(envelope) ||
+			!properties ||
+			typeof properties !== "object" ||
+			Array.isArray(properties) ||
+			Object.values(properties).some(
+				(column) =>
+					!column ||
+					typeof column !== "object" ||
+					Array.isArray(column) ||
+					markedPayload(column),
+			)
 		)
 			throw new Error("Incomplete project schema");
 		return result;
@@ -155,6 +166,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			: Promise.resolve([]),
 	]);
 
+	const sourceReadFailures: string[] = [];
 	const ownershipReadFailures: string[] = [];
 	const completeBuildInventory =
 		completeBuildLinks(buildPages) && completeBuildLinks(eventPages);
@@ -325,7 +337,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 						plan.updatedFields.includes("Primary Context Doc")
 							? intelligence
 							: undefined,
-					).catch(() => false)) ||
+					).catch(() => {
+						sourceReadFailures.push(page.id);
+						return false;
+					})) ||
 					!stillOwnsIdentity(
 						page.id,
 						intelligence,
@@ -418,13 +433,19 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	}
 
 	const unavailable = scope.sourceCoverage.source === "unavailable";
-	if (ownershipReadFailures.length || unavailable) process.exitCode = 1;
+	if (sourceReadFailures.length || ownershipReadFailures.length || unavailable)
+		process.exitCode = 1;
 	const output = {
 		portfolioError: unavailable
 			? "Could not read portfolio dataset. Portfolio fields withheld."
 			: undefined,
 		ownershipReadFailures,
-		ok: !ownershipReadFailures.length && !unavailable && failures.length === 0,
+		sourceReadFailures,
+		ok:
+			!sourceReadFailures.length &&
+			!ownershipReadFailures.length &&
+			!unavailable &&
+			failures.length === 0,
 		live: flags.live,
 		scannedProjects: pages.length,
 		sourceCoverage: scope.sourceCoverage,

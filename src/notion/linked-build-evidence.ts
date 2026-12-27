@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import { normalizedReferenceId } from "./identity-fragment.js";
 import type { DirectNotionClient } from "./direct-notion-client.js";
 import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js";
-import { snapshotRevision } from "./snapshot-revision.js";
+import { compareInstants, snapshotRevision } from "./snapshot-revision.js";
 import { classification, sourceCell } from "./source-cell-evidence.js";
 import { markedPayload, propertyKey } from "./property-evidence.js";
 import { sourceDay, destinationDate } from "./portfolio-date-evidence.js";
@@ -216,8 +216,19 @@ export async function confirmBuildDate(
 export function completeSessionLinks(
 	project: string,
 	builds: DataSourcePageRef[],
+	at: string,
 ) {
-	return completeBuildLinks(builds) && identified(project, builds, null);
+	return (
+		snapshotRevision(at) &&
+		completeBuildLinks(builds) &&
+		builds.every(
+			(row) =>
+				!linked(row, project) ||
+				(snapshotRevision(row.lastEditedTime) &&
+					compareInstants(row.lastEditedTime, at) <= 0),
+		) &&
+		identified(project, builds, null)
+	);
 }
 export async function confirmNewLinks(
 	api: DirectNotionClient,
@@ -225,8 +236,9 @@ export async function confirmNewLinks(
 	ids: string[],
 	builds: DataSourcePageRef[],
 	source: string,
+	at = new Date().toISOString(),
 ) {
-	if (!completeSessionLinks(project, builds)) return false;
+	if (!completeSessionLinks(project, builds, at)) return false;
 	for (const id of ids) {
 		const rows = builds.filter(
 			(row) => normalizedReferenceId(row.id) === normalizedReferenceId(id),

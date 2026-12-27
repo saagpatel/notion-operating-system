@@ -6,6 +6,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		driftTitle: false as boolean | string,
 		advance: false,
 		creation: "match",
+		rejectSource: false,
 		changedWorkbook: false,
 		missingDoc: false,
 		unavailable: false,
@@ -24,6 +25,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		doc: "",
 		activity: "2024-02-02",
 		columns: {
+			incomplete: { type: "date", id: "safe" },
 			"Latest External Activity": { id: "external", type: "date" },
 			"Session Date": { id: "session", type: "date" },
 			Name: { type: "title", id: "title" },
@@ -141,7 +143,9 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 						row.lastEditedTime =
 							data.creation === "other" && row.properties["Occurred At"]
 								? "2026-03-23T16:01:00Z"
-								: "2024-02-04T01:00:00Z";
+								: data.creation === "late"
+									? "2099-01-02T01:00:00Z"
+									: "2024-02-04T01:00:00Z";
 						data.sources.set(row.id, {
 							...row,
 							createdTime:
@@ -232,8 +236,10 @@ vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 		if (data.unavailable) throw new Error("No Projects sheet");
 		return {
 			projects: [],
-			sourcesUnchanged: async (doc?: unknown) =>
-				!data.changedWorkbook && !(doc && data.missingDoc),
+			sourcesUnchanged: async (doc?: unknown) => {
+				if (data.rejectSource) throw new Error("source unavailable");
+				return !data.changedWorkbook && !(doc && data.missingDoc);
+			},
 			scope: { sourceCoverage: { source: data.source } },
 		};
 	},
@@ -603,6 +609,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 			"stable",
 			"duplicate",
 			"reread",
+			"reject",
 			"workbook",
 			"document",
 			"unavailable",
@@ -613,6 +620,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 					refresh
 						? runActivityRefreshCommand({ live: true })
 						: main(["--live"]);
+				data.rejectSource = dispute === "reject";
 				data.missingDoc = dispute === "document";
 				data.incompleteInventory = dispute === "partial";
 				data.unavailable = dispute === "unavailable";
@@ -648,6 +656,12 @@ test("live writes withhold renamed select options and disputed owners while pres
 				const prev = process.exitCode;
 				try {
 					await command();
+					if (dispute === "reject") {
+						expect(process.exitCode).toBe(1);
+						expect(
+							JSON.parse(log.mock.calls.at(-1)?.[0]).sourceReadFailures,
+						).toEqual([id]);
+					}
 					if (dispute === "reread") {
 						expect(process.exitCode).toBe(1);
 						expect(
@@ -676,6 +690,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 			}
 	} finally {
 		data.incompleteInventory = data.unavailable = data.missingDoc = false;
+		data.rejectSource = false;
 		data.changedWorkbook = false;
 		data.rename = false;
 		data.source = "legacy";
@@ -710,6 +725,8 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 		projects.mockReset().mockResolvedValue([row]);
 		for (const mode of [
 			"Renamed",
+			"late",
+			"scheduled",
 			"Session Date",
 			"replaced",
 			"missing",
@@ -721,6 +738,8 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			data.creation = mode;
 			data.advance = mode === "advance";
 			const key = [
+				"late",
+				"scheduled",
 				"missing",
 				"different",
 				"advance",
@@ -740,7 +759,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 							[key === "replaced" ? "Session Date" : key]: {
 								type: "date",
 								id: key === "replaced" ? "old" : "session",
-								date: null,
+								date: mode === "scheduled" ? { start: "2099-01-01" } : null,
 							},
 							"Local Project": { type: "relation", relation: [{ id }] },
 						},
@@ -765,7 +784,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			update.mockClear();
 			await runActivityRefreshCommand({ live: true });
 			const patch = update.mock.calls[0]?.[0].properties;
-			if (mode === "moved") {
+			if (mode === "moved" || mode === "late") {
 				expect(update).not.toHaveBeenCalled();
 				continue;
 			}

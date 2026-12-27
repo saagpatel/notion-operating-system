@@ -245,6 +245,7 @@ export async function runActivityRefreshCommand(
 				)
 			: [];
 
+	const sourceReadFailures: string[] = [];
 	const ownershipReadFailures: string[] = [];
 	const completeBuildInventory =
 		completeBuildLinks(buildPages) && completeBuildLinks(eventPages);
@@ -345,7 +346,7 @@ export async function runActivityRefreshCommand(
 			target &&
 			normalizedReferenceId(relation?.relation?.data_source_id) === target;
 		const nextBuildSessionIds = mergedBuildLinks(
-			validLinks && completeSessionLinks(page.id, buildPages)
+			validLinks && completeSessionLinks(page.id, buildPages, at)
 				? links
 				: undefined,
 			buildEvidence.buildSessionIds,
@@ -443,7 +444,10 @@ export async function runActivityRefreshCommand(
 					candidate.id === page.id ? [joined[i]] : [],
 				);
 				if (
-					!(await dataset.sourcesUnchanged().catch(() => false)) ||
+					!(await dataset.sourcesUnchanged().catch(() => {
+						sourceReadFailures.push(page.id);
+						return false;
+					})) ||
 					owners.length !== 1 ||
 					owners[0]?.state !== "matched" ||
 					owners[0].row !== project
@@ -494,6 +498,7 @@ export async function runActivityRefreshCommand(
 						),
 						latestSessions,
 						config.relatedDataSources.buildLogId,
+						at,
 					)))
 			) {
 				delete updates["Build Sessions"];
@@ -565,14 +570,24 @@ export async function runActivityRefreshCommand(
 	}
 
 	const unavailable = dataset.scope.sourceCoverage.source === "unavailable";
-	if (ownershipReadFailures.length || unavailable || conflicts.length)
+	if (
+		sourceReadFailures.length ||
+		ownershipReadFailures.length ||
+		unavailable ||
+		conflicts.length
+	)
 		process.exitCode = 1;
 	const output = {
 		portfolioError: unavailable
 			? "Could not read portfolio dataset. Portfolio fields withheld."
 			: undefined,
 		ownershipReadFailures,
-		ok: !ownershipReadFailures.length && !unavailable && !conflicts.length,
+		sourceReadFailures,
+		ok:
+			!sourceReadFailures.length &&
+			!ownershipReadFailures.length &&
+			!unavailable &&
+			!conflicts.length,
 		conflicts,
 		withheldSources,
 		completeBuildInventory,
