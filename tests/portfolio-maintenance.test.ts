@@ -253,6 +253,46 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			["k-b", "demo", ""],
 			["k-c", "other", "safe"],
 		]);
+		const { verifiedSelections } =
+			await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+		const target = {
+			...page("c", "Gamma", "other"),
+			properties: { Status: { id: "state", type: "select", select: null } },
+		};
+		const schema = {
+			id: "fixture",
+			properties: {
+				Status: {
+					id: "state",
+					type: "select",
+					select: { options: [{ id: "r", name: "Running" }] },
+				},
+			},
+		};
+		for (const duplicate of [true, false]) {
+			const updated = createWorkbook();
+			updated
+				.addWorksheet("Projects")
+				.addRows([
+					["Project Name", "Status"],
+					["other", "Running"],
+					...(duplicate ? [["other", "Hold"]] : []),
+				]);
+			await writeWorkbookFile(
+				updated,
+				join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+			);
+			const data = await buildProjectIntelligenceDataset();
+			const match = joinIntelligencePages(
+				[page("c", "Gamma", "other")],
+				data.projects,
+				data.lookupTruth,
+			)[0]!;
+			expect(match.state).toBe("matched");
+			expect(verifiedSelections(target, match.row!, schema)).toEqual(
+				duplicate ? {} : { Status: { select: { id: "r" } } },
+			);
+		}
 	} finally {
 		vi.unstubAllEnvs();
 		vi.resetModules();
