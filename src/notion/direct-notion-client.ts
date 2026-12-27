@@ -625,6 +625,9 @@ function selectionMetadata(
 		return {};
 	if (
 		!key.trim() ||
+		("description" in property &&
+			property.description !== null &&
+			typeof property.description !== "string") ||
 		(property.name !== undefined && property.name !== key) ||
 		typeof property.id !== "string"
 	)
@@ -675,11 +678,11 @@ function selectionMetadata(
 			typeof option.name !== "string" ||
 			!option.name.trim() ||
 			ids.has(option.id) ||
-			names.has(option.name)
+			names.has(option.name.toLowerCase())
 		)
 			return { unsupported: true };
 		ids.add(option.id);
-		names.add(option.name);
+		names.add(option.name.toLowerCase());
 		selectionOptions.push({ id: option.id, name: option.name });
 	}
 	const groups = property.status?.groups;

@@ -902,6 +902,8 @@ test("live selection schemas retain exact option identities and reject gaps and 
 		}
 		for (const invalid of [
 			{ name: "Priority", [type]: { options: good } },
+			{ description: 42, [type]: { options: good } },
+			{ [type]: { options: [good[0], { id: "two", name: "ACTIVE" }] } },
 			{ id: "%20", [type]: { options: good } },
 			{},
 			{ select: { options: good }, status: { options: good } },
