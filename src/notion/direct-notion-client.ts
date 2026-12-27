@@ -51,6 +51,7 @@ export interface NotionBlockChild {
 	inTrash: boolean;
 }
 
+export class TitleHydrationConflict extends Error {}
 export interface DirectNotionPageState {
 	inTrash?: boolean;
 	archived?: boolean;
@@ -1042,7 +1043,9 @@ export class PageIdentityReader {
 		if (
 			!isDeepStrictEqual(first, await this.readTitleItems(pageId, propertyId))
 		)
-			throw new Error("Project changed during title hydration");
+			throw new TitleHydrationConflict(
+				"Project changed during title hydration",
+			);
 		return first;
 	}
 	/** Plain text and reference identity for snapshot fields. Formatting is not exported. */
