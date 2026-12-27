@@ -103,6 +103,8 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 
 				return {
 					object: "list",
+					type: "page_or_data_source",
+					page_or_data_source: {},
 					has_more: false,
 					next_cursor: null,
 					results: rows.map((row: Record<string, unknown>) => ({
