@@ -6,6 +6,9 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		doc: "",
 		activity: "2024-02-02",
 		columns: {
+			"Last Active": { type: "date", id: "active" },
+			Stack: { type: "rich_text", id: "stack" },
+			"Recommendation Score": { type: "number", id: "score" },
 			"Last Build Session Date": { type: "date", id: "when" },
 			"Last Meaningful Work": { type: "rich_text", id: "work" },
 			"Primary Context Doc": { type: "rich_text", id: "doc" },
@@ -44,6 +47,9 @@ vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 			state: "matched",
 			row: {
 				primaryContextDoc: data.doc,
+				stack: "Node",
+				canonicalNotes: "Stack: Node.js",
+				verifiedStack: "",
 				relativePath: "alpha",
 				lastActive: data.activity,
 				projectKey: "stale",
@@ -133,6 +139,8 @@ test("generation plans leave missing context and run commands empty until a docu
 				"Primary Context Doc": { ...rich, id: "doc" },
 				"Last Meaningful Work": { ...rich, id: "work" },
 				"Primary Run Command": rich,
+				Stack: { ...rich, id: "stack" },
+				"Recommendation Score": { type: "number", id: "score", number: 1 },
 			},
 		},
 	]);
@@ -145,7 +153,15 @@ test("generation plans leave missing context and run commands empty until a docu
 			data.activity = doc ? "2024-02-02" : "";
 			update.mockClear();
 			await main(["--live"]);
+			if (!doc) {
+				expect(update).not.toHaveBeenCalled();
+				continue;
+			}
 			const properties = update.mock.calls[0]?.[0].properties;
+			expect(Object.keys(properties).sort()).toEqual([
+				"Last Meaningful Work",
+				"Primary Context Doc",
+			]);
 			expect(properties).toBeDefined();
 			expect(properties).not.toHaveProperty("Primary Run Command");
 			if (doc)
@@ -216,5 +232,46 @@ test("linked maintenance only fills explicitly empty dates for both kinds of mat
 	} finally {
 		log.mockRestore();
 		data.source = "legacy";
+	}
+});
+
+test("incomplete and future live activity cannot authorize descriptions", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	vi.useFakeTimers({ toFake: ["Date"] });
+	vi.setSystemTime(new Date("2026-03-23T09:00:00-07:00"));
+	try {
+		data.source = "generation";
+		data.activity = "";
+		for (const cell of [
+			{ date: { start: "2026-03-23T17:00:00-07:00" } },
+			{ date: { start: "2026-03-22" }, incomplete: true },
+		]) {
+			projects.mockResolvedValue([
+				{
+					id: "11111111-1111-4111-8111-111111111111",
+					title: "Alpha",
+					url: "",
+					properties: {
+						"Last Active": { type: "date", id: "active", ...cell },
+						"Last Meaningful Work": {
+							id: "work",
+							type: "rich_text",
+							rich_text: [],
+						},
+					},
+				},
+			]);
+			update.mockClear();
+			builds.mockReset().mockResolvedValue([]);
+			await main(["--live"]);
+			expect(update).not.toHaveBeenCalled();
+		}
+	} finally {
+		vi.useRealTimers();
+		data.source = "legacy";
+		data.activity = "2024-02-02";
+		log.mockRestore();
 	}
 });

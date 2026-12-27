@@ -1,3 +1,4 @@
+import { symlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import {
 	chmod,
@@ -569,6 +570,20 @@ test("intelligence uses the verified generation and never recovers a damaged one
 		});
 		expect(result.projects[0]?.projectKey).toBe("generated");
 		expect(result.projects[0]?.primaryContextDoc).toBe("");
+		await symlink("missing", path.join(root, "example", "CLAUDE.md"));
+		await symlink(
+			"../legacy.json",
+			path.join(root, "example", "DISCOVERY-SUMMARY.md"),
+		);
+		await mkdir(path.join(root, "example", "docs"));
+		await writeFile(
+			path.join(root, "example", "docs", "overview.md"),
+			"overview",
+		);
+		await symlink("docs/overview.md", path.join(root, "example", "README.md"));
+		expect(
+			(await buildProjectIntelligenceDataset()).projects[0]?.contextDocs,
+		).toEqual(["README.md"]);
 		await writeFile(path.join(root, "example", "AGENTS.md"), "Context");
 		expect(
 			(await buildProjectIntelligenceDataset()).projects[0]?.primaryContextDoc,

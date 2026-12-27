@@ -91,6 +91,8 @@ export interface ProjectIntelligenceRow {
 	canonicalCategory: string;
 	canonicalVerdict: string;
 	canonicalSummary: string;
+	verifiedSummary?: string;
+	verifiedStack?: string;
 	canonicalNotes: string;
 	canonicalDateUpdated: string;
 	currentState: string;
@@ -878,6 +880,8 @@ function buildProjectRow(input: {
 		canonicalCategory,
 		canonicalVerdict,
 		canonicalSummary,
+		verifiedSummary: detail?.summary ?? "",
+		verifiedStack: firstNonEmpty(detail?.stack, workbookRow?.Stack) ?? "",
 		canonicalNotes,
 		canonicalDateUpdated: workbookRow?.["Date Updated"] ?? "",
 		currentState,
@@ -1185,7 +1189,7 @@ async function inspectProjectSignals(
 		(await safeStat(path.join(projectPath, "__tests__"))),
 	);
 
-	const contextDocs = [
+	const contextNames = [
 		"CLAUDE.md",
 		"AGENTS.md",
 		"README.md",
@@ -1193,7 +1197,37 @@ async function inspectProjectSignals(
 		"IMPLEMENTATION-ROADMAP.md",
 		"RESUMPTION-PROMPT.md",
 		"HINSITE.md",
-	].filter((name) => filenames.has(name));
+	];
+	const contextDocs: string[] = [];
+	for (const name of contextNames) {
+		if (filenames.has(name)) {
+			contextDocs.push(name);
+			continue;
+		}
+		if (
+			!rootFiles.some((entry) => entry.name === name && entry.isSymbolicLink())
+		)
+			continue;
+		try {
+			const root = await fs.realpath(projectPath);
+			const target = await fs.realpath(path.join(projectPath, name));
+			const relative = path.relative(root, target);
+			if (
+				!relative.startsWith(".." + path.sep) &&
+				relative !== ".." &&
+				!path.isAbsolute(relative) &&
+				(await fs.stat(target)).isFile()
+			)
+				contextDocs.push(name);
+		} catch (error) {
+			if (
+				!["ENOENT", "ENOTDIR", "ELOOP"].includes(
+					(error as NodeJS.ErrnoException).code ?? "",
+				)
+			)
+				throw error;
+		}
+	}
 
 	const packageJson = hasPackageJson
 		? await safeReadJson(path.join(projectPath, "package.json"))

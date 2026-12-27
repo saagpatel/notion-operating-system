@@ -268,6 +268,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				: undefined;
 
 		const live = readLiveProjectSnapshot(page);
+		live.lastActive =
+			destinationDate(
+				schema.properties,
+				"Last Active",
+				page.properties["Last Active"],
+				at,
+			) ?? "";
 		const project = toIntelligenceProjectRecord(page);
 		const summary = buildExternalSignalSummary({
 			project,
@@ -333,18 +340,62 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		for (const name of plan.updatedFields) {
 			const value = plan.properties[name] as Record<string, unknown>;
 			const cell = page.properties[name];
+			const column = schema.properties[name];
 			if (
 				"date" in value &&
-				destinationDate(schema.properties, name, cell, at) !== null
+				destinationDate(schema.properties, name, cell, at) === null
 			)
-				delete plan.properties[name];
+				continue;
 			if (
 				"rich_text" in value &&
-				name !== "Project Key" &&
-				name !== "Local Path" &&
-				!verifiedColumn(schema.properties, name, cell, "rich_text")
+				verifiedColumn(schema.properties, name, cell, "rich_text") &&
+				Array.isArray(cell?.rich_text) &&
+				(cell.rich_text.length === 0 || name === "Local Path")
 			)
-				delete plan.properties[name];
+				continue;
+			if (
+				"number" in value &&
+				verifiedColumn(schema.properties, name, cell, "number") &&
+				cell?.number === null &&
+				Number.isFinite(value.number)
+			)
+				continue;
+			if (
+				"select" in value &&
+				verifiedColumn(schema.properties, name, cell, "select") &&
+				cell?.select === null
+			) {
+				const requested = value.select as { id?: string; name?: string };
+				const options = column?.select?.options;
+				if (Array.isArray(options)) {
+					const hits = options.filter((o) =>
+						requested.id ? o?.id === requested.id : o?.name === requested.name,
+					);
+					const id = hits[0]?.id;
+					if (
+						hits.length === 1 &&
+						typeof id === "string" &&
+						id.trim() &&
+						options.filter((o) => o?.id === id).length === 1
+					) {
+						plan.properties[name] = { select: { id } };
+						continue;
+					}
+				}
+			}
+			delete plan.properties[name];
+		}
+		// A missing schema column cannot split a key/path repair.
+		if (
+			("Project Key" in plan.properties || "Local Path" in plan.properties) &&
+			plan.updatedFields.some(
+				(k) =>
+					(k === "Project Key" || k === "Local Path") &&
+					!(k in plan.properties),
+			)
+		) {
+			delete plan.properties["Project Key"];
+			delete plan.properties["Local Path"];
 		}
 		plan.updatedFields = Object.keys(plan.properties);
 		if (!plan.updatedFields.length) continue;
@@ -581,8 +632,8 @@ function buildFieldPlan(
 				live.lastMeaningfulWork,
 				activity.lastMeaningfulWork,
 			],
-			["Summary", live.summary, intelligence.canonicalSummary],
-			["Stack", live.stack, intelligence.stack],
+			["Summary", live.summary, intelligence.verifiedSummary],
+			["Stack", live.stack, intelligence.verifiedStack],
 			["Merged Into", live.mergedInto, intelligence.mergedInto],
 		] as const) {
 			const cell = page.properties[name];
