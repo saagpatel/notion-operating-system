@@ -372,10 +372,8 @@ export async function runActivityRefreshCommand(
 			) &&
 			target &&
 			normalizedReferenceId(relation?.relation?.data_source_id) === target;
-		const nextBuildSessionIds = mergedBuildLinks(
-			validLinks &&
-				binding.paired(page.id, buildPages, links?.id) &&
-				completeSessionLinks(page.id, buildPages, at)
+		let nextBuildSessionIds = mergedBuildLinks(
+			validLinks && completeSessionLinks(page.id, buildPages, at)
 				? links
 				: undefined,
 			buildEvidence.buildSessionIds,
@@ -384,6 +382,11 @@ export async function runActivityRefreshCommand(
 				oversizedBuildRelations++;
 			},
 		);
+		if (
+			nextBuildSessionIds &&
+			!binding.paired(page.id, buildPages, links?.id, nextBuildSessionIds)
+		)
+			nextBuildSessionIds = undefined;
 		if (
 			!oversized &&
 			!nextBuildSessionIds &&
@@ -551,18 +554,20 @@ export async function runActivityRefreshCommand(
 					buildReadFailures.push(page.id);
 				}
 			}
-			if (
-				change.buildSessionsLinked &&
-				nextBuildSessionIds &&
-				(!latestSessions ||
-					!completeBuildLinks(latestSessions) ||
-					!(await bind()).paired(
+			if (change.buildSessionsLinked && nextBuildSessionIds) {
+				const paired =
+					latestSessions &&
+					completeBuildLinks(latestSessions) &&
+					(await bind()).paired(
 						page.id,
 						latestSessions,
 						links?.id,
 						nextBuildSessionIds,
-					) ||
-					!(await confirmNewLinks(
+					);
+				const confirmed =
+					paired &&
+					latestSessions &&
+					(await confirmNewLinks(
 						api,
 						page.id,
 						nextBuildSessionIds.filter(
@@ -575,12 +580,19 @@ export async function runActivityRefreshCommand(
 						if (!buildReadFailures.includes(page.id))
 							buildReadFailures.push(page.id);
 						return false;
-					})))
-			) {
-				delete updates["Build Sessions"];
-				delete change.buildSessionsLinked;
-				buildRelationUpdates--;
-				withheldSources++;
+					}));
+				if (!confirmed) {
+					delete updates["Build Sessions"];
+					delete change.buildSessionsLinked;
+					buildRelationUpdates--;
+					withheldSources++;
+					if (paired && change.lastBuildSessionDate) {
+						delete updates["Last Build Session Date"];
+						delete change.lastBuildSessionDate;
+						buildDateUpdates--;
+						withheldSources++;
+					}
+				}
 			}
 			if (!Object.keys(updates).length) continue;
 			const currentSchema = await api.retrieveDataSource(

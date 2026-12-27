@@ -153,7 +153,7 @@ export async function buildBindings(
 		id: string,
 		sessions: DataSourcePageRef[],
 		destinationId: unknown,
-		outgoing?: string[],
+		outgoing: string[],
 	) {
 		if (
 			!build ||
@@ -165,8 +165,21 @@ export async function buildBindings(
 				normalizedReferenceId(buildId)
 		)
 			return false;
+		const source = build?.("Local Project", "relation");
+		if (!source?.relation) return false;
 		if (relation.type === "single_property")
-			return !!relation.single_property && !relation.dual_property;
+			return (
+				!!relation.single_property &&
+				!relation.dual_property &&
+				((source.relation.type === "single_property" &&
+					!!source.relation.single_property &&
+					!source.relation.dual_property) ||
+					(source.relation.type === "dual_property" &&
+						!source.relation.single_property &&
+						!!source.relation.dual_property?.synced_property_id &&
+						propertyKey(source.relation.dual_property.synced_property_id) !==
+							propertyKey(target.id)))
+			);
 		const included = new Set(outgoing?.map(normalizedReferenceId));
 		if (
 			outgoing &&
@@ -179,7 +192,7 @@ export async function buildBindings(
 				))
 		)
 			return false;
-		const source = build?.("Local Project", "relation");
+
 		return (
 			relation.type === "dual_property" &&
 			!relation.single_property &&

@@ -5,6 +5,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		row: {},
 		driftTitle: false as boolean | string,
 		advance: false,
+		sourceReads: 0,
 		creation: "match",
 		pathSchema: false,
 		truncate: false,
@@ -127,7 +128,11 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 								},
 							},
 						});
-					if (repeat && data.creation === "added" && rows.length)
+					if (
+						repeat &&
+						["added", "singleConflict"].includes(data.creation) &&
+						rows.length
+					)
 						rows.push({
 							...rows[0],
 							id: "88888888-8888-4888-8888-888888888888",
@@ -294,7 +299,7 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 				const properties = structuredClone(data.columns);
 				Object.assign(
 					properties["Build Sessions"].relation,
-					data.mismatch === "oneway"
+					data.mismatch === "oneway" || data.creation === "singleConflict"
 						? { type: "single_property", single_property: {} }
 						: {
 								type: "dual_property",
@@ -356,6 +361,22 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				const { AppError } = await import("../src/utils/errors.js");
 				throw new AppError("gone", { status: 404 });
 			}
+			if (
+				data.creation === "secondMove" &&
+				data.sources.has(id) &&
+				++data.sourceReads === 2
+			)
+				return {
+					...data.sources.get(id),
+					properties: {
+						"Local Project": {
+							type: "relation",
+							id: "relation",
+							has_more: false,
+							relation: [],
+						},
+					},
+				};
 			return data.pages.get(id) ?? data.sources.get(id);
 		};
 		updatePageProperties = update;
@@ -893,8 +914,11 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			"advance",
 			"moved",
 			"added",
+			"singleConflict",
+			"secondMove",
 		]) {
 			data.creation = mode;
+			data.sourceReads = 0;
 			data.advance = mode === "advance";
 			const key = [
 				"old-dated",
@@ -905,6 +929,8 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 				"advance",
 				"moved",
 				"added",
+				"singleConflict",
+				"secondMove",
 			].includes(mode)
 				? "Session Date"
 				: mode;
@@ -952,7 +978,12 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			update.mockClear();
 			await runActivityRefreshCommand({ live: true });
 			const patch = update.mock.calls[0]?.[0].properties;
-			if (mode === "added" || mode === "moved" || mode === "late") {
+			if (mode === "secondMove") expect(data.sourceReads).toBe(2);
+			if (
+				["added", "singleConflict", "secondMove"].includes(mode) ||
+				mode === "moved" ||
+				mode === "late"
+			) {
 				expect(update).not.toHaveBeenCalled();
 				continue;
 			}
