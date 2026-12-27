@@ -47,9 +47,12 @@ function checkSheet(xml: string) {
 		if (formula !== undefined) unsupported();
 		const parentIsCell = stack.length === ancestry.length && stack.at(-1);
 		const matched =
-			(stack.at(-1) ?? true) &&
-			tag.uri === ns &&
-			tag.local === ancestry[stack.length];
+			(stack.at(-1) ?? true) && tag.local === ancestry[stack.length];
+		if (
+			(!stack.length && !matched) ||
+			(matched && (tag.prefix || tag.uri !== ns))
+		)
+			unsupported();
 		stack.push(matched);
 		if (matched && stack.length === ancestry.length) hasFormula = false;
 		if (!parentIsCell || tag.local !== "f") return;
@@ -66,7 +69,13 @@ function checkSheet(xml: string) {
 		// Only allow direct formulas and arrays with explicit master expressions.
 		// Shared followers cannot independently establish a literal.
 		if (!["normal", "array"].includes(kind)) unsupported();
-		if (kind === "array" && !tag.attributes["ref"]?.value) unsupported();
+		if (
+			Object.keys(tag.attributes).some(
+				(key) => key !== "t" && !(kind === "array" && key === "ref"),
+			)
+		)
+			unsupported();
+		if (kind === "array" && !tag.attributes["ref"]?.value.trim()) unsupported();
 		formula = "";
 	});
 	parser.on("cdata", () => {
