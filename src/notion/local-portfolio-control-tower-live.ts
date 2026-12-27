@@ -355,6 +355,7 @@ export async function fetchAllPages(
 			const column = schema?.properties[name];
 			if (
 				!column?.id ||
+				(type === "select" && !Array.isArray(column.selectionOptions)) ||
 				markedPayload(column) ||
 				(column.type !== type &&
 					!(type === "select" && column.type === "status"))

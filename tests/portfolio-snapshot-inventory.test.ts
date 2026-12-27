@@ -28,6 +28,18 @@ const projectSchema = {
 	id: "55555555555545558555555555555555",
 	properties: {
 		...baseFields,
+		...Object.fromEntries(
+			Object.entries(baseFields)
+				.filter(([, v]) => v.type === "select")
+				.map(([k, v]) => [k, { ...v, selectionOptions: [] }]),
+		),
+		"Current State": {
+			...baseFields["Current State"],
+			selectionOptions: [
+				{ id: "1", name: "Paused" },
+				{ id: "2", name: "Active" },
+			],
+		},
 		"Build Sessions": {
 			type: "relation",
 			id: "sessions",
@@ -90,7 +102,11 @@ test("only snapshot inventories preserve anonymous rows and compare all properti
 		properties: {
 			...baseFields,
 			Name: { type: "title", id: "title", title: [{ plain_text: "Same" }] },
-			"Current State": { id: "state", type: "select", select: { name } },
+			"Current State": {
+				id: "state",
+				type: "select",
+				select: { id: name === "Paused" ? "1" : "2", name },
+			},
 		},
 	});
 	const a = make("Paused"),
@@ -662,7 +678,7 @@ test("unread selector status cannot authorize a match or hide a changed payload"
 			})
 			.mockResolvedValueOnce({ results: [], has_more: false })
 			.mockResolvedValueOnce({ results: [second], has_more: false });
-		await expect(read()).rejects.toThrow(/changed during pagination/);
+		await expect(read()).rejects.toThrow(/snapshot field/);
 	}
 	for (const [start, ok] of [
 		["2026-03-08T02:30:00", false],
@@ -1277,5 +1293,25 @@ test("single-page receipt compares live option IDs and labels after enumeration"
 			),
 		).rejects.toThrow(/schema changed/);
 		expect(queryDataSourcePages).toHaveBeenCalledTimes(1);
+		const absent = schema("Active");
+		Reflect.deleteProperty(absent.properties["Current State"], type);
+		requestJson.mockResolvedValue(absent);
+		const missing = await client.retrieveDataSource(projectSchema.id);
+		expect(missing.properties["Current State"]).toMatchObject({
+			unsupported: true,
+		});
+		queryDataSourcePages.mockClear();
+		await expect(
+			fetchProjectInventory(
+				client,
+				projectSchema.id,
+				"Name",
+				missing,
+				true,
+				"snapshot",
+				buildLogId,
+			),
+		).rejects.toThrow(/Missing snapshot column/);
+		expect(queryDataSourcePages).not.toHaveBeenCalled();
 	}
 });

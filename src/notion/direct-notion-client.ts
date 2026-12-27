@@ -590,7 +590,7 @@ function selectionMetadata(property: {
 }) {
 	if (property.type !== "select" && property.type !== "status") return {};
 	const descriptor = property[property.type];
-	if (descriptor === undefined) return {};
+
 	const options = descriptor?.options;
 	if (!Array.isArray(options)) return { unsupported: true };
 	const selectionOptions: Array<{ id: string; name: string }> = [];
