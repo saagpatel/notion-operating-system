@@ -1,3 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
+import { snapshotRevision } from "./snapshot-revision.js";
+import { normalizedReferenceId } from "./identity-fragment.js";
+import type { DirectNotionClient } from "./direct-notion-client.js";
+import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js";
 import { activityDate } from "../portfolio-audit/portfolio-truth.js";
 import { markedPayload, propertyKey } from "./property-evidence.js";
 import type { NotionPageProperty } from "./local-portfolio-control-tower-live.js";
@@ -23,8 +28,10 @@ export function verifiedColumn(
 		cell?.type === type &&
 		propertyKey(column.id) === propertyKey(cell.id) &&
 		!markedPayload(cell) &&
-		Object.keys(cell).every((k) =>
-			["id", "type", type, "request_status"].includes(k),
+		Object.keys(cell).every(
+			(k) =>
+				(type === "relation" && k === "has_more") ||
+				["id", "type", type, "request_status"].includes(k),
 		)
 	);
 }
@@ -37,7 +44,12 @@ export function destinationDate(
 ) {
 	if (!verifiedColumn(columns, name, cell, "date")) return undefined;
 	if (cell?.date === null) return null;
-	if (!cell?.date || ("end" in cell.date && cell.date.end != null))
+	if (
+		!cell?.date ||
+		typeof cell.date !== "object" ||
+		Array.isArray(cell.date) ||
+		("end" in cell.date && cell.date.end != null)
+	)
 		return undefined;
 	return activityDate(cell.date.start, undefined, [at]) ?? undefined;
 }
@@ -46,4 +58,35 @@ export function sourceDay(cell: NotionPageProperty | undefined, at: string) {
 	return cell?.type === "date" && !markedPayload(cell)
 		? (activityDate(cell.date?.start, undefined, [at]) ?? "")
 		: "";
+}
+
+// Notion offers no conditional page update. Narrow the race and surface conflicts.
+export async function confirmPage(
+	api: DirectNotionClient,
+	page: DataSourcePageRef,
+	source: string,
+	fields: string[],
+) {
+	const now = await api.retrievePageState(page.id);
+	const selectors = Object.keys(page.properties).filter(
+		(k) => page.properties[k]?.type === "title",
+	);
+	if (
+		!normalizedReferenceId(source) ||
+		normalizedReferenceId(now.parentDataSourceId) !==
+			normalizedReferenceId(source) ||
+		now.parentType !== "data_source_id" ||
+		now.inTrash !== false ||
+		now.archived !== false ||
+		!normalizedReferenceId(page.id) ||
+		normalizedReferenceId(now.id) !== normalizedReferenceId(page.id) ||
+		!snapshotRevision(page.lastEditedTime) ||
+		now.lastEditedTime !== page.lastEditedTime ||
+		[...selectors, "Project Key", "Local Path", ...fields].some(
+			(name) => !isDeepStrictEqual(page.properties[name], now.properties[name]),
+		)
+	)
+		throw new Error(
+			"Project changed or could not be verified before update. Refresh the inventory.",
+		);
 }

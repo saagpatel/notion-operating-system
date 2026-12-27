@@ -2,10 +2,19 @@ import { test, expect, vi } from "vitest";
 const { update, projects, builds, data } = vi.hoisted(() => ({
 	update: vi.fn(),
 	data: {
+		sourceId: "33333333-3333-4333-8333-333333333333",
+		buildId: "44444444-4444-4444-8444-444444444444",
+		pages: new Map<string, Record<string, unknown>>(),
 		source: "legacy",
 		doc: "",
 		activity: "2024-02-02",
 		columns: {
+			"Build Sessions": {
+				type: "relation",
+				id: "links",
+				writable: true,
+				relation: { data_source_id: "44444444-4444-4444-8444-444444444444" },
+			},
 			"Last Active": { type: "date", id: "active" },
 			Stack: { type: "rich_text", id: "stack" },
 			"Recommendation Score": { type: "number", id: "score" },
@@ -17,15 +26,38 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 	projects: vi.fn(),
 	builds: vi.fn(),
 }));
+vi.mock(
+	"../src/notion/local-portfolio-control-tower.js",
+	async (importOriginal) => {
+		const actual =
+			await importOriginal<
+				typeof import("../src/notion/local-portfolio-control-tower.js")
+			>();
+		return {
+			...actual,
+			loadLocalPortfolioControlTowerConfig: async () => {
+				const config = await actual.loadLocalPortfolioControlTowerConfig();
+				return {
+					...config,
+					relatedDataSources: {
+						...config.relatedDataSources,
+						buildLogId: data.buildId,
+					},
+					database: { ...config.database, dataSourceId: data.sourceId },
+				};
+			},
+		};
+	},
+);
 vi.mock("../src/cli/context.js", () => ({
 	resolveRequiredNotionToken: () => "fixture",
 }));
 vi.mock("../src/config/workspace-ids.js", () => ({
-	WorkspaceIds: { load: async () => ({ getDataSource: () => "projects" }) },
+	WorkspaceIds: { load: async () => ({ getDataSource: () => data.sourceId }) },
 }));
 vi.mock("../src/notion/notion-sdk.js", () => ({
 	createNotionSdkClient: () => ({
-		request: async () => ({ id: "projects", properties: data.columns }),
+		request: async () => ({ id: data.sourceId, properties: data.columns }),
 	}),
 }));
 vi.mock("../src/notion/direct-notion-client.js", () => ({
@@ -34,6 +66,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			titlePropertyName: "Name",
 			properties: data.columns,
 		});
+		retrievePageState = async (id: string) => data.pages.get(id);
 		updatePageProperties = update;
 	},
 }));
@@ -62,7 +95,21 @@ vi.mock(
 		...(await importOriginal<
 			typeof import("../src/notion/local-portfolio-control-tower-live.js")
 		>()),
-		fetchProjectInventory: projects,
+		fetchProjectInventory: async (_sdk: unknown, source: string) => {
+			data.pages.clear();
+			const rows = await projects();
+			for (const row of rows) {
+				row.lastEditedTime = "2024-02-03T01:00:00Z";
+				data.pages.set(row.id, {
+					...row,
+					archived: false,
+					inTrash: false,
+					parentType: "data_source_id",
+					parentDataSourceId: source,
+				});
+			}
+			return rows;
+		},
 		fetchAllPages: builds,
 	}),
 );
@@ -82,7 +129,12 @@ test("legacy matches cannot authorize patches and oversized relations do not sup
 			url: "",
 			properties: {
 				"Last Build Session Date": { id: "when", type: "date", date: null },
-				"Build Sessions": { type: "relation", relation: [], has_more: false },
+				"Build Sessions": {
+					id: "links",
+					type: "relation",
+					relation: [],
+					has_more: false,
+				},
 			},
 		})),
 	);
@@ -118,6 +170,22 @@ test("legacy matches cannot authorize patches and oversized relations do not sup
 		expect(
 			log.mock.calls.some(([v]) => JSON.parse(v).oversizedBuildRelations === 2),
 		).toBe(true);
+		update.mockClear();
+		data.columns["Build Sessions"].relation.data_source_id = data.sourceId;
+		builds
+			.mockReset()
+			.mockResolvedValueOnce(sessions.slice(0, 1))
+			.mockResolvedValue([]);
+		try {
+			await runActivityRefreshCommand({ live: true });
+			expect(update.mock.calls.map(([patch]) => patch.properties)).toEqual(
+				ids.map(() => ({
+					"Last Build Session Date": { date: { start: "2024-01-02" } },
+				})),
+			);
+		} finally {
+			data.columns["Build Sessions"].relation.data_source_id = data.buildId;
+		}
 	} finally {
 		log.mockRestore();
 	}
@@ -194,6 +262,7 @@ test("linked maintenance only fills explicitly empty dates for both kinds of mat
 			for (const cell of [
 				empty,
 				undefined,
+				{ ...empty, date: "invalid" },
 				{ ...empty, date: {} },
 				{ ...empty, incomplete: true },
 				{ ...empty, id: "other" },
@@ -247,6 +316,7 @@ test("incomplete and future live activity cannot authorize descriptions", async 
 		for (const cell of [
 			{ date: { start: "2026-03-23T17:00:00-07:00" } },
 			{ date: { start: "2026-03-22" }, incomplete: true },
+			{ date: { start: "2026-03-22" } },
 		]) {
 			projects.mockResolvedValue([
 				{
@@ -274,4 +344,39 @@ test("incomplete and future live activity cannot authorize descriptions", async 
 		data.activity = "2024-02-02";
 		log.mockRestore();
 	}
+});
+
+test("an intervening operator correction vetoes the whole identity repair even in the same revision", async () => {
+	const { confirmPage } =
+		await import("../src/notion/portfolio-date-evidence.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const path = (name: string) => ({
+		type: "rich_text",
+		rich_text: [{ plain_text: name }],
+	});
+	const page = {
+		id,
+		url: "",
+		title: "Alpha",
+		lastEditedTime: "2024-02-03T01:00:00Z",
+		properties: { "Local Path": path("alpha.") },
+	};
+	const api = {
+		retrievePageState: async () => ({
+			...page,
+			archived: false,
+			inTrash: false,
+			parentType: "data_source_id",
+			parentDataSourceId: data.sourceId,
+			properties: { "Local Path": path("beta") },
+		}),
+	};
+	await expect(
+		confirmPage(
+			api as unknown as Parameters<typeof confirmPage>[0],
+			page,
+			data.sourceId,
+			["Project Key", "Local Path"],
+		),
+	).rejects.toThrow(/changed/);
 });

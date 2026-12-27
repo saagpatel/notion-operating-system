@@ -1,4 +1,5 @@
 import {
+	confirmPage,
 	sourceDay,
 	destinationDate,
 	verifiedColumn,
@@ -403,6 +404,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
 		if (flags.live) {
 			try {
+				await confirmPage(api, page, source, plan.updatedFields);
 				await api.updatePageProperties({
 					pageId: page.id,
 					properties: plan.properties,
@@ -496,9 +498,11 @@ export function backfillActivity(
 ) {
 	const observed = today < TODAY ? today : TODAY;
 	const lastActive = activityDate(intelligence?.lastActive, observed) ?? "";
-	const anchor = [activityDate(live.lastActive, observed) ?? "", lastActive]
-		.sort()
-		.at(-1);
+	// Earlier runs synthesized Last Active from mtime. Only describe observed work.
+	const anchor =
+		lastActive && (!live.lastActive || live.lastActive <= lastActive)
+			? lastActive
+			: "";
 	return {
 		lastActive,
 		lastMeaningfulWork: anchor ? `Latest recorded activity: ${anchor}.` : "",

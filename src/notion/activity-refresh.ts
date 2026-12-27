@@ -1,4 +1,10 @@
-import { destinationDate, sourceDay } from "./portfolio-date-evidence.js";
+import { normalizedReferenceId } from "./identity-fragment.js";
+import {
+	confirmPage,
+	verifiedColumn,
+	destinationDate,
+	sourceDay,
+} from "./portfolio-date-evidence.js";
 import { markedPayload } from "./property-evidence.js";
 import { activityDate } from "../portfolio-audit/portfolio-truth.js";
 import { losAngelesToday } from "../utils/date.js";
@@ -297,8 +303,19 @@ export async function runActivityRefreshCommand(
 		const currentLastBuildDate = current("Last Build Session Date");
 		const links = page.properties["Build Sessions"];
 		let oversized = false;
+		const relation = projectSchema.properties["Build Sessions"];
+		const target = normalizedReferenceId(config.relatedDataSources.buildLogId);
+		const validLinks =
+			verifiedColumn(
+				projectSchema.properties,
+				"Build Sessions",
+				links,
+				"relation",
+			) &&
+			target &&
+			normalizedReferenceId(relation?.relation?.data_source_id) === target;
 		const nextBuildSessionIds = mergedBuildLinks(
-			links,
+			validLinks ? links : undefined,
 			buildEvidence.buildSessionIds,
 			() => {
 				oversized = true;
@@ -371,6 +388,12 @@ export async function runActivityRefreshCommand(
 		}
 
 		if (live) {
+			await confirmPage(
+				api,
+				page,
+				config.database.dataSourceId,
+				Object.keys(updates),
+			);
 			await api.updatePageProperties({
 				pageId: page.id,
 				properties: updates,

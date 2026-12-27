@@ -484,7 +484,7 @@ test("backdated field plans withhold future activity and its description", async
 	});
 	expect(
 		backfillActivity(current, undefined, "2024-12-01").lastMeaningfulWork,
-	).toContain("2024-12-01");
+	).toBe("");
 	const empty = { lastActive: "", currentState: "" };
 	const later = { ...empty, lastActive: "2024-12-20" };
 	expect(
