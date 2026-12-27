@@ -898,22 +898,20 @@ test("both inventory reads follow a renamed project title", async () => {
 		data.renamedTitle = true;
 		data.source = "generation";
 		data.doc = "README.md";
-		projects
-			.mockReset()
-			.mockResolvedValue([
-				{
-					id,
-					title: "Alpha",
-					url: "",
-					properties: {
-						"Primary Context Doc": {
-							id: "doc",
-							type: "rich_text",
-							rich_text: [],
-						},
+		projects.mockReset().mockResolvedValue([
+			{
+				id,
+				title: "Alpha",
+				url: "",
+				properties: {
+					"Primary Context Doc": {
+						id: "doc",
+						type: "rich_text",
+						rich_text: [],
 					},
 				},
-			]);
+			},
+		]);
 		builds.mockReset().mockResolvedValue([]);
 		update.mockClear();
 		await main(["--live"]);
