@@ -16,7 +16,6 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		sources: new Map<string, unknown>(),
 		moved: false,
 		lifecycle: "both",
-		real: false,
 		rename: false,
 		sourceId: "33333333-3333-4333-8333-333333333333",
 		buildId: "44444444-4444-4444-8444-444444444444",
@@ -243,7 +242,7 @@ vi.mock(
 					parentDataSourceId: source,
 				});
 			}
-			if (data.real) {
+			{
 				const { fetchProjectInventory } =
 					await importOriginal<
 						typeof import("../src/notion/local-portfolio-control-tower-live.js")
@@ -274,7 +273,6 @@ vi.mock(
 					partial,
 				);
 			}
-			return rows;
 		},
 	}),
 );
@@ -557,7 +555,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 						? runActivityRefreshCommand({ live: true })
 						: main(["--live"]);
 				data.missingDoc = dispute === "document";
-				data.real = data.incompleteInventory = dispute === "partial";
+				data.incompleteInventory = dispute === "partial";
 				data.unavailable = dispute === "unavailable";
 				data.changedWorkbook = dispute === "workbook";
 				data.rename = dispute !== "workbook";
@@ -610,11 +608,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 					});
 			}
 	} finally {
-		data.real =
-			data.incompleteInventory =
-			data.unavailable =
-			data.missingDoc =
-				false;
+		data.incompleteInventory = data.unavailable = data.missingDoc = false;
 		data.changedWorkbook = false;
 		data.rename = false;
 		data.source = "legacy";
@@ -759,7 +753,6 @@ test("real inventory retains partial selectors without blocking a different page
 	const session = "22222222-2222-4222-8222-222222222222";
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
-		data.real = true;
 		projects.mockReset().mockResolvedValue([
 			{
 				id: session,
@@ -810,7 +803,6 @@ test("real inventory retains partial selectors without blocking a different page
 				expect(update).toHaveBeenCalledTimes(live && !incomplete ? 1 : 0);
 			}
 	} finally {
-		data.real = false;
 		log.mockRestore();
 	}
 });
@@ -940,7 +932,6 @@ test("both inventory reads follow a renamed project title", async () => {
 	const id = "11111111-1111-4111-8111-111111111111";
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
-		data.real = true;
 		data.renamedTitle = true;
 		data.source = "generation";
 		data.doc = "README.md";
@@ -964,7 +955,6 @@ test("both inventory reads follow a renamed project title", async () => {
 		expect(projects).toHaveBeenCalledTimes(2);
 		expect(update).toHaveBeenCalledTimes(1);
 	} finally {
-		data.real = false;
 		data.renamedTitle = false;
 		data.source = "legacy";
 		data.doc = "";
@@ -982,7 +972,6 @@ test("incomplete workflow evidence blocks an older date in both commands without
 	const eid = "66666666-6666-4666-8666-666666666666";
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
-		data.real = true;
 		projects.mockReset().mockResolvedValue([
 			{
 				id: "77777777-7777-4777-8777-777777777777",
@@ -1060,7 +1049,6 @@ test("incomplete workflow evidence blocks an older date in both commands without
 				}
 	} finally {
 		data.lifecycle = "both";
-		data.real = false;
 		log.mockRestore();
 	}
 });
@@ -1073,7 +1061,6 @@ test("hydrated destinations recheck the full title before writing", async () => 
 		other = "33333333-3333-4333-8333-333333333333";
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
-		data.real = true;
 		for (const refresh of [true, false])
 			for (const drift of [false, true, "throw"]) {
 				data.driftTitle = drift;
@@ -1139,7 +1126,6 @@ test("hydrated destinations recheck the full title before writing", async () => 
 				);
 			}
 	} finally {
-		data.real = false;
 		data.driftTitle = false;
 		log.mockRestore();
 	}
