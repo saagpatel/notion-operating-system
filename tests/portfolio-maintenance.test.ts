@@ -222,6 +222,7 @@ test("joins structured truth to the inventory by path, without a report or synth
 			evidenceConfidence: "Low",
 			needsReview: true,
 		});
+		await writeFile(legacyPath, JSON.stringify({ projects: [first, second] }));
 		const testsDir = join(root, "AB", "tests");
 		await mkdir(testsDir);
 		await writeFile(join(root, "AB", "Cargo.toml"), "[package]");
