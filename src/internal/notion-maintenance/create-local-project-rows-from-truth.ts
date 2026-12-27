@@ -14,6 +14,7 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
+import { normalizedReferenceId } from "../../notion/identity-fragment.js";
 import { normalizeNotionId } from "../../utils/notion-id.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -255,7 +256,8 @@ async function confirmAcknowledgements(
 			typeof receipt.key !== "string" ||
 			typeof receipt.path !== "string" ||
 			!receipt.path ||
-			normalizeNotionId(receipt.id) !== receipt.id
+			typeof receipt.id !== "string" ||
+			normalizedReferenceId(receipt.id) !== receipt.id
 		)
 			throw new AppError("Invalid project acknowledgement: " + file);
 		for (const plan of plans) {
@@ -264,7 +266,10 @@ async function confirmAcknowledgements(
 				receipt.path !== plan.path
 			)
 				continue;
-			if (!plan.existingId || normalizeNotionId(plan.existingId) !== receipt.id)
+			if (
+				!plan.existingId ||
+				normalizedReferenceId(plan.existingId) !== receipt.id
+			)
 				throw new AppError(
 					"Reconcile acknowledged project creation by page ID " +
 						receipt.id +
@@ -464,12 +469,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 						id: string;
 						url: string;
 					};
-					if (typeof createdPage?.id !== "string" || !createdPage.id.trim())
+					if (!normalizedReferenceId(createdPage?.id))
 						throw new Error("Missing created page ID");
 					await appendFile(
 						journal,
 						JSON.stringify({
-							id: normalizeNotionId(createdPage.id),
+							id: normalizedReferenceId(createdPage.id),
 							key: plan.key,
 							path: plan.path,
 						}) + "\n",
