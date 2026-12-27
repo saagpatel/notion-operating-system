@@ -204,6 +204,11 @@ test("generation plans leave missing context and run commands empty until a docu
 				Name: { type: "title", title: [{ plain_text: "Alpha" }] },
 				"Project Key": rich,
 				"Local Path": rich,
+				"Last Active": {
+					type: "date",
+					id: "active",
+					date: { start: "2024-02-01" },
+				},
 				"Primary Context Doc": { ...rich, id: "doc" },
 				"Last Meaningful Work": { ...rich, id: "work" },
 				"Primary Run Command": rich,
@@ -313,30 +318,34 @@ test("incomplete and future live activity cannot authorize descriptions", async 
 	try {
 		data.source = "generation";
 		data.activity = "";
-		for (const cell of [
-			{ date: { start: "2026-03-23T17:00:00-07:00" } },
-			{ date: { start: "2026-03-22" }, incomplete: true },
-			{ date: { start: "2026-03-22" } },
-		]) {
-			projects.mockResolvedValue([
-				{
-					id: "11111111-1111-4111-8111-111111111111",
-					title: "Alpha",
-					url: "",
-					properties: {
-						"Last Active": { type: "date", id: "active", ...cell },
-						"Last Meaningful Work": {
-							id: "work",
-							type: "rich_text",
-							rich_text: [],
+		for (const activity of ["", "2026-03-01"]) {
+			data.activity = activity;
+			for (const cell of [
+				{ date: { start: "2026-03-23T17:00:00-07:00" } },
+				{ date: { start: "2026-02-22" }, incomplete: true },
+				{ date: { start: "2026-02-22", end: "2026-03-22" } },
+				{ date: { start: "2026-03-22" } },
+			]) {
+				projects.mockResolvedValue([
+					{
+						id: "11111111-1111-4111-8111-111111111111",
+						title: "Alpha",
+						url: "",
+						properties: {
+							"Last Active": { type: "date", id: "active", ...cell },
+							"Last Meaningful Work": {
+								id: "work",
+								type: "rich_text",
+								rich_text: [],
+							},
 						},
 					},
-				},
-			]);
-			update.mockClear();
-			builds.mockReset().mockResolvedValue([]);
-			await main(["--live"]);
-			expect(update).not.toHaveBeenCalled();
+				]);
+				update.mockClear();
+				builds.mockReset().mockResolvedValue([]);
+				await main(["--live"]);
+				expect(update).not.toHaveBeenCalled();
+			}
 		}
 	} finally {
 		vi.useRealTimers();
@@ -377,6 +386,38 @@ test("an intervening operator correction vetoes the whole identity repair even i
 			page,
 			data.sourceId,
 			["Project Key", "Local Path"],
+		),
+	).rejects.toThrow(/changed/);
+});
+
+test("confirmation rechecks the date behind a description in the same revision", async () => {
+	const { confirmPage } =
+		await import("../src/notion/portfolio-date-evidence.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const date = (start: string) => ({ type: "date", date: { start } });
+	const page = {
+		id,
+		url: "",
+		title: "Alpha",
+		lastEditedTime: "2024-02-03T01:00:00Z",
+		properties: { "Last Active": date("2024-01-01") },
+	};
+	const api = {
+		retrievePageState: async () => ({
+			...page,
+			archived: false,
+			inTrash: false,
+			parentType: "data_source_id",
+			parentDataSourceId: data.sourceId,
+			properties: { "Last Active": date("2024-02-02") },
+		}),
+	};
+	await expect(
+		confirmPage(
+			api as unknown as Parameters<typeof confirmPage>[0],
+			page,
+			data.sourceId,
+			["Last Meaningful Work"],
 		),
 	).rejects.toThrow(/changed/);
 });

@@ -82,7 +82,13 @@ export async function confirmPage(
 		normalizedReferenceId(now.id) !== normalizedReferenceId(page.id) ||
 		!snapshotRevision(page.lastEditedTime) ||
 		now.lastEditedTime !== page.lastEditedTime ||
-		[...selectors, "Project Key", "Local Path", ...fields].some(
+		[
+			...selectors,
+			"Project Key",
+			"Local Path",
+			...fields,
+			...(fields.includes("Last Meaningful Work") ? ["Last Active"] : []),
+		].some(
 			(name) => !isDeepStrictEqual(page.properties[name], now.properties[name]),
 		)
 	)

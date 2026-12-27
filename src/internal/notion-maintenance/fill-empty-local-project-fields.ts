@@ -269,13 +269,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				: undefined;
 
 		const live = readLiveProjectSnapshot(page);
-		live.lastActive =
-			destinationDate(
-				schema.properties,
-				"Last Active",
-				page.properties["Last Active"],
-				at,
-			) ?? "";
+		const activityCell = destinationDate(
+			schema.properties,
+			"Last Active",
+			page.properties["Last Active"],
+			at,
+		);
+		live.lastActive = activityCell ?? "";
 		const project = toIntelligenceProjectRecord(page);
 		const summary = buildExternalSignalSummary({
 			project,
@@ -332,6 +332,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					recommendation,
 					summary,
 					buildProperties,
+					activityCell !== undefined,
 				)
 			: linkedBuildPlan(page, buildProperties);
 		if (!plan) {
@@ -404,6 +405,30 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
 		if (flags.live) {
 			try {
+				if (
+					"Project Key" in plan.properties ||
+					"Local Path" in plan.properties
+				) {
+					const fresh = await fetchProjectInventory(
+						sdk,
+						source,
+						"Name",
+						schema,
+						true,
+					);
+					if (
+						!stillOwnsIdentity(
+							page.id,
+							intelligence,
+							fresh,
+							intelligenceProjects,
+							lookupTruth,
+						)
+					)
+						throw new Error(
+							"Project ownership changed before repair. Refresh the inventory.",
+						);
+				}
 				await confirmPage(api, page, source, plan.updatedFields);
 				await api.updatePageProperties({
 					pageId: page.id,
@@ -450,6 +475,24 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	console.log(JSON.stringify(output, null, 2));
 }
 
+export function stillOwnsIdentity(
+	id: string,
+	expected: ProjectIntelligenceRow | undefined,
+	pages: DataSourcePageRef[],
+	projects: ProjectIntelligenceRow[],
+	lookup: Parameters<typeof joinIntelligencePages>[2],
+) {
+	const current = joinIntelligencePages(pages, projects, lookup);
+	const owners = pages.flatMap((page, i) =>
+		page.id === id ? [current[i]] : [],
+	);
+	return (
+		!!expected &&
+		owners.length === 1 &&
+		owners[0]?.state === "matched" &&
+		owners[0].row === expected
+	);
+}
 // Each page carries the property types returned by the data source.
 export function identityBackfill(
 	page: DataSourcePageRef,
@@ -495,12 +538,15 @@ export function backfillActivity(
 	intelligence:
 		Pick<ProjectIntelligenceRow, "lastActive" | "currentState"> | undefined,
 	today: string,
+	comparable = true,
 ) {
 	const observed = today < TODAY ? today : TODAY;
 	const lastActive = activityDate(intelligence?.lastActive, observed) ?? "";
 	// Earlier runs synthesized Last Active from mtime. Only describe observed work.
 	const anchor =
-		lastActive && (!live.lastActive || live.lastActive <= lastActive)
+		comparable &&
+		lastActive &&
+		(!live.lastActive || live.lastActive <= lastActive)
 			? lastActive
 			: "";
 	return {
@@ -615,10 +661,11 @@ function buildFieldPlan(
 	recommendation: ProjectRecommendation,
 	summary: ExternalSignalSummary,
 	buildProperties: Record<string, unknown>,
+	comparable: boolean,
 ): FieldPlan | null {
 	const properties: Record<string, unknown> = {};
 	const updatedFields: string[] = [];
-	const activity = backfillActivity(live, intelligence, today);
+	const activity = backfillActivity(live, intelligence, today, comparable);
 
 	// Display-only heuristics must not become persistent facts.
 	if (intelligence) {

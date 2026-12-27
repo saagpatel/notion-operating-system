@@ -409,6 +409,29 @@ test("backfill binds the key and path together and refuses unreadable selectors"
 			target,
 		),
 	).toEqual({});
+	const { stillOwnsIdentity } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const truth = indexTruthProjects({
+		projects: [project("a", "old", "Alpha")],
+	});
+	const row = {
+		projectName: "Alpha",
+		projectKey: "a",
+		relativePath: "old",
+		truthState: "matched",
+	} as Parameters<typeof stillOwnsIdentity>[3][number];
+	expect(stillOwnsIdentity(before.id, row, [before], [row], truth.lookup)).toBe(
+		true,
+	);
+	expect(
+		stillOwnsIdentity(
+			before.id,
+			row,
+			[before, page("competitor", "Beta", "old", "a")],
+			[row],
+			truth.lookup,
+		),
+	).toBe(false);
 	const keyless = identityBackfill(before, {
 		projectKey: "",
 		relativePath: "old",
