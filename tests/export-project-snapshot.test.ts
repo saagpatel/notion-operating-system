@@ -541,6 +541,7 @@ test("snapshot attention requires a unique exact title on both sides", async () 
 		[" Whitespace ", "active-product"],
 		["Twin", "parked"],
 		["Padded", "parked"],
+		["Blank", "  "],
 		[" Unique ", "parked"],
 		["Control", "active-product"],
 	];
@@ -561,11 +562,12 @@ test("snapshot attention requires a unique exact title on both sides", async () 
 				"Twin",
 				"Padded",
 				" Padded ",
+				"Blank",
 				"Unique",
 				"Control",
 			].map((title, i) => ({
 				title,
-				id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee" + i,
+				id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee" + i.toString(16),
 				url: "https://notion.so/example",
 				properties: {},
 			}));
