@@ -64,6 +64,7 @@ test("only exact paths with corroborating names supply registry fields", async (
 			contextQuality: "standard",
 			status: "active",
 			notes: "note",
+			verifiedStack: [],
 		});
 		expect(
 			bind([...owners, project("one", "different")])(owners[0]!),
@@ -168,5 +169,27 @@ test("a symlink followed by a parent segment never selects a default generation"
 	} finally {
 		vi.unstubAllEnvs();
 		await rm(home, { recursive: true, force: true });
+	}
+});
+test("structured stacks follow exact owners across namesakes and never cross paths", async () => {
+	const owners = [
+		project("one", "Same"),
+		project("two", "Same"),
+		project("three", "Other"),
+	];
+	const rows = owners
+		.slice(0, 2)
+		.map((p, i) => ({
+			...row(p.relativePath, p.projectName),
+			derived: { stack: [i ? "Rust" : "Swift"] },
+		}));
+	for (const order of [rows, [...rows].reverse()]) {
+		read.mockResolvedValue(generation(order));
+		const lookup = (await loadRegistry(root))(owners);
+		expect(owners.map((p) => lookup(p)?.verifiedStack)).toEqual([
+			["Swift"],
+			["Rust"],
+			undefined,
+		]);
 	}
 });

@@ -13,6 +13,7 @@ const { update, summary, pages, evidence } = vi.hoisted(() => ({
 			primaryTool: string;
 			canonicalCategory?: string;
 			stack?: string;
+			verifiedStack?: string[];
 		}[],
 		primaryTool: "",
 		contextQuality: "",
@@ -868,7 +869,10 @@ test("omit unsupported Stack from plans and patches even with legacy hints", asy
 				},
 			];
 			pages.mockReturnValue([
-				rows[0],
+				{
+					...rows[0],
+					properties: { Stack: { type: "rich_text", rich_text: [] } },
+				},
 				{ ...rows[1], title: "da-scaffold" },
 				{
 					...rows[2],
@@ -901,7 +905,10 @@ test("omit unsupported Category from plans and patches even with legacy hints", 
 				},
 			];
 			pages.mockReturnValue([
-				rows[0],
+				{
+					...rows[0],
+					properties: { Category: { type: "select", select: null } },
+				},
 				{ ...rows[1], title: "da-scaffold" },
 				{
 					...rows[2],
@@ -922,6 +929,72 @@ test("omit unsupported Category from plans and patches even with legacy hints", 
 			for (const [patch] of update.mock.calls)
 				expect(patch.properties).not.toHaveProperty("Category");
 		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("only complete structured Stack evidence fills confirmed empty text", async () => {
+	const empty = { type: "rich_text", rich_text: [] };
+	async function check(
+		verifiedStack: string[],
+		cell: unknown,
+		expected?: string,
+	) {
+		evidence.projects = [
+			{
+				projectName: "Project 1",
+				relativePath: "One",
+				primaryTool: "codex",
+				stack: "legacy",
+				verifiedStack,
+			},
+		];
+		pages.mockReturnValue([
+			{
+				...rows[0],
+				properties: { Stack: cell, Category: { type: "select", select: null } },
+			},
+		]);
+		update
+			.mockReset()
+			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+		const count = expected ? 1 : undefined;
+		expect((await run(false)).result.fieldCounts.Stack).toBe(count);
+		expect(update).not.toHaveBeenCalled();
+		expect((await run(true)).result.fieldCounts.Stack).toBe(count);
+		expect(update).toHaveBeenCalledTimes(1);
+		const props = update.mock.calls[0]![0].properties;
+		expect(props).not.toHaveProperty("Category");
+		if (expected)
+			expect(props.Stack).toEqual({
+				rich_text: [{ type: "text", text: { content: expected } }],
+			});
+		else expect(props).not.toHaveProperty("Stack");
+	}
+	try {
+		await check(["C++", "Node.js"], empty, "C++, Node.js");
+		await check(["x".repeat(2000)], empty, "x".repeat(2000));
+		for (const bad of [
+			[],
+			["Unknown"],
+			["Rust", "UNKNOWN"],
+			[" "],
+			["x".repeat(2001)],
+			["a\nb"],
+			["\ud800"],
+		])
+			await check(bad, empty);
+		for (const cell of [
+			undefined,
+			{},
+			{ ...empty, type: "title" },
+			{ ...empty, has_more: true },
+			{ ...empty, incomplete: true },
+			{ ...empty, select: null },
+			{ ...empty, rich_text: [{ plain_text: "existing" }] },
+			{ ...empty, rich_text: [{ plain_text: "" }] },
+		])
+			await check(["Rust"], cell);
 	} finally {
 		evidence.projects = [];
 	}

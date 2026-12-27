@@ -74,6 +74,7 @@ export async function loadRegistry(projectsRoot: string) {
 			}
 			return {
 				...row.registry,
+				verifiedStack: row.derived.stack,
 				tool: row.registry.tool === "unknown" ? "" : row.registry.tool,
 			};
 		};
