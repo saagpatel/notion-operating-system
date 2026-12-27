@@ -188,10 +188,12 @@ export async function fetchAllPages(
 		const ids = new Set<string>();
 		for (const { id } of Object.values(schema.properties)) {
 			if (id === undefined) continue;
+			const decoded =
+				typeof id === "string" ? decodeURIComponent(propertyKey(id)) : "";
 			if (
 				typeof id !== "string" ||
-				!id.trim() ||
-				id.trim() !== id ||
+				!decoded.trim() ||
+				decoded.trim() !== decoded ||
 				ids.has(propertyKey(id)!)
 			)
 				throw new Error("Invalid or duplicate project schema property ID");
@@ -884,7 +886,7 @@ function selectorEvidence(
 	return [
 		inlineSelector(page, name),
 		cell?.type,
-		cell?.id,
+		propertyKey(cell?.id),
 		cell?.has_more,
 		Array.isArray(cell?.rich_text)
 			? cell.rich_text.map(
@@ -924,7 +926,7 @@ function titleEvidence(input: unknown) {
 		throw new Error("Inconsistent project title reference target");
 	}
 	return [
-		cell.id,
+		propertyKey(cell.id),
 		cell.has_more,
 		cell.title.map((item) => [
 			item.type ?? "text",
