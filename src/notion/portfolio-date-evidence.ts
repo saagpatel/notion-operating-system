@@ -9,7 +9,11 @@ import {
 	activityDate,
 	inlineSelector,
 } from "../portfolio-audit/portfolio-truth.js";
-import { markedPayload, propertyKey } from "./property-evidence.js";
+import {
+	incompleteEnvelope,
+	markedPayload,
+	propertyKey,
+} from "./property-evidence.js";
 import type { NotionPageProperty } from "./local-portfolio-control-tower-live.js";
 
 type Columns = Record<
@@ -92,6 +96,8 @@ export async function confirmPage(
 			? await api.retrieveFullTitle(page.id, title.id)
 			: undefined;
 	const now = await api.retrievePageState(page.id);
+	if (incompleteEnvelope(now))
+		throw new DestinationConflict("Incomplete destination");
 	const refreshed = titles(now.properties);
 	const required = [
 		...fields,
