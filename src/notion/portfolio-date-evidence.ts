@@ -131,7 +131,7 @@ export async function confirmPage(
 		const id = propertyKey(columns[name]?.id);
 		return (
 			!!id &&
-			!ambiguousInventoryId(page, id, source) &&
+			!ambiguousInventoryId(page, id, source, name, columns[name]?.type) &&
 			[columns, page.properties, now.properties].every((properties) =>
 				Object.entries(properties).every(
 					([other, value]) =>

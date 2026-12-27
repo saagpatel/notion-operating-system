@@ -134,17 +134,25 @@ export function projectParent(value: unknown, source: string) {
 
 const conflictingIds = new WeakMap<
 	DataSourcePageRef,
-	{ source: string; blocked: Set<string> }
+	{
+		source: string;
+		blocked: Set<string>;
+		bindings: Map<string, { name: string; type: string }>;
+	}
 >();
 export function ambiguousInventoryId(
 	page: DataSourcePageRef,
 	key: string,
 	source: string,
+	name: string,
+	type: unknown,
 ) {
 	const proof = conflictingIds.get(page);
 	return (
 		!proof ||
 		proof.source !== normalizedReferenceId(source) ||
+		proof.bindings.get(key)?.name !== name ||
+		proof.bindings.get(key)?.type !== type ||
 		proof.blocked.has(key)
 	);
 }
@@ -263,6 +271,14 @@ export async function fetchAllPages(
 				});
 	// Preserve conflicting IDs across both scans and hydration before partial
 	// selector normalization can erase an original claim.
+	const bindings = new Map<string, { name: string; type: string }>();
+	if (options.exactProjectIdentity)
+		for (const [name, column] of Object.entries(schema?.properties ?? {})) {
+			const id = propertyKey(column.id);
+			if (id && typeof column.type === "string" && !markedPayload(column))
+				bindings.set(id, { name, type: column.type });
+		}
+	const values = new Map<string, Map<string, unknown>>();
 	const conflicts = new Map<string, Set<string>>();
 	const owners = new Map<string, Map<string, string>>();
 	const identities = new Map<string, Map<string, string>>();
@@ -276,6 +292,8 @@ export async function fetchAllPages(
 		owners.set(id, seen);
 		const named = identities.get(id) ?? new Map<string, string>();
 		identities.set(id, named);
+		const observed = values.get(id) ?? new Map<string, unknown>();
+		values.set(id, observed);
 		const blocked = conflicts.get(id) ?? new Set<string>();
 		conflicts.set(id, blocked);
 		// Evidence must agree with the schema even if a different ID or
@@ -289,6 +307,16 @@ export async function fetchAllPages(
 				(propertyKey(cell?.id) !== expected || cell?.type !== column.type)
 			)
 				blocked.add(expected);
+			if (expected && cell && name !== titlePropertyName) {
+				const payload = { ...cell, id: propertyKey(cell.id) };
+				if (
+					observed.has(name) &&
+					!isDeepStrictEqual(observed.get(name), payload)
+				)
+					blocked.add(expected);
+				else if (!observed.has(name))
+					observed.set(name, structuredClone(payload));
+			}
 		}
 		for (const [name, value] of Object.entries(cells ?? {})) {
 			const key = propertyKey((value as { id?: unknown } | null)?.id);
@@ -642,6 +670,7 @@ export async function fetchAllPages(
 			for (const [index, page] of pages.entries()) {
 				const blocked = conflicts.get(normalizedReferenceId(page.id) ?? "");
 				conflictingIds.set(page, {
+					bindings,
 					blocked: blocked ?? new Set<string>(),
 					source: normalizedReferenceId(dataSourceId)!,
 				});
