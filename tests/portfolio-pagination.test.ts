@@ -2050,6 +2050,192 @@ test("conflicting title declarations stop enumeration before a query", async () 
 	).rejects.toThrow(/project schema/);
 	expect(request).not.toHaveBeenCalled();
 });
+test("confirmation checks both hydrated content and visible preview", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const { confirmPage, DestinationConflict } =
+		await import("../src/notion/portfolio-date-evidence.js");
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	const id = "1".repeat(32),
+		lastEditedTime = "2026-01-01T00:00:00Z",
+		field = "Last Build Session Date";
+	const icon = (id: string, url: string) => ({
+		plain_text: "Alpha",
+		type: "mention",
+		mention: { type: "custom_emoji", custom_emoji: { id, url } },
+	});
+	const properties = {
+		Name: {
+			id: "title",
+			type: "title",
+			has_more: true,
+			title: [icon(id, "https://example.invalid/one")],
+		},
+		[field]: { type: "date", id: "date", date: null },
+	};
+	const page = {
+		id,
+		properties,
+		parent: { data_source_id: projectSchema.id },
+		archived: false,
+		last_edited_time: lastEditedTime,
+	};
+	const current = {
+		id,
+		properties,
+		parentType: "data_source_id",
+		parentDataSourceId: projectSchema.id,
+		archived: false,
+		lastEditedTime,
+	};
+	const read = vi.fn().mockResolvedValue(current);
+	const full = vi
+		.fn()
+		.mockResolvedValue([...properties.Name.title, { plain_text: " beta" }]);
+	const query = vi
+		.fn()
+		.mockResolvedValue({ results: [page], has_more: false, next_cursor: null });
+	Object.assign(client, {
+		queryDataSourcePages: query,
+		retrieveFullTitle: full,
+		retrievePageState: read,
+	});
+	const schema = { ...projectSchema, properties };
+	const scan = () =>
+		fetchProjectInventory(client, projectSchema.id, "Name", schema, true);
+	query.mockResolvedValueOnce({
+		results: [
+			{
+				...page,
+				properties: {
+					...properties,
+					Name: {
+						...properties.Name,
+						has_more: false,
+						request_status: { type: "incomplete" },
+					},
+				},
+			},
+		],
+		has_more: false,
+		next_cursor: null,
+	});
+	await expect(scan()).rejects.toThrow(/inline project title/);
+	const [row] = await scan();
+	const confirm = () =>
+		confirmPage(client, row!, projectSchema.id, [field], properties);
+	await expect(confirm()).resolves.toBeUndefined();
+	for (const next of [id, "2".repeat(32)]) {
+		const rotated = icon(next, "https://example.invalid/two");
+		read.mockResolvedValueOnce({
+			...current,
+			properties: {
+				...properties,
+				Name: { ...properties.Name, title: [rotated] },
+			},
+		});
+		if (next === id) await expect(confirm()).resolves.toBeUndefined();
+		else await expect(confirm()).rejects.toThrow(DestinationConflict);
+	}
+	full.mockResolvedValueOnce([
+		...properties.Name.title,
+		{ plain_text: " gamma" },
+	]);
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
+	read.mockResolvedValueOnce({
+		...current,
+		properties: {
+			...properties,
+			Name: { ...properties.Name, title: [{ plain_text: "Other" }] },
+		},
+	});
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
+	for (const conflicting of ["title", "date"]) {
+		read.mockResolvedValueOnce({
+			...current,
+			properties: {
+				...properties,
+				Other: { id: conflicting, type: "number", number: 1 },
+			},
+		});
+		await expect(confirm()).rejects.toThrow(DestinationConflict);
+	}
+	read.mockResolvedValueOnce({
+		...current,
+		properties: { ...properties, Name: { ...properties.Name, rich_text: [] } },
+	});
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
+	read.mockResolvedValueOnce({ ...current, incomplete: true });
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
+
+	const parent = { type: "data_source_id", data_source_id: projectSchema.id };
+	read.mockResolvedValueOnce({
+		...current,
+		rawParent: { ...parent, page_id: id },
+	});
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
+	const { [field]: date, ...others } = properties;
+	read.mockResolvedValueOnce({
+		...current,
+		properties: { ...others, Other: date },
+	});
+	const [moved] = await scan();
+	await expect(
+		confirmPage(client, moved!, projectSchema.id, [field], properties),
+	).rejects.toThrow(DestinationConflict);
+	query.mockResolvedValueOnce({
+		results: [
+			{
+				...page,
+				properties: { ...properties, [field]: { ...date, id: "old" } },
+			},
+		],
+		has_more: false,
+		next_cursor: null,
+	});
+	const [replaced] = await scan();
+	await expect(
+		confirmPage(client, replaced!, projectSchema.id, [field], properties),
+	).rejects.toThrow(DestinationConflict);
+	read.mockResolvedValueOnce({
+		...current,
+		properties: {
+			...properties,
+			[field]: { ...date, date: { start: "2025-12-01", end: null } },
+		},
+	});
+	const [populated] = await scan();
+	await expect(
+		confirmPage(client, populated!, projectSchema.id, [field], properties),
+	).rejects.toThrow(DestinationConflict);
+	const [replacement] = await fetchProjectInventory(
+		client,
+		projectSchema.id,
+		"Name",
+		{
+			...schema,
+			properties: { ...properties, [field]: { ...date, id: "previous" } },
+		},
+		true,
+	);
+	await expect(
+		confirmPage(client, replacement!, projectSchema.id, [field], properties),
+	).rejects.toThrow(DestinationConflict);
+	Reflect.deleteProperty(client, "retrievePageState");
+	const raw = { ...page, parent, url: "" };
+	const http = { requestJson: vi.fn().mockResolvedValue(raw) };
+	Object.assign(client, { http });
+	await expect(confirm()).resolves.toBeUndefined();
+	http.requestJson.mockResolvedValueOnce({ ...raw, incomplete: true });
+	await expect(confirm()).rejects.toThrow(/Incomplete project page/);
+	http.requestJson.mockResolvedValueOnce({
+		...raw,
+		parent: { ...parent, page_id: id },
+	});
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
+});
 test("marked schema cannot prove absent project selectors", async () => {
 	const request = vi.fn();
 	for (const status of [
@@ -2068,4 +2254,70 @@ test("marked schema cannot prove absent project selectors", async () => {
 		).rejects.toThrow(/schema/);
 	}
 	expect(request).not.toHaveBeenCalled();
+});
+test("normalizing a partial selector never clears an ambiguous date ID", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const { confirmPage, DestinationConflict } =
+		await import("../src/notion/portfolio-date-evidence.js");
+	const id = "1".repeat(32),
+		lastEditedTime = "2026-01-01T00:00:00Z",
+		field = "Last Build Session Date";
+	const properties = {
+		Name: { id: "title", type: "title", title: [{ plain_text: "Alpha" }] },
+		[field]: { type: "date", id: "date", date: null },
+		"Project Key": { type: "rich_text", id: "key", rich_text: [] },
+	};
+	const schema = { ...projectSchema, properties };
+	for (const alias of ["date", "%64ate", "unrelated"]) {
+		const page = {
+			id,
+			parent: { data_source_id: projectSchema.id },
+			archived: false,
+			last_edited_time: lastEditedTime,
+			properties: {
+				...properties,
+				"Project Key": { ...properties["Project Key"], id: alias },
+			},
+		};
+		const client = Object.create(
+			DirectNotionClient.prototype,
+		) as DirectNotionClient;
+		Object.assign(client, {
+			queryDataSourcePages: async () => ({
+				results: [page],
+				has_more: false,
+				next_cursor: null,
+			}),
+			retrievePageState: async () => ({
+				id,
+				title: "Alpha",
+				properties,
+				parentType: "data_source_id",
+				parentDataSourceId: projectSchema.id,
+				archived: false,
+				lastEditedTime,
+			}),
+		});
+		const [row] = await fetchProjectInventory(
+			client,
+			projectSchema.id,
+			"Name",
+			schema,
+			true,
+		);
+		expect(row?.properties["Project Key"]?.type).toBe("missing");
+		await expect(
+			confirmPage(client, { ...row! }, projectSchema.id, [field], properties),
+		).rejects.toThrow(DestinationConflict);
+		const result = confirmPage(
+			client,
+			row!,
+			projectSchema.id,
+			[field],
+			properties,
+		);
+		if (alias === "unrelated") await expect(result).resolves.toBeUndefined();
+		else await expect(result).rejects.toThrow(DestinationConflict);
+	}
 });

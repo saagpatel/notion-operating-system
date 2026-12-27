@@ -66,7 +66,7 @@ test("checks target presence, ownership, revision and description dependencies s
 		parentDataSourceId: data.sourceId,
 	};
 	const fields = ["Last Meaningful Work"];
-	function check(
+	async function check(
 		before: Parameters<typeof confirmPage>[1],
 		after:
 			| typeof now
@@ -76,6 +76,30 @@ test("checks target presence, ownership, revision and description dependencies s
 		targets = fields,
 	) {
 		const api = { retrievePageState: async () => after };
+		const { fetchProjectInventory } =
+			await import("../src/notion/local-portfolio-control-tower-live.js");
+		{
+			const raw = {
+				...before,
+				archived: false,
+				last_edited_time: before.lastEditedTime,
+				parent: { data_source_id: data.sourceId },
+			};
+			const [issued] = await fetchProjectInventory(
+				{
+					request: async () => ({
+						results: [raw],
+						has_more: false,
+						next_cursor: null,
+					}),
+				} as never,
+				data.sourceId,
+				"Name",
+				{ id: data.sourceId, properties: page.properties },
+				true,
+			);
+			before = issued!;
+		}
 		return confirmPage(
 			api as unknown as Parameters<typeof confirmPage>[0],
 			before,
@@ -85,6 +109,19 @@ test("checks target presence, ownership, revision and description dependencies s
 		);
 	}
 	await expect(check(page, now)).resolves.toBeUndefined();
+	for (const key of ["archived", "inTrash"]) {
+		const single = { ...now };
+		Reflect.deleteProperty(single, key);
+		await expect(check(page, single)).resolves.toBeUndefined();
+		Reflect.deleteProperty(single, key === "archived" ? "inTrash" : "archived");
+		await expect(check(page, single)).rejects.toThrow(/changed/);
+	}
+	await expect(
+		check(page, {
+			...now,
+			properties: { ...page.properties, Name: { ...title, rich_text: [] } },
+		}),
+	).rejects.toThrow(/changed/);
 	const noEnd = {
 		...page.properties,
 		"Last Active": { ...props["Last Active"], date: { start: "2024-01-01" } },
@@ -110,9 +147,9 @@ test("checks target presence, ownership, revision and description dependencies s
 	await expect(
 		check({ ...page, properties: partial }, { ...now, properties: partial }),
 	).rejects.toThrow(/changed/);
-	await expect(
-		check({ ...page, properties: props }, { ...now, properties: props }),
-	).rejects.toThrow(/changed/);
+	await expect(check(page, { ...now, properties: props })).rejects.toThrow(
+		/changed/,
+	);
 	for (const delta of [
 		{ parentDataSourceId: id },
 		{ parentType: "page_id" },
@@ -128,15 +165,15 @@ test("checks target presence, ownership, revision and description dependencies s
 		{ ...title, title: [{ plain_text: "Other" }] },
 	]) {
 		const properties = { ...props, Name: bad };
-		await expect(
-			check({ ...page, properties }, { ...now, properties }),
-		).rejects.toThrow(/changed/);
+		await expect(check(page, { ...now, properties })).rejects.toThrow(
+			/changed/,
+		);
 	}
 
 	await expect(
 		check(page, { ...now, lastEditedTime: "2024-02-03T01:00:01Z" }),
 	).rejects.toThrow(/changed/);
-	await expect(check({ ...page, properties: props }, now)).rejects.toThrow(
+	await expect(check(page, { ...now, properties: props })).rejects.toThrow(
 		/changed/,
 	);
 	await expect(check(page, now, ["Missing"])).rejects.toThrow(/changed/);

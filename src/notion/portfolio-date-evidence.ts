@@ -1,3 +1,11 @@
+import { activeSource } from "./build-source-list.js";
+import {
+	selectorEvidence,
+	ambiguousInventoryId,
+	sameTitleEvidence,
+	hydrationPreview,
+	projectParent,
+} from "./local-portfolio-control-tower-live.js";
 import { isDeepStrictEqual } from "node:util";
 import { snapshotRevision } from "./snapshot-revision.js";
 import { normalizedReferenceId, validReference } from "./identity-fragment.js";
@@ -7,7 +15,11 @@ import {
 	activityDate,
 	inlineSelector,
 } from "../portfolio-audit/portfolio-truth.js";
-import { markedPayload, propertyKey } from "./property-evidence.js";
+import {
+	incompleteEnvelope,
+	markedPayload,
+	propertyKey,
+} from "./property-evidence.js";
 import type { NotionPageProperty } from "./local-portfolio-control-tower-live.js";
 
 type Columns = Record<
@@ -67,6 +79,7 @@ export function sourceDay(cell: NotionPageProperty | undefined, at: string) {
 }
 
 // Notion offers no conditional page update. Narrow the race and surface conflicts.
+export class DestinationConflict extends Error {}
 export async function confirmPage(
 	api: DirectNotionClient,
 	page: DataSourcePageRef,
@@ -74,15 +87,24 @@ export async function confirmPage(
 	fields: string[],
 	columns: Columns,
 ) {
-	const now = await api.retrievePageState(page.id);
 	const titles = (properties: Record<string, unknown>) =>
 		Object.keys(properties).filter(
 			(k) => (properties[k] as { type?: unknown } | null)?.type === "title",
 		);
 	const selectors = titles(page.properties);
-	const refreshed = titles(now.properties);
+
 	const key = selectors[0];
 	const title = key ? page.properties[key] : undefined;
+	const preview = hydrationPreview(page);
+	const hydrated = preview !== undefined;
+	const full =
+		hydrated && title?.id
+			? await api.retrieveFullTitle(page.id, title.id)
+			: undefined;
+	const now = await api.retrievePageState(page.id);
+	if (incompleteEnvelope(now))
+		throw new DestinationConflict("Incomplete destination");
+	const refreshed = titles(now.properties);
 	const required = [
 		...fields,
 		...(fields.includes("Last Meaningful Work") ? ["Last Active"] : []),
@@ -106,6 +128,20 @@ export async function confirmPage(
 				!inlineSelector(page, name).complete
 			);
 		});
+	const unique = (name: string) => {
+		const id = propertyKey(columns[name]?.id);
+		return (
+			!!id &&
+			!ambiguousInventoryId(page, id, source, name, columns[name]?.type) &&
+			[columns, page.properties, now.properties].every((properties) =>
+				Object.entries(properties).every(
+					([other, value]) =>
+						other === name ||
+						propertyKey((value as { id?: unknown } | null)?.id) !== id,
+				),
+			)
+		);
+	};
 	const present = (name: string) => {
 		const cell = page.properties[name];
 		if (
@@ -154,38 +190,64 @@ export async function confirmPage(
 		!key ||
 		refreshed[0] !== key ||
 		!title ||
+		!unique(key) ||
+		required.some((name) => !unique(name)) ||
+		(identity &&
+			["Local Path", "Project Key"].some(
+				(name) => Object.hasOwn(columns, name) && !unique(name),
+			)) ||
 		!verifiedColumn(columns, key, title, "title") ||
 		markedPayload(title) ||
 		(title.has_more !== undefined && title.has_more !== false) ||
 		!Array.isArray(title.title) ||
 		!title.title.length ||
-		title.title.length >= 25 ||
+		(hydrated
+			? !sameTitleEvidence(title, { ...title, title: full }) ||
+				!sameTitleEvidence(preview, now.properties[key])
+			: title.title.length >= 25 ||
+				now.title !== page.title ||
+				!sameTitleEvidence(title, now.properties[key])) ||
 		title.title.some((fragment) => !validReference(fragment)) ||
 		!page.title.trim() ||
 		title.title.map((fragment) => fragment.plain_text).join("") !==
 			page.title ||
-		now.title !== page.title ||
 		!fields.length ||
 		required.some((name) => !present(name)) ||
 		!normalizedReferenceId(source) ||
 		normalizedReferenceId(now.parentDataSourceId) !==
 			normalizedReferenceId(source) ||
 		now.parentType !== "data_source_id" ||
-		now.inTrash !== false ||
-		now.archived !== false ||
+		(now.rawParent !== undefined && !projectParent(now.rawParent, source)) ||
+		!activeSource(now.archived, now.inTrash) ||
 		!normalizedReferenceId(page.id) ||
 		normalizedReferenceId(now.id) !== normalizedReferenceId(page.id) ||
 		!snapshotRevision(page.lastEditedTime) ||
 		now.lastEditedTime !== page.lastEditedTime ||
-		[
-			...selectors,
-			...(identity ? ["Project Key", "Local Path"] : []),
-			...required,
-		].some(
-			(name) => !isDeepStrictEqual(page.properties[name], now.properties[name]),
-		)
+		(identity &&
+			(["Project Key", "Local Path"] as const).some(
+				(name) =>
+					!isDeepStrictEqual(
+						selectorEvidence(page, name),
+						selectorEvidence(
+							{ properties: now.properties as DataSourcePageRef["properties"] },
+							name,
+						),
+					),
+			)) ||
+		required.some((name) => {
+			const original = page.properties[name],
+				current = now.properties[name] as NotionPageProperty | undefined;
+			return (
+				!current ||
+				!original ||
+				!isDeepStrictEqual(
+					{ ...original, id: propertyKey(original.id) },
+					{ ...current, id: propertyKey(current.id) },
+				)
+			);
+		})
 	)
-		throw new Error(
+		throw new DestinationConflict(
 			"Project changed or could not be verified before update. Refresh the inventory.",
 		);
 }

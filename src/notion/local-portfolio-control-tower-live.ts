@@ -117,7 +117,7 @@ export async function ensureLocalPortfolioControlTowerSchema(
 	});
 }
 
-function projectParent(value: unknown, source: string) {
+export function projectParent(value: unknown, source: string) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const parent = value as Record<string, unknown>;
 	return (
@@ -155,6 +155,10 @@ export function ambiguousInventoryId(
 		proof.bindings.get(key)?.type !== type ||
 		proof.blocked.has(key)
 	);
+}
+const hydrationPreviews = new WeakMap<DataSourcePageRef, unknown>();
+export function hydrationPreview(page: DataSourcePageRef) {
+	return structuredClone(hydrationPreviews.get(page));
 }
 const pendingTitles = new WeakMap<
 	DataSourcePageRef,
@@ -479,6 +483,8 @@ export async function fetchAllPages(
 					: undefined;
 				let verified: unknown;
 				let hydratedCell = false;
+				const originalTitle = title;
+				if (options.exactProjectIdentity) trackIds(page.id, page.properties);
 
 				if (options.exactProjectIdentity) trackIds(page.id, page.properties);
 
@@ -618,6 +624,10 @@ export async function fetchAllPages(
 				});
 				if (options.exactProjectIdentity && title && hydratedCell) {
 					completed.set(pages.length - 1, title);
+					hydrationPreviews.set(
+						pages[pages.length - 1]!,
+						structuredClone(originalTitle),
+					);
 				}
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [
@@ -1005,6 +1015,13 @@ export function selectorEvidence(
 	];
 }
 
+export function sameTitleEvidence(before: unknown, after: unknown) {
+	try {
+		return isDeepStrictEqual(titleEvidence(before), titleEvidence(after));
+	} catch {
+		return false;
+	}
+}
 function titleEvidence(input: unknown) {
 	const cell = input as NotionPageProperty | undefined;
 	if (
