@@ -226,6 +226,11 @@ declare const Temporal: {
 	};
 	Instant: { from(value: string): { epochMilliseconds: number } };
 };
+export function zonedMilliseconds(value: string, zone: string) {
+	return Temporal.PlainDateTime.from(value).toZonedDateTime(zone, {
+		disambiguation: "reject",
+	}).epochMilliseconds;
+}
 function validDate(date: NonNullable<IdentityFragment["mention"]>["date"]) {
 	if (!date) return false;
 	const zone = date.time_zone;
@@ -256,9 +261,7 @@ function validDate(date: NonNullable<IdentityFragment["mention"]>["date"]) {
 		try {
 			return zone == null
 				? Temporal.Instant.from(value).epochMilliseconds
-				: Temporal.PlainDateTime.from(value).toZonedDateTime(zone, {
-						disambiguation: "reject",
-					}).epochMilliseconds;
+				: zonedMilliseconds(value, zone);
 		} catch {
 			return NaN;
 		}

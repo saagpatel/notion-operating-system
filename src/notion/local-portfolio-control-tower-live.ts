@@ -15,6 +15,7 @@ import {
 } from "../portfolio-audit/portfolio-truth.js";
 import {
 	type IdentityFragment,
+	zonedMilliseconds,
 	validReference,
 	dateTarget,
 	normalizedReferenceId,
@@ -47,7 +48,17 @@ function validSnapshotDate(date: NotionPageProperty["date"]) {
 	}
 	function valid(value: unknown) {
 		if (typeof value !== "string") return false;
-		if (zone != null) return snapshotRevision(value + "Z");
+		if (zone != null) {
+			if (typeof zone !== "string" || !snapshotRevision(value + "Z"))
+				return false;
+			try {
+				return Number.isFinite(
+					zonedMilliseconds(value.replace(/\.\d+/, ""), zone),
+				);
+			} catch {
+				return false;
+			}
+		}
 		return (
 			snapshotRevision(value) ||
 			(/^\d{4}-\d{2}-\d{2}$/.test(value) &&
@@ -819,9 +830,12 @@ export async function fetchAllPages(
 					throw new Error("Invalid snapshot page URL");
 				if (
 					rollup &&
-					!sessions?.has_more &&
 					rollup.rollup?.type === "number" &&
-					rollup.rollup.number !== ids?.length
+					(!ids ||
+						typeof rollup.rollup.number !== "number" ||
+						(sessions?.has_more
+							? rollup.rollup.number < ids.length
+							: rollup.rollup.number !== ids.length))
 				)
 					throw new Error("Contradictory snapshot count");
 				const needsCount =

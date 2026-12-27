@@ -657,6 +657,26 @@ test("unread selector status cannot authorize a match or hide a changed payload"
 			.mockResolvedValueOnce({ results: [second], has_more: false });
 		await expect(read()).rejects.toThrow(/changed during pagination/);
 	}
+	for (const [start, ok] of [
+		["2026-03-08T02:30:00", false],
+		["2026-03-08T03:00:00", true],
+		["2026-11-01T01:30:00", false],
+	] as const) {
+		const page = row("same");
+		const properties = {
+			...page.properties,
+			"Last Active": {
+				...baseFields["Last Active"],
+				date: { start, time_zone: "America/Los_Angeles" },
+			},
+		};
+		request.mockResolvedValueOnce({
+			results: [{ ...page, properties }],
+			has_more: false,
+		});
+		if (ok) await expect(read()).resolves.toHaveLength(1);
+		else await expect(read()).rejects.toThrow(/snapshot field/);
+	}
 	const dated = (end: string) => {
 		const page = row("same");
 		return {
@@ -909,6 +929,15 @@ test("receipt binds the build log and verifies the full session set and blocker"
 		],
 		has_more: false,
 	});
+	const countProbe = vi.fn().mockResolvedValue(26);
+	Object.assign(client, { retrieveRollupCount: countProbe });
+	retrieveSessionIds.mockResolvedValue(members);
+	properties["Build Session Count"].rollup.number = 0;
+	await expect(read()).rejects.toThrow(/Contradictory snapshot count/);
+	expect(countProbe).not.toHaveBeenCalled();
+	expect(retrieveSessionIds).not.toHaveBeenCalled();
+	properties["Build Session Count"].rollup.number = 25;
+	retrieveSessionIds.mockReset();
 	const mixed = {
 		...properties,
 		"Needs Review": {
