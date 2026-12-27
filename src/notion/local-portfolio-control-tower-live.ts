@@ -172,6 +172,8 @@ export function consumeProjectPage(page: DataSourcePageRef) {
 
 // Entry point for exact portfolio joins. General-purpose fetchAllPages
 // calls can project or filter data and cannot establish uniqueness.
+// Snapshot export consumes full page properties and edit times from the
+// accepted scan. Keep these attached to their page IDs across reordering.
 export function fetchProjectInventory(
 	client: Client | DirectNotionClient,
 	dataSourceId: string,

@@ -595,3 +595,114 @@ test("snapshot attention requires a unique exact title on both sides", async () 
 		}
 	}
 });
+
+test("snapshot command preserves prior output on column or inventory drift", async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), "snapshot-inventory-"));
+	try {
+		await mkdir(path.join(root, "Projects"));
+		await symlink(
+			process.cwd(),
+			path.join(root, "Projects", "Notion"),
+			"junction",
+		);
+		vi.stubEnv("HOME", root);
+		vi.stubEnv("NOTION_ALLOW_CANONICAL_SNAPSHOT_RUNTIME", "1");
+		vi.stubEnv("NOTION_TOKEN", "offline-test");
+		vi.stubEnv("NOTION_LOG_DIR", path.join(root, "logs"));
+		vi.stubEnv("NOTION_SNAPSHOT_OUTPUT_ROOT", root);
+		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", root);
+		await writePortfolioGenerationFixture(root, [
+			["A", "active-product"],
+			["B", "parked"],
+		]);
+		const output = path.join(root, "snapshot.json");
+		const { runExportProjectSnapshotCommand } =
+			await import("../src/notion/export-project-snapshot.js");
+		const run = () =>
+			runExportProjectSnapshotCommand({ output, today: "2026-08-27" });
+		const config = await loadLocalPortfolioControlTowerConfig(
+			"./config/local-portfolio-control-tower.json",
+		);
+		const id = config.database.dataSourceId;
+		const page = (key: string, title: string, column = "title") => ({
+			id: key.repeat(32),
+			url: "https://notion.so/example",
+			in_trash: false,
+			last_edited_time:
+				key === "a" ? "2026-08-27T08:45:00.000Z" : "2026-08-27T08:30:00.000Z",
+			parent: { type: "data_source_id", data_source_id: id },
+			properties: {
+				"Biggest Blocker": {
+					id: "blocker",
+					type: "rich_text",
+					rich_text: [{ plain_text: "Blocker " + key }],
+				},
+				Name: { id: column, type: "title", title: [{ plain_text: title }] },
+			},
+		});
+		const a = page("a", "A"),
+			b = page("b", "B");
+		const queue: (typeof a)[] = [];
+		const cursors: unknown[] = [];
+		vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+			if (url.endsWith("/data_sources/" + id))
+				return Response.json({
+					id,
+					properties: {
+						"Biggest Blocker": {
+							type: "rich_text",
+							id: "blocker",
+							name: "Biggest Blocker",
+						},
+						Name: { type: "title", id: "title", name: "Name" },
+					},
+				});
+			if (
+				!url.endsWith("/data_sources/" + id + "/query") ||
+				init.method?.toLowerCase() !== "post" ||
+				!queue.length
+			)
+				throw new Error("Unexpected request");
+			const cursor = JSON.parse(String(init.body)).start_cursor;
+			cursors.push(cursor);
+			return Response.json({
+				results: [queue.shift()],
+				has_more: !cursor,
+				next_cursor: cursor ? null : "more",
+			});
+		});
+		queue.push(a, b, b, a);
+		await run();
+		expect(cursors).toEqual([undefined, "more", undefined, "more"]);
+		const prior = await readFile(output, "utf8");
+		const snapshot = JSON.parse(prior);
+		expect(snapshot.source.watermark).toBe("2026-08-27T08:45:00.000Z");
+		expect(snapshot.projects).toMatchObject([
+			{
+				title: "B",
+				page_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+				biggest_blocker: "Blocker b",
+				source_last_edited_at: "2026-08-27T08:30:00.000Z",
+				attention_authority: { state: "parked" },
+			},
+			{
+				title: "A",
+				page_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+				biggest_blocker: "Blocker a",
+				source_last_edited_at: "2026-08-27T08:45:00.000Z",
+				attention_authority: { state: "active-product" },
+			},
+		]);
+		queue.push(page("a", "A", "replacement"));
+		await expect(run()).rejects.toThrow(/title schema mismatch/);
+		expect(await readFile(output, "utf8")).toBe(prior);
+		queue.push(a, b, page("a", "B"), page("b", "A"));
+		await expect(run()).rejects.toThrow(/inventory changed/);
+		expect(queue).toHaveLength(0);
+		expect(await readFile(output, "utf8")).toBe(prior);
+	} finally {
+		vi.unstubAllGlobals();
+		vi.unstubAllEnvs();
+		await rm(root, { recursive: true, force: true });
+	}
+});
