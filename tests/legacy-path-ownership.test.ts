@@ -77,3 +77,29 @@ test("raw rendered conflicts survive path rejection in both directions", () => {
 		}
 	}
 });
+test("only the old writer trimmed, stored paths retain significant spaces", () => {
+	const a = { ...holder, path: " Widget." },
+		b = { ...claimant, title: "Widget" };
+	const first = { ...dotted, relativePath: a.path },
+		second = { projectName: b.title, relativePath: "Group/Widget" };
+	for (const pair of [
+		[a, b],
+		[b, a],
+	]) {
+		const find = matchProjectLabels([first, second], pair, (p) => p.path);
+		expect(find(a)).toBe(first);
+		expect(find(b)).toBe(second);
+	}
+});
+test("malformed rendered source path vetoes the renamed holder and claimant", () => {
+	const a = { ...holder, path: ".." };
+	const project = { projectName: claimant.title, relativePath: " .." };
+	for (const pair of [
+		[a, claimant],
+		[claimant, a],
+	]) {
+		expect(
+			pair.map(matchProjectLabels([project], pair, (p) => p.path)),
+		).toEqual([null, null]);
+	}
+});

@@ -57,7 +57,7 @@ export function matchProjectLabels<
 	// Preserve even malformed rendered values for conflict detection.
 	// This exact-text comparison can only reject, never authorize.
 	const rendered = uniqueLabels(pages, (p) => sentence(p.title));
-	const stored = uniqueLabels(pages, (p) => pathOf(p).trim());
+	const stored = uniqueLabels(pages, (p) => pathOf(p));
 	const rawConflict = (page: P, raw: string) => {
 		const title = sentence(page.title);
 		return (
@@ -77,7 +77,7 @@ export function matchProjectLabels<
 		if (!destinations.get(name) || !ids.get(id(page))) return null;
 		const project = sources.get(name);
 		const raw = pathOf(page);
-		if (rawConflict(page, raw.trim())) return null;
+		if (rawConflict(page, raw)) return null;
 		const path = projectPath(raw);
 		const fallback = legacy(page.title);
 		if (
@@ -96,6 +96,9 @@ export function matchProjectLabels<
 		if (project) {
 			if (!equivalentLabel(page.title, project.projectName)) return null;
 			const expected = project.relativePath;
+			const historical = sentence(expected);
+			if (stored.has(historical) && stored.get(historical) !== page)
+				return null;
 			if (
 				!expected ||
 				inventory.get(expected) !== project ||
