@@ -1,3 +1,8 @@
+import {
+	matchProjectLabels,
+	uniqueLabels,
+} from "../portfolio-audit/unique-labels.js";
+import { normalizedReferenceId } from "./identity-fragment.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
 
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
@@ -187,11 +192,15 @@ export async function runActivityRefreshCommand(
 				)
 			: [];
 
-	const datasetByTitle = new Map(
-		dataset.projects.map(
-			(project) => [normalizeTitle(project.projectName), project] as const,
-		),
+	const matchProject = matchProjectLabels(
+		dataset.projects,
+		projectPages,
+		(page) => textFromRichText(page.properties["Local Path"]),
 	);
+	const pageId = (page: DataSourcePageRef) =>
+		normalizedReferenceId(page.id) ?? "";
+	const destinations = uniqueLabels(projectPages, pageId);
+	const withheldActivityTitles: string[] = [];
 	const buildPagesByProjectId = buildPages.reduce<
 		Map<string, BuildSessionEvidence[]>
 	>((map, page) => {
@@ -221,7 +230,9 @@ export async function runActivityRefreshCommand(
 	const sampleChanges: ActivityRefreshProjectChange[] = [];
 
 	for (const page of projectPages) {
-		const project = datasetByTitle.get(normalizeTitle(page.title));
+		const project = matchProject(page);
+		if (project === null) withheldActivityTitles.push(page.title);
+		if (!destinations.get(pageId(page))) continue;
 		const buildEvidence = selectLatestBuildEvidence({
 			buildSessions: buildPagesByProjectId.get(page.id) ?? [],
 			workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
@@ -300,6 +311,7 @@ export async function runActivityRefreshCommand(
 		ok: true,
 		live,
 		changedRows,
+		withheldActivityTitles,
 		lastActiveUpdates,
 		buildDateUpdates,
 		buildRelationUpdates,
@@ -325,13 +337,6 @@ function textFromRichText(
 		.map((item) => item.plain_text ?? "")
 		.join("")
 		.trim();
-}
-
-function normalizeTitle(value: string): string {
-	return value
-		.trim()
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, "");
 }
 
 function sameIds(left: string[], right: string[]): boolean {

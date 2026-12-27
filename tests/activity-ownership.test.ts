@@ -111,3 +111,87 @@ test("neither identical nor punctuation-colliding paths can transfer builds or w
 		expect(writes[id(3)]).toBeUndefined();
 	}
 });
+test("disputed intelligence cannot advance activity but directly linked builds still count", async () => {
+	const one = source("Alpha", "one");
+	const two = source("Al-pha", "two", "2024-04-01");
+	const good = source("Good", "good");
+	const first = page(1, "Alpha", "one");
+	const control = page(3, "Good", "good");
+	data.builds = [build];
+	data.events = [];
+	for (const [sources, projects] of [
+		[[one, two], [first]],
+		[[two, one], [first]],
+		[[one], [first, page(2, "Al-pha", "two")]],
+		[[two], [first]],
+	] as const) {
+		data.sources = [...sources, good];
+		data.projects = [...projects, control];
+		expect(await run(false)).toMatchObject({
+			lastActiveUpdates: 1,
+			buildDateUpdates: 1,
+		});
+		expect(update).not.toHaveBeenCalled();
+		expect(await run()).toMatchObject({
+			lastActiveUpdates: 1,
+			buildDateUpdates: 1,
+		});
+		expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([id(1), id(3)]);
+		const direct = update.mock.calls[0]![0].properties;
+		expect(direct).not.toHaveProperty("Last Active");
+		expect(direct["Last Build Session Date"]).toEqual({
+			date: { start: "2024-02-01" },
+		});
+		expect(update.mock.calls[1]![0].properties["Last Active"]).toEqual({
+			date: { start: good.lastActive },
+		});
+	}
+});
+test("two rows claiming the same ID cannot receive even a directly linked build", async () => {
+	data.builds = [build];
+	data.events = [];
+	data.sources = [
+		source("Alpha", "one"),
+		source("Other", "two"),
+		source("Good", "good"),
+	];
+	data.projects = [
+		page(1, "Alpha", "one"),
+		{ ...page(2, "Other", "two"), id: id(1).replaceAll("-", "") },
+		page(3, "Good", "good"),
+	];
+	expect(await run()).toMatchObject({
+		withheldActivityTitles: ["Alpha", "Other"],
+		changedRows: 1,
+	});
+	expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([id(3)]);
+});
+test("a competing legacy path blocks activity and symbol labels remain distinct", async () => {
+	data.builds = [];
+	data.events = [];
+	data.sources = [
+		source("Atlas", "Group/Atlas"),
+		source("+1", "plus"),
+		source("-1", "minus"),
+		source("\u2600\ufe0f", "sun"),
+		source("\u2601\ufe0f", "cloud"),
+	];
+	data.projects = [
+		page(1, "Atlas", ""),
+		page(2, "Renamed", "Group/Atlas."),
+		page(3, "+1", "plus"),
+		page(4, "-1", "minus"),
+		page(5, "\u2600\ufe0f", "sun"),
+		page(6, "\u2601\ufe0f", "cloud"),
+	];
+	expect(await run()).toMatchObject({
+		lastActiveUpdates: 4,
+		withheldActivityTitles: ["Atlas", "Renamed"],
+	});
+	expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([
+		id(3),
+		id(4),
+		id(5),
+		id(6),
+	]);
+});
