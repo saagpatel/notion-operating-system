@@ -238,8 +238,12 @@ export async function runActivityRefreshCommand(
 		const project = matchProject(page);
 		if (project === null) withheldActivityTitles.push(page.title);
 		if (!destinations.get(pageId(page))) continue;
+		const directBuilds = buildPagesByProjectId.get(pageId(page)) ?? [];
+		const invalidBuild = directBuilds.some(
+			(build) => !normalizedReferenceId(build.id),
+		);
 		const buildEvidence = selectLatestBuildEvidence({
-			buildSessions: buildPagesByProjectId.get(pageId(page)) ?? [],
+			buildSessions: directBuilds,
 			workflowRuns: workflowRunsByProjectId.get(pageId(page)) ?? [],
 		});
 		const currentLastActive = dateValue(page.properties["Last Active"]);
@@ -253,7 +257,13 @@ export async function runActivityRefreshCommand(
 			cell.has_more === false &&
 			Array.isArray(cell.relation) &&
 			cell.relation.every((ref) => normalizedReferenceId(ref?.id));
-		const currentBuildSessionIds = complete ? relationIds(cell) : [];
+		// A preview can prove presence, never absence or completeness.
+		const currentBuildSessionIds =
+			cell?.type === "relation" && Array.isArray(cell.relation)
+				? cell.relation
+						.filter((ref) => normalizedReferenceId(ref?.id))
+						.map((ref) => ref.id)
+				: [];
 		const nextBuildSessionIds = uniqueIds([
 			...currentBuildSessionIds,
 			...buildEvidence.buildSessionIds,
@@ -271,11 +281,9 @@ export async function runActivityRefreshCommand(
 			lastActiveUpdates += 1;
 		}
 
-		if (
-			nextBuildSessionIds.length > 0 &&
-			!sameIds(currentBuildSessionIds, nextBuildSessionIds)
-		) {
+		if (invalidBuild || !sameIds(currentBuildSessionIds, nextBuildSessionIds)) {
 			if (
+				invalidBuild ||
 				!complete ||
 				!nextBuildSessionIds.every((id) => normalizedReferenceId(id)) ||
 				nextBuildSessionIds.length > 100

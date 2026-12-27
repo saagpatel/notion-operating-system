@@ -322,3 +322,41 @@ test("provider previews cannot replace a partial or unknown relation, but direct
 		delete data.provider;
 	}
 });
+
+test("validate original direct IDs and use previews only to prove presence", async () => {
+	data.sources = [];
+	data.events = [];
+	for (const bad of ["", "  ", "not-a-reference"]) {
+		data.projects = [page(1, "One", "one")];
+		data.builds = [build, { ...build, id: bad }];
+		expect(await run()).toMatchObject({
+			buildDateUpdates: 1,
+			buildRelationUpdates: 0,
+			withheldBuildRelations: 1,
+		});
+		expect(update.mock.calls[0]![0].properties).toEqual({
+			"Last Build Session Date": { date: { start: "2024-02-01" } },
+		});
+	}
+	data.builds = [build];
+	data.projects = [
+		{
+			...page(1, "One", "one"),
+			properties: {
+				"Build Sessions": {
+					type: "relation",
+					has_more: true,
+					relation: [{ id: id(4).replaceAll("-", "") }],
+				},
+			},
+		},
+	];
+	expect(await run()).toMatchObject({
+		buildDateUpdates: 1,
+		buildRelationUpdates: 0,
+		withheldBuildRelations: 0,
+	});
+	expect(update.mock.calls[0]![0].properties).not.toHaveProperty(
+		"Build Sessions",
+	);
+});
