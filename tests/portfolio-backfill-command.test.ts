@@ -609,3 +609,42 @@ test("an empty source path reserves its old title fallback only as a veto", asyn
 		evidence.projects = [];
 	}
 });
+test("the historical fallback used the actual page title for absent and empty sources", async () => {
+	const dotted = {
+		...rows[0]!,
+		title: "Dotted",
+		properties: { "Local Path": { rich_text: [{ plain_text: "R&D." }] } },
+	};
+	const owner = { ...rows[1]!, title: "R&D" };
+	const empty = {
+		projectName: "R and D",
+		relativePath: "",
+		primaryTool: "gpt",
+	};
+	const other = { ...empty, projectName: "R and D (old)", relativePath: "Old" };
+	const exact = {
+		projectName: "Dotted",
+		relativePath: "R&D.",
+		primaryTool: "codex",
+	};
+	try {
+		for (const sources of [[], [empty], [empty, other], [other, empty]]) {
+			evidence.projects = [exact, ...sources];
+			for (const order of [
+				[owner, dotted],
+				[dotted, owner],
+			]) {
+				pages.mockReturnValue(order);
+				update
+					.mockReset()
+					.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+				expect((await run(true)).result.withheldTitles).toContain("Dotted");
+				expect(update.mock.calls.map(([x]) => x.pageId)).not.toContain(
+					dotted.id,
+				);
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});

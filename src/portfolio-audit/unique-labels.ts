@@ -57,7 +57,27 @@ export function matchProjectLabels<
 	// while an all-space path produced no write. This index can only veto
 	// another claimant. An empty exact path still fails the check below.
 	const prior = uniqueLabels(projects, (p) =>
-		legacy(p.relativePath || p.projectName),
+		projectPath(legacy(p.relativePath || p.projectName)),
+	);
+	// The old join discarded qualifiers and punctuation. It could use
+	// the live title if absent or if ANY last-wins candidate lacked a
+	// path. These possible claims only veto, never select a project.
+	const oldKey = (value: string) =>
+		value
+			.toLowerCase()
+			.replace(/&/g, "and")
+			.replace(/\(.*?\)/g, "")
+			.replace(/[^a-z0-9]+/g, "");
+	const guaranteedPath = new Map<string, boolean>();
+	for (const source of projects) {
+		const label = oldKey(source.projectName);
+		guaranteedPath.set(
+			label,
+			guaranteedPath.get(label) !== false && Boolean(source.relativePath),
+		);
+	}
+	const fallback = uniqueLabels(pages, (p) =>
+		guaranteedPath.get(oldKey(p.title)) ? "" : projectPath(legacy(p.title)),
 	);
 	return (page: P) => {
 		const name = key(page.title);
@@ -65,6 +85,7 @@ export function matchProjectLabels<
 		const project = sources.get(name);
 		const raw = pathOf(page);
 		const path = projectPath(raw);
+		if (path && fallback.has(path) && fallback.get(path) !== page) return null;
 		if (
 			raw &&
 			(!path ||
