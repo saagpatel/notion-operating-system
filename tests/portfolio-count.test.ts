@@ -734,6 +734,30 @@ test("live selection schemas retain exact option identities and reject gaps and 
 		{ id: "one", name: "Active" },
 		{ id: "two", name: "Active " },
 	];
+	for (const right of ["state:priority", "state%3Apriority"]) {
+		const option = (id: string, type: string, name: string) => ({
+			id,
+			type,
+			[type]: { options: [{ id: "one", name }] },
+		});
+		requestJson.mockResolvedValueOnce({
+			id: "5".repeat(32),
+			properties: {
+				Name: { id: "title", type: "title" },
+				State: option("state:priority", "select", "Active"),
+				Priority: option(right, "status", "High"),
+				Other: option("other", "select", "Other"),
+			},
+		});
+		const { properties } = await client.retrieveDataSource("5".repeat(32));
+		for (const key of ["State", "Priority"]) {
+			expect(properties[key]).toMatchObject({ unsupported: true });
+			expect(properties[key]?.selectionOptions).toBeUndefined();
+		}
+		expect(properties["Other"]?.selectionOptions).toEqual([
+			{ id: "one", name: "Other" },
+		]);
+	}
 	for (const type of ["select", "status"]) {
 		const read = async (extra: object) => {
 			requestJson.mockResolvedValueOnce({

@@ -287,10 +287,18 @@ export class DirectNotionClient implements NotionApi {
 
 		if (incompleteEnvelope(response))
 			throw new Error("Incomplete data source schema");
+		const seen = new Set<string>(),
+			shared = new Set<string>();
+		for (const { id } of Object.values(response.properties)) {
+			const key = propertyKey(id);
+			if (!key) continue;
+			if (seen.has(key)) shared.add(key);
+			seen.add(key);
+		}
 		const properties = Object.fromEntries(
 			Object.entries(response.properties).map(([name, property]) => [
 				name,
-				mapPropertySchema(name, property),
+				mapPropertySchema(name, property, shared),
 			]),
 		);
 
@@ -678,10 +686,13 @@ function mapPropertySchema(
 		relation?: PropertySchema["relation"];
 		rollup?: PropertySchema["rollup"];
 	},
+	shared: ReadonlySet<string>,
 ): PropertySchema {
 	return {
 		...markers(property),
-		...selectionMetadata(name, property),
+		...(shared.has(propertyKey(property.id) ?? "")
+			? { unsupported: true }
+			: selectionMetadata(name, property)),
 		...(property.type === "relation" && property.relation
 			? { relation: { data_source_id: property.relation.data_source_id } }
 			: {}),
