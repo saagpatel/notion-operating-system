@@ -1,3 +1,4 @@
+import { loadRegistry } from "./generation-registry.js";
 import { readWorkbook } from "../workbooks/file-workbook.js";
 import { execFileSync } from "node:child_process";
 import { type Dirent, type Stats, statSync } from "node:fs";
@@ -10,7 +11,6 @@ import type ExcelJS from "exceljs";
 const PROJECTS_ROOT =
 	process.env["PROJECTS_ROOT"] ?? path.join(homedir(), "Projects");
 const REPORT_PATH = path.join(PROJECTS_ROOT, "PORTFOLIO-AUDIT-REPORT.md");
-const REGISTRY_PATH = path.join(PROJECTS_ROOT, "project-registry.md");
 const WORKBOOK_PATH = path.join(PROJECTS_ROOT, "PORTFOLIO-AUDIT-REPORT.xlsx");
 
 const GROUP_DIRECTORIES = [
@@ -200,7 +200,7 @@ interface ParsedSources {
 	workbookRows: Map<string, WorkbookRow>;
 	detailEntries: Map<string, DetailEntry>;
 	detailEntriesByPath: Map<string, DetailEntry>;
-	registryEntries: Map<string, RegistryEntry>;
+	registryEntries: Awaited<ReturnType<typeof loadRegistry>>;
 }
 
 export async function buildProjectIntelligenceDataset(): Promise<{
@@ -217,6 +217,7 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 		inventory.map((item) => [normalizeKey(item.projectName), item] as const),
 	);
 	const detailByPath = sources.detailEntriesByPath;
+	const registryFor = sources.registryEntries(inventory);
 
 	const projects = await Promise.all(
 		inventory.map(async (project) => {
@@ -226,9 +227,7 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 			const detail =
 				detailByPath.get(normalizePathKey(project.relativePath)) ??
 				sources.detailEntries.get(normalizeKey(project.projectName));
-			const registry =
-				sources.registryEntries.get(normalizeKey(project.projectName)) ??
-				sources.registryEntries.get(normalizeKey(detail?.headingName ?? ""));
+			const registry = registryFor(project);
 			const projectPath = path.join(PROJECTS_ROOT, project.relativePath);
 			const signals = await inspectProjectSignals(projectPath, detail);
 
@@ -781,9 +780,9 @@ function buildProjectRow(input: {
 }
 
 async function loadParsedSources(): Promise<ParsedSources> {
-	const [reportText, registryText, workbookRows] = await Promise.all([
+	const [reportText, registryEntries, workbookRows] = await Promise.all([
 		fs.readFile(REPORT_PATH, "utf8"),
-		fs.readFile(REGISTRY_PATH, "utf8"),
+		loadRegistry(PROJECTS_ROOT),
 		loadWorkbookRows(),
 	]);
 
@@ -792,7 +791,7 @@ async function loadParsedSources(): Promise<ParsedSources> {
 		workbookRows: workbookRows,
 		detailEntries: detailEntries.byName,
 		detailEntriesByPath: detailEntries.byPath,
-		registryEntries: parseRegistry(registryText),
+		registryEntries,
 	};
 }
 
@@ -1151,49 +1150,6 @@ function parseDetailBlock(
 			extractInlineField(text, "Integration"),
 		),
 	};
-}
-
-function parseRegistry(registryText: string): Map<string, RegistryEntry> {
-	const entries = new Map<string, RegistryEntry>();
-	const lines = registryText.split("\n");
-	let header: string[] | null = null;
-
-	for (const line of lines) {
-		if (!line.startsWith("|")) {
-			header = null;
-			continue;
-		}
-
-		const cells = line
-			.split("|")
-			.slice(1, -1)
-			.map((cell) => cell.trim());
-		if (cells.every((cell) => /^-+$/.test(cell))) {
-			continue;
-		}
-		if (cells.includes("Project") && cells.includes("Status")) {
-			header = cells;
-			continue;
-		}
-		if (!header || cells.length !== header.length) {
-			continue;
-		}
-
-		const row = Object.fromEntries(
-			header.map((column, index) => [column, cells[index] ?? ""]),
-		);
-		if (!row.Project) {
-			continue;
-		}
-		entries.set(normalizeKey(row.Project), {
-			status: row.Status,
-			tool: row.Tool,
-			contextQuality: row["Context Quality"],
-			notes: row.Notes,
-		});
-	}
-
-	return entries;
 }
 
 async function inspectProjectSignals(
