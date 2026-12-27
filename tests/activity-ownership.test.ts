@@ -130,7 +130,7 @@ test("disputed intelligence cannot advance activity but directly linked builds s
 		[[one, two], [first]],
 		[[two, one], [first]],
 		[[one], [first, page(2, "Al-pha", "two")]],
-		[[two], [first]],
+		[[two], [page(1, "Alpha", "")]],
 	] as const) {
 		data.sources = [...sources, good];
 		data.projects = [...projects, control];
@@ -201,4 +201,28 @@ test("a competing legacy path blocks activity and symbol labels remain distinct"
 		id(5),
 		id(6),
 	]);
+});
+test("only an uncontested title owner can retain its legacy path", async () => {
+	data.events = [];
+	data.builds = [];
+	const owner = source("Atlas", "Group/Atlas");
+	const old = page(1, "Atlas", "Group/Atlas.");
+	const control = page(2, " research  AND development ", "");
+	const other = source("Research & Development", "science");
+	data.projects = [old, control];
+	data.sources = [owner, other];
+	expect(await run()).toMatchObject({
+		lastActiveUpdates: 2,
+		withheldActivityTitles: [],
+	});
+	expect(
+		update.mock.calls.map(([x]) => x.properties["Last Active"].date.start),
+	).toEqual([owner.lastActive, other.lastActive]);
+	data.sources = [owner, other, source("Different", "Group/Atlas.")];
+	expect((await run()).withheldActivityTitles).toEqual(["Atlas"]);
+	expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([id(2)]);
+	data.sources = [owner, other];
+	data.projects = [old, control, page(3, "Different", "Group/Atlas")];
+	expect((await run()).withheldActivityTitles).toEqual(["Atlas", "Different"]);
+	expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([id(2)]);
 });

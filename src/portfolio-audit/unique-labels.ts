@@ -47,7 +47,7 @@ export function matchProjectLabels<
 	const paths = uniqueLabels(pages, (p) => projectPath(pathOf(p)));
 	const inventory = uniqueLabels(projects, (p) => projectPath(p.relativePath));
 	// Previous backfill formatted paths as sentences. A rendered path
-	// may veto a match, never supply one.
+	// can corroborate its unique title owner, never select one.
 	const legacy = (path: string) => (/[.!?]$/.test(path) ? path : path + ".");
 	const prior = uniqueLabels(projects, (p) => legacy(p.relativePath));
 	return (page: P) => {
@@ -70,7 +70,7 @@ export function matchProjectLabels<
 			if (
 				!expected ||
 				inventory.get(expected) !== project ||
-				(raw && path !== expected) ||
+				(raw && path !== expected && prior.get(path) !== project) ||
 				(paths.has(legacy(expected)) && paths.get(legacy(expected)) !== page) ||
 				(paths.has(expected) && paths.get(expected) !== page)
 			)
