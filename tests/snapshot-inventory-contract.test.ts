@@ -42,6 +42,16 @@ test("canonical property identity survives order changes but rejects replacement
 	await expect(inventory([project(a.id, "A", "other")], [b])).rejects.toThrow(
 		/schema mismatch/,
 	);
+	// Counting the expected ID alone cannot prove it belongs to Name.
+	const replacement = project(a.id, "A", "other");
+	const displaced = {
+		...replacement,
+		properties: {
+			...replacement.properties,
+			Other: { id: "title", type: "number", number: 1 },
+		},
+	};
+	await expect(inventory([displaced], [b])).rejects.toThrow(/schema mismatch/);
 	const duplicate = {
 		...a,
 		properties: {
