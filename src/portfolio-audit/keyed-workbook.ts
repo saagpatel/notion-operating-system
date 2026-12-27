@@ -78,10 +78,40 @@ function formulaRanges(sheet: ExcelJS.Worksheet) {
 			ranges.push({ left: c, right: b.col, top: r, bottom: b.row });
 		}),
 	);
-	return (row: number, col: number) =>
-		ranges.some(
-			(r) => r.left <= col && r.right >= col && r.top <= row && r.bottom >= row,
-		);
+	// Header checks only need to know if the first row is covered. The
+	// remaining lookups use a fixed set of canonical columns.
+	const headerEnd = ranges.reduce(
+		(end, r) => (r.top === 1 ? Math.max(end, r.right) : end),
+		0,
+	);
+	const columns = new Map<number, { top: number; bottom: number }[]>();
+	return (row: number, col: number) => {
+		if (row === 1) {
+			if (headerEnd) throw new Error("Unsupported portfolio workbook header");
+			return false;
+		}
+		let intervals = columns.get(col);
+		if (!intervals) {
+			intervals = [];
+			// eachRow visits masters in ascending row order.
+			for (const range of ranges) {
+				if (col < range.left || col > range.right) continue;
+				const last = intervals.at(-1);
+				if (last && last.bottom >= range.top - 1)
+					last.bottom = Math.max(last.bottom, range.bottom);
+				else intervals.push({ top: range.top, bottom: range.bottom });
+			}
+			columns.set(col, intervals);
+		}
+		let low = 0,
+			high = intervals.length;
+		while (low < high) {
+			const mid = Math.floor((low + high) / 2);
+			if (intervals[mid]!.bottom < row) low = mid + 1;
+			else high = mid;
+		}
+		return low < intervals.length && intervals[low]!.top <= row;
+	};
 }
 // ExcelJS erases the extent of what-if tables. Reject workbooks containing
 // these formulas before consulting any decoded cells, using the same bytes.
@@ -90,7 +120,17 @@ async function requireLiteralTables(bytes: Buffer) {
 	for (const part of zip.file(/^xl\/worksheets\/[^/]+\.xml$/i)) {
 		const parser = new SaxesParser({ xmlns: true });
 		parser.on("opentag", (tag) => {
-			if (tag.local === "f" && tag.attributes["t"]?.value === "dataTable")
+			if (tag.local !== "f") return;
+			if (
+				tag.prefix ||
+				tag.uri !==
+					"http://schemas.openxmlformats.org/spreadsheetml/2006/main" ||
+				(tag.isSelfClosing &&
+					tag.attributes["t"]?.value !== "shared" &&
+					tag.attributes["t"]?.value !== "dataTable")
+			)
+				throw new Error("Unsupported workbook formula representation");
+			if (tag.attributes["t"]?.value === "dataTable")
 				throw new Error("Unsupported workbook data table");
 		});
 		parser.write(await part.async("string")).close();
@@ -204,7 +244,7 @@ export async function loadWorkbookRows(file: string) {
 			}),
 		) as WorkbookRow;
 		record["Project Name"] = name;
-		rows.push(record);
+		rows.push(Object.freeze(record));
 	}
 	if (unresolved) for (const row of rows) blocked.add(row["Project Name"]);
 	const index = indexLabels(rows, (row) => row["Project Name"], blocked);

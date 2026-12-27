@@ -92,6 +92,10 @@ test("native scores and dates survive without interpreting formulas as facts", a
 		]);
 		await writeWorkbookFile(book, file);
 		const rows = await loadWorkbookRows(file);
+		const alpha = rows.get("Alpha", "a")!;
+		expect(Object.isFrozen(alpha)).toBe(true);
+		expect(Reflect.set(alpha, "Project Key", "new")).toBe(false);
+		expect(rows.get("Alpha", "new")).toBeUndefined();
 		expect(rows.get("Alpha", "a")).toMatchObject({
 			Score: "8",
 			"Max Score": "10",
@@ -161,6 +165,17 @@ test("sparse sheet coverage excludes gaps and what-if data tables cannot publish
 		const zip = await JSZip.loadAsync(await readFile(file));
 		const part = "xl/worksheets/sheet1.xml";
 		const xml = await zip.file(part)!.async("string");
+		zip.file(
+			part,
+			xml.replace(
+				"<v>8</v>",
+				'<m:f xmlns:m="http://schemas.openxmlformats.org/spreadsheetml/2006/main">4+4</m:f><v>8</v>',
+			),
+		);
+		await writeFile(file, await zip.generateAsync({ type: "nodebuffer" }));
+		await expect(loadWorkbookRows(file)).rejects.toThrow(
+			/formula representation/,
+		);
 		const edited = xml.replace(
 			"<v>8</v>",
 			'<f t="dataTable" ref="C2:C50000" r1="F1"/><v>8</v>',
