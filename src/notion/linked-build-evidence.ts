@@ -30,6 +30,13 @@ export function createdFallback(
 		? (activityDate(row.createdTime, undefined, [at]) ?? "")
 		: "";
 }
+function usableId(id: unknown) {
+	if (typeof id !== "string") return false;
+	const decoded = decodeURIComponent(propertyKey(id));
+	return (
+		!!decoded && decoded.trim() === decoded && !/[\x00-\x1F\x7F]/.test(decoded)
+	);
+}
 function classification(value: unknown) {
 	if (
 		!value ||
@@ -52,6 +59,8 @@ function classification(value: unknown) {
 		cell.type !== "select" ||
 		("has_more" in cell && cell.has_more !== false) ||
 		typeof cell.select?.name !== "string" ||
+		!usableId(cell.id) ||
+		!usableId(cell.select.id) ||
 		Object.keys(cell.select).some(
 			(k) => !["id", "name", "color", "description"].includes(k),
 		)
@@ -119,6 +128,23 @@ export async function confirmBuildDate(
 	eventId?: string,
 	fallbackColumns?: Columns,
 ) {
+	if (
+		!activityDate(day, undefined, [at]) ||
+		!completeRanking(
+			project,
+			builds,
+			events,
+			at,
+			fallbackColumns
+				? (row) => !!createdFallback(row, fallbackColumns, at)
+				: null,
+		) ||
+		events.some(
+			(row) =>
+				linked(row, project) && !classification(row.properties["Signal Type"]),
+		)
+	)
+		return false;
 	let witnessed = false;
 	for (const row of builds) {
 		if (!linked(row, project)) continue;
@@ -205,6 +231,13 @@ export async function confirmLatest(
 		eventId ? readBuildSources(sdk, eventId) : Promise.resolve([]),
 	]);
 	policy.observeSessions?.(structuredClone(sessions));
+	if (
+		runs.some(
+			(row) =>
+				linked(row, project) && !classification(row.properties["Signal Type"]),
+		)
+	)
+		return false;
 	if (
 		!completeRanking(
 			project,

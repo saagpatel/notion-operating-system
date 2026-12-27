@@ -13,9 +13,17 @@ test("the winning workflow must still point at the destination", async () => {
 		url: "",
 		lastEditedTime: "2024-01-01T09:00:00Z",
 		properties: {
-			"Local Project": { type: "relation", relation: [{ id }] },
-			"Occurred At": { type: "date", date: { start: "2024-01-01" } },
-			"Signal Type": { type: "select", select: { name: "Workflow Run" } },
+			"Local Project": {
+				type: "relation",
+				has_more: false,
+				relation: [{ id }],
+			},
+			"Occurred At": { type: "date", date: { start: "2024-01-01", end: null } },
+			"Signal Type": {
+				id: "signal",
+				type: "select",
+				select: { id: "workflow", name: "Workflow Run" },
+			},
 		},
 	};
 	for (const moved of [false, true]) {
@@ -31,10 +39,12 @@ test("the winning workflow must still point at the destination", async () => {
 					...event.properties,
 					"Signal Type": {
 						type: "select",
-						select: { name: "Workflow Run", color: "green" },
+						id: "signal",
+						select: { id: "workflow", name: "Workflow Run", color: "green" },
 					},
 					"Local Project": {
 						type: "relation",
+						has_more: false,
 						relation: [{ id: moved ? data.buildId : id }],
 					},
 				},
@@ -68,8 +78,15 @@ test("a missing build source permits an independent witness, authentication fail
 		url: "",
 		lastEditedTime: "2024-02-02T16:00:00Z",
 		properties: {
-			"Local Project": { type: "relation", relation: [{ id: project }] },
-			"Session Date": { type: "date", date: { start: "2024-02-01" } },
+			"Local Project": {
+				type: "relation",
+				has_more: false,
+				relation: [{ id: project }],
+			},
+			"Session Date": {
+				type: "date",
+				date: { start: "2024-02-01", end: null },
+			},
 		},
 	}));
 	const read = (status: number, reverse = false) =>
@@ -235,12 +252,22 @@ test("workflow evidence compares identity and classification separately from dis
 		await import("../src/notion/build-source-list.js");
 	const project = "11111111-1111-4111-8111-111111111111";
 	const parent = { type: "data_source_id", data_source_id: data.sourceId };
-	for (const mode of ["color", "name", "id"]) {
+	for (const mode of ["color", "name", "id", "missing", "option", "blank"]) {
 		let scan = 0;
 		const property = (fresh: boolean) => ({
 			type: "select",
 			id: mode === "id" && fresh ? "other" : "signal",
 			select: {
+				...(mode === "missing"
+					? {}
+					: {
+							id:
+								mode === "blank"
+									? "%20"
+									: mode === "option" && fresh
+										? "other"
+										: "workflow",
+						}),
 				name: fresh && mode === "name" ? "Other" : "Workflow Run",
 				color: fresh ? "green" : "blue",
 			},
@@ -301,5 +328,56 @@ test("workflow evidence compares identity and classification separately from dis
 				data.sourceId,
 			),
 		).toBe(mode === "color");
+	}
+});
+test("direct witnesses cannot turn a date range into a point observation", async () => {
+	const { confirmBuildDate } =
+		await import("../src/notion/linked-build-evidence.js");
+	const project = "11111111-1111-4111-8111-111111111111";
+	for (const event of [true, false]) {
+		const source = event ? data.sourceId : data.buildId;
+		const row = {
+			id: "22222222-2222-4222-8222-222222222222",
+			title: "",
+			url: "",
+			lastEditedTime: "2024-02-04T12:00:00Z",
+			properties: {
+				"Local Project": {
+					type: "relation",
+					has_more: false,
+					relation: [{ id: project }],
+				},
+				"Signal Type": {
+					id: "signal",
+					type: "select",
+					select: { name: "Workflow Run", id: "workflow" },
+				},
+				[event ? "Occurred At" : "Session Date"]: {
+					type: "date",
+					date: { start: "2024-02-01", end: "2024-02-03" },
+				},
+			},
+		};
+		const api = {
+			retrievePageState: async () => ({
+				...row,
+				archived: false,
+				parentType: "data_source_id",
+				parentDataSourceId: source,
+				rawParent: { type: "data_source_id", data_source_id: source },
+			}),
+		} as never;
+		expect(
+			await confirmBuildDate(
+				api,
+				project,
+				"2024-02-01",
+				"2024-02-05T12:00:00Z",
+				event ? [] : [row],
+				data.buildId,
+				event ? [row] : [],
+				data.sourceId,
+			),
+		).toBe(false);
 	}
 });
