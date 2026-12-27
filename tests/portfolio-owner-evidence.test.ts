@@ -80,3 +80,47 @@ test("only original rows with stable field evidence can confirm date ownership",
 	}
 	await expect(inventory("changed")).rejects.toThrow(/inventory changed/);
 });
+test("a rotating selector asset remains eligible through confirmation", async () => {
+	const { confirmPage, DestinationConflict } =
+		await import("../src/notion/portfolio-date-evidence.js");
+	const { row, source, schema } = await inventory("stable");
+	for (const changed of [false, true]) {
+		const properties = {
+			...row.properties,
+			"Project Key": {
+				...schema.properties["Project Key"],
+				rich_text: [
+					{
+						plain_text: "Icon",
+						type: "mention",
+						mention: {
+							type: "custom_emoji",
+							custom_emoji: {
+								id: (changed ? "2" : "1").repeat(32),
+								url: "https://example.invalid/final",
+							},
+						},
+					},
+				],
+			},
+		};
+		const api = {
+			retrievePageState: async () => ({
+				...row,
+				properties,
+				archived: false,
+				parentType: "data_source_id",
+				parentDataSourceId: source,
+			}),
+		};
+		const result = confirmPage(
+			api as never,
+			row,
+			source,
+			["Last Active"],
+			schema.properties,
+		);
+		if (changed) await expect(result).rejects.toThrow(DestinationConflict);
+		else await expect(result).resolves.toBeUndefined();
+	}
+});
