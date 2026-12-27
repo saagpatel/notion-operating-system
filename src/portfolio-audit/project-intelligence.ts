@@ -60,6 +60,7 @@ const CANONICAL_COLUMNS = [
 type CanonicalColumn = (typeof CANONICAL_COLUMNS)[number];
 
 export interface ProjectIntelligenceRow {
+	verifiedStack?: readonly string[];
 	projectName: string;
 	relativePath: string;
 	sourceGroup: string;
@@ -139,6 +140,7 @@ interface InventoryProject {
 type WorkbookRow = Record<CanonicalColumn, string>;
 
 interface RegistryEntry {
+	verifiedStack?: readonly string[];
 	status?: string;
 	tool?: string;
 	contextQuality?: string;
@@ -768,6 +770,7 @@ function buildProjectRow(input: {
 		knownRisks,
 		whatWorks: detail?.whatWorks ?? "",
 		missingCorePieces: detail?.missing ?? "",
+		verifiedStack: registry?.verifiedStack,
 		registryStatus: registry?.status ?? "",
 		primaryTool: registry?.tool ?? "",
 		contextQuality: registry?.contextQuality ?? "",

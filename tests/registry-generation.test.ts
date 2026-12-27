@@ -64,6 +64,7 @@ test("only exact paths with corroborating names supply registry fields", async (
 			contextQuality: "standard",
 			status: "active",
 			notes: "note",
+			verifiedStack: [],
 		});
 		expect(
 			bind([...owners, project("one", "different")])(owners[0]!),
@@ -168,5 +169,80 @@ test("a symlink followed by a parent segment never selects a default generation"
 	} finally {
 		vi.unstubAllEnvs();
 		await rm(home, { recursive: true, force: true });
+	}
+});
+test("structured stacks follow exact owners across namesakes and never cross paths", async () => {
+	const owners = [
+		project("one", "Same"),
+		project("two", "Same"),
+		project("three", "Other"),
+	];
+	const rows = owners.slice(0, 2).map((p, i) => ({
+		...row(p.relativePath, p.projectName),
+		derived: { stack: [i ? "Rust" : "Swift"] },
+	}));
+	for (const order of [rows, [...rows].reverse()]) {
+		read.mockResolvedValue(generation(order));
+		const lookup = (await loadRegistry(root))(owners);
+		expect(owners.map((p) => lookup(p)?.verifiedStack)).toEqual([
+			["Swift"],
+			["Rust"],
+			undefined,
+		]);
+	}
+});
+test("dataset preserves generation Stack separately from contradictory workbook text", async () => {
+	const { createWorkbook, writeWorkbookFile } =
+		await import("../src/workbooks/file-workbook.js");
+	const { writeFile } = await import("node:fs/promises");
+	const workspace = await mkdtemp(join(tmpdir(), "stack-dataset-"));
+	try {
+		vi.stubEnv("PROJECTS_ROOT", workspace);
+		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", join(workspace, ".published"));
+		await mkdir(join(workspace, "Alpha"));
+		await writeFile(join(workspace, "PORTFOLIO-AUDIT-REPORT.md"), "");
+		const workbook = createWorkbook();
+		const sheet = workbook.addWorksheet("Projects");
+		sheet.addRow(["Project Name", "Stack"]);
+		sheet.addRow(["Alpha", "Legacy"]);
+		await writeWorkbookFile(
+			workbook,
+			join(workspace, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+		);
+		read.mockResolvedValue(
+			generation([
+				{ ...row("Alpha", "Alpha"), derived: { stack: ["Swift", "Rust"] } },
+			]),
+		);
+		vi.resetModules();
+		const { buildProjectIntelligenceDataset } =
+			await import("../src/portfolio-audit/project-intelligence.js");
+		const { projects } = await buildProjectIntelligenceDataset();
+		expect(projects).toHaveLength(1);
+		expect(projects[0]).toMatchObject({
+			stack: "Legacy",
+			verifiedStack: ["Swift", "Rust"],
+		});
+	} finally {
+		vi.unstubAllEnvs();
+		vi.resetModules();
+		await rm(workspace, { recursive: true, force: true });
+	}
+});
+test("a normalized or incomplete list cannot masquerade as original evidence", async () => {
+	const owner = project("Alpha", "Alpha");
+	for (const stack of [
+		["Swift", " Rust"],
+		["x".repeat(2000) + "\n"],
+		["Swift", null],
+		["Swift", ""],
+		"Swift",
+	]) {
+		read.mockResolvedValue(
+			generation([{ ...row("Alpha", "Alpha"), derived: { stack } }]),
+		);
+		expect((await loadRegistry(root))([owner])(owner)?.verifiedStack).toEqual(
+			[],
+		);
 	}
 });
