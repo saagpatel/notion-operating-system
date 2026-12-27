@@ -78,10 +78,15 @@ test("joins structured truth to the inventory by path, without a report or synth
 			const book = createWorkbook();
 			book
 				.addWorksheet(sheet)
-				.addRows([headers, ["A-B", "Running"], ["AB", "Hold"], ["", "x"]]);
+				.addRows([
+					headers,
+					["A-B", "Running", "key-a"],
+					["AB", "Hold", "key-b"],
+					["", "x"],
+				]);
 			await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
 		}
-		await workbook(["Project Name", "Status"]);
+		await workbook(["Project Name", "Status", "Project Key"]);
 		await writeFile(
 			join(root, "PORTFOLIO-AUDIT-REPORT.md"),
 			"### 54 A-B\n**Summary:** wrong numeric heading\n### A-B\n**Path**: AB\n**Summary:** wrong path",
@@ -214,7 +219,7 @@ test("joins structured truth to the inventory by path, without a report or synth
 		await expect(buildProjectIntelligenceDataset()).rejects.toThrow(
 			/Projects sheet/,
 		);
-		await workbook(["Project Name", "Status"]);
+		await workbook(["Project Name", "Status", "Project Key"]);
 		await writeFile(legacyPath, JSON.stringify({ projects: [third] }));
 		expect(
 			(await buildProjectIntelligenceDataset()).scope.sourceCoverage.truth
@@ -353,13 +358,21 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			const merged = createWorkbook();
 			const sheet = merged.addWorksheet("Projects");
 			sheet.addRows([
-				["Alias", "Project Name", "Color", "Status", "Date Updated"],
+				[
+					"Alias",
+					"Project Name",
+					"Color",
+					"Status",
+					"Date Updated",
+					"Project Key",
+				],
 				[
 					"other",
 					"other",
 					"Running",
 					"Running",
 					new Date("2024-06-03T00:00:00Z"),
+					"k-c",
 				],
 			]);
 			sheet.mergeCells(merge);
