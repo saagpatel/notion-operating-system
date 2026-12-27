@@ -122,6 +122,19 @@ export async function confirmPage(
 				!inlineSelector(page, name).complete
 			);
 		});
+	const unique = (name: string) => {
+		const id = propertyKey(columns[name]?.id);
+		return (
+			!!id &&
+			[columns, page.properties, now.properties].every((properties) =>
+				Object.entries(properties).every(
+					([other, value]) =>
+						other === name ||
+						propertyKey((value as { id?: unknown } | null)?.id) !== id,
+				),
+			)
+		);
+	};
 	const present = (name: string) => {
 		const cell = page.properties[name];
 		if (
@@ -170,6 +183,12 @@ export async function confirmPage(
 		!key ||
 		refreshed[0] !== key ||
 		!title ||
+		!unique(key) ||
+		required.some((name) => !unique(name)) ||
+		(identity &&
+			["Local Path", "Project Key"].some(
+				(name) => Object.hasOwn(columns, name) && !unique(name),
+			)) ||
 		!verifiedColumn(columns, key, title, "title") ||
 		markedPayload(title) ||
 		(title.has_more !== undefined && title.has_more !== false) ||

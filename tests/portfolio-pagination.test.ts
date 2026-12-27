@@ -2102,6 +2102,16 @@ test("confirmation checks both hydrated content and visible preview", async () =
 		},
 	});
 	await expect(confirm()).rejects.toThrow(DestinationConflict);
+	for (const conflicting of ["title", "date"]) {
+		read.mockResolvedValueOnce({
+			...current,
+			properties: {
+				...properties,
+				Other: { id: conflicting, type: "number", number: 1 },
+			},
+		});
+		await expect(confirm()).rejects.toThrow(DestinationConflict);
+	}
 	read.mockResolvedValueOnce({ ...current, incomplete: true });
 	await expect(confirm()).rejects.toThrow(DestinationConflict);
 });
