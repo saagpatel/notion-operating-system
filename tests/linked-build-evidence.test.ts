@@ -214,7 +214,7 @@ test("fresh query ranking ignores unrelated assets and checks source, membership
 		} as never;
 		const rows = await readBuildSources(sdk, source);
 		const api = {
-			retrieveDataSource: async () => ({ properties: schema }),
+			retrieveDataSource: async () => ({ id: source, properties: schema }),
 			retrievePageState: async () => ({
 				...rows[0],
 				createdTime:
@@ -532,6 +532,11 @@ test("tied fallback witnesses read the shared schema once and require stable IDs
 	const schema = { "Session Date": { id: "date", type: "date" } };
 	for (const mode of [
 		"ok",
+		"schemaAlias",
+		"schemaCollision",
+		"initialCollision",
+		"newId",
+		"wrongSource",
 		"missingDate",
 		"missingLink",
 		"blank",
@@ -568,7 +573,23 @@ test("tied fallback witnesses read the shared schema once and require stable IDs
 		const api = {
 			retrieveDataSource: async () => {
 				schemas++;
-				return { properties: schema };
+				return {
+					id: mode === "wrongSource" ? data.sourceId : source,
+					properties: {
+						"Session Date": {
+							type: "date",
+							id:
+								mode === "schemaAlias"
+									? "%64ate"
+									: mode === "newId"
+										? "new"
+										: "date",
+						},
+						...(mode === "schemaCollision"
+							? { Other: { type: "date", id: "%64ate" } }
+							: {}),
+					},
+				};
 			},
 			retrievePageState: async (id: string) => {
 				pages++;
@@ -586,7 +607,7 @@ test("tied fallback witnesses read the shared schema once and require stable IDs
 				};
 			},
 		} as never;
-		const valid = mode === "ok" || mode === "alias";
+		const valid = mode === "ok" || mode === "alias" || mode === "schemaAlias";
 		expect(
 			await confirmBuildDate(
 				api,
@@ -597,7 +618,9 @@ test("tied fallback witnesses read the shared schema once and require stable IDs
 				source,
 				[],
 				undefined,
-				schema,
+				mode === "initialCollision"
+					? { ...schema, Other: { type: "date", id: "%64ate" } }
+					: schema,
 			),
 		).toBe(valid);
 		if (valid) {
