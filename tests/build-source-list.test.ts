@@ -53,6 +53,11 @@ test("complete source inventory requires a terminal cursor and consistent lifecy
 		{ in_trash: true },
 		{ archived: true, in_trash: false },
 		{ archived: 0 },
+		{ archived: false, url: 42 },
+		{ archived: false, url: null },
+		{ archived: false, created_time: {} },
+		{ archived: false, created_time: "2026-02-30T10:00:00Z" },
+		{ archived: false, parent: { ...row.parent, database_id: "bad" } },
 		{ archived: false, parent: { ...row.parent, data_source_id: other } },
 		{ in_trash: false, last_edited_time: "" },
 	])
@@ -154,4 +159,41 @@ test("requires a typed empty data source result", async () => {
 		{ page_or_data_source: { unsupported: true } },
 	])
 		await expect(read({ ...valid, ...change })).rejects.toThrow(/inventory/);
+});
+
+test("halts at a repeated cursor without a third request", async () => {
+	const result = {
+		object: "list",
+		type: "page_or_data_source",
+		page_or_data_source: {},
+		has_more: true,
+		next_cursor: "repeat",
+		results: [],
+	};
+	const request = vi
+		.fn()
+		.mockResolvedValueOnce(result)
+		.mockResolvedValueOnce(result);
+	await expect(readBuildSources({ request } as never, source)).rejects.toThrow(
+		"Incomplete build pagination",
+	);
+	expect(request).toHaveBeenCalledTimes(2);
+});
+test("retains typed metadata and defaults absent fields", async () => {
+	const input = {
+		...row,
+		archived: false,
+		url: "https://example.org/",
+		created_time: at,
+	};
+	const result = await read(page(input));
+	expect(result[0]).toMatchObject({
+		url: input.url,
+		createdTime: at,
+		lastEditedTime: at,
+	});
+	expect((await read(page({ ...row, archived: false })))[0]).toMatchObject({
+		url: "",
+		createdTime: undefined,
+	});
 });

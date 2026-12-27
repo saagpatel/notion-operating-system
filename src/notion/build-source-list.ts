@@ -73,6 +73,11 @@ export async function readBuildSources(sdk: Client, source: string) {
 					normalizedReferenceId(source) ||
 				!activeSource(row.archived, row.in_trash) ||
 				!snapshotRevision(row.last_edited_time) ||
+				(row.url !== undefined && typeof row.url !== "string") ||
+				(row.created_time !== undefined &&
+					!snapshotRevision(row.created_time)) ||
+				("database_id" in row.parent &&
+					!normalizedReferenceId(row.parent.database_id)) ||
 				!row.properties ||
 				typeof row.properties !== "object" ||
 				Array.isArray(row.properties)
