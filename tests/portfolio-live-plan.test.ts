@@ -354,6 +354,18 @@ test("legacy matches cannot authorize patches and oversized relations do not sup
 			log.mock.calls.some(([v]) => JSON.parse(v).oversizedBuildRelations === 2),
 		).toBe(true);
 		update.mockClear();
+		for (const live of [false, true]) {
+			const truncated = structuredClone(sessions.slice(0, 2));
+			Object.assign(truncated[1]!.properties["Local Project"], {
+				has_more: true,
+			});
+			builds.mockReset().mockResolvedValueOnce(truncated).mockResolvedValue([]);
+			await runActivityRefreshCommand({ live });
+			expect(JSON.parse(log.mock.calls.at(-1)?.[0]).buildRelationUpdates).toBe(
+				0,
+			);
+			expect(update).not.toHaveBeenCalled();
+		}
 		data.columns["Build Sessions"].relation.data_source_id = data.sourceId;
 		builds
 			.mockReset()

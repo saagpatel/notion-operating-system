@@ -1016,6 +1016,18 @@ async function loadWorkbookRows() {
 	for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
 		const row = worksheet.getRow(rowIndex);
 		const cell = row.getCell(identityColumn);
+		// ExcelJS can expose an obsolete cached result through text, even
+		// for shared formulas or merged followers. It cannot establish uniqueness.
+		const identity = cell.master.value;
+		if (
+			identity &&
+			typeof identity === "object" &&
+			("formula" in identity || "sharedFormula" in identity)
+		) {
+			unresolved = true;
+			malformed++;
+			continue;
+		}
 		if (cell.isMerged) {
 			malformed++;
 			if (cell.text) blocked.add(cell.text);

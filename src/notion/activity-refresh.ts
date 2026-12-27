@@ -9,6 +9,7 @@ import {
 	confirmLatest,
 	createdFallback,
 	confirmNewLinks,
+	completeSessionLinks,
 } from "./linked-build-evidence.js";
 import { isDeepStrictEqual } from "node:util";
 import { normalizedReferenceId } from "./identity-fragment.js";
@@ -338,7 +339,9 @@ export async function runActivityRefreshCommand(
 			target &&
 			normalizedReferenceId(relation?.relation?.data_source_id) === target;
 		const nextBuildSessionIds = mergedBuildLinks(
-			validLinks ? links : undefined,
+			validLinks && completeSessionLinks(page.id, buildPages)
+				? links
+				: undefined,
 			buildEvidence.buildSessionIds,
 			() => {
 				oversized = true;

@@ -203,6 +203,12 @@ export async function confirmBuildDate(
 		}
 	return witnessed;
 }
+export function completeSessionLinks(
+	project: string,
+	builds: DataSourcePageRef[],
+) {
+	return completeBuildLinks(builds) && identified(project, builds, null);
+}
 export async function confirmNewLinks(
 	api: DirectNotionClient,
 	project: string,
@@ -210,8 +216,7 @@ export async function confirmNewLinks(
 	builds: DataSourcePageRef[],
 	source: string,
 ) {
-	if (!completeBuildLinks(builds) || !identified(project, builds, null))
-		return false;
+	if (!completeSessionLinks(project, builds)) return false;
 	for (const id of ids) {
 		const rows = builds.filter(
 			(row) => normalizedReferenceId(row.id) === normalizedReferenceId(id),

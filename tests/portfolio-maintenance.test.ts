@@ -261,7 +261,7 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 				"unsafe",
 			],
 			["Beta", "unsafe"],
-			[{ formula: '"Beta"', result: "Beta" }, "unsafe"],
+			["Beta", "unsafe"],
 			[{ richText: [{ text: "other", font: { bold: true } }] }, "safe"],
 		]);
 		await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
@@ -270,8 +270,8 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 		expect(scope.sourceCoverage.workbook).toMatchObject({
 			rows: 5,
 			unique: 1,
-			ambiguous: 3,
-			malformed: 1,
+			ambiguous: 4,
+			malformed: 0,
 			matched: 1,
 		});
 		const rows = joinIntelligencePages(
@@ -294,6 +294,25 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			["k-b", "demo", ""],
 			["k-c", "other", "safe"],
 		]);
+		const stale = createWorkbook();
+		stale.addWorksheet("Projects").addRows([
+			["Project Name", "Notes", "Status"],
+			["Alpha", "unsafe", "Running"],
+			["other", "unsafe", "Running"],
+			[{ formula: '"Alpha"', result: "Beta" }, "unsafe", "Running"],
+		]);
+		await writeWorkbookFile(stale, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
+		const staleResult = await buildProjectIntelligenceDataset();
+		expect(staleResult.scope.sourceCoverage.workbook).toMatchObject({
+			matched: 0,
+			unique: 0,
+			malformed: 1,
+		});
+		expect(
+			staleResult.projects.every(
+				(p) => !p.canonicalNotes && !p.workbookSelections?.Status,
+			),
+		).toBe(true);
 		for (const merge of ["A2:B2", "C2:D2"]) {
 			const merged = createWorkbook();
 			const sheet = merged.addWorksheet("Projects");
