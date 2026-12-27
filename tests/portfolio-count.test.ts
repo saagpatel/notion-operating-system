@@ -734,6 +734,8 @@ test("live selection schemas retain exact option identities and reject gaps and 
 		{ id: "one", name: "Active" },
 		{ id: "two", name: "Active " },
 	];
+	let nested: unknown = null;
+	for (let i = 0; i < 20000; i++) nested = { child: nested };
 	for (const right of ["state:priority", "state%3Apriority"]) {
 		const option = (id: string, type: string, name: string) => ({
 			id,
@@ -748,11 +750,25 @@ test("live selection schemas retain exact option identities and reject gaps and 
 				Priority: option(right, "status", "High"),
 				Other: option("other", "select", "Other"),
 				Missing: null,
+				Deep: { ...option("deep", "multi_select", "Test"), unknown: nested },
+				Hidden: {
+					...option("hidden", "select", "Test"),
+					request_status: { type: "complete", extra: nested },
+				},
+				Comma: option("comma", "multi_select", "Sales, West"),
 				Bad: option("\ud800", "status", "Bad"),
 			},
 		});
 		const { properties } = await client.retrieveDataSource("5".repeat(32));
-		for (const key of ["State", "Priority", "Bad", "Missing"]) {
+		for (const key of [
+			"State",
+			"Priority",
+			"Bad",
+			"Missing",
+			"Deep",
+			"Hidden",
+			"Comma",
+		]) {
 			expect(properties[key]).toMatchObject({
 				unsupported: true,
 				writable: false,

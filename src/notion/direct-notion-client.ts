@@ -598,6 +598,17 @@ function extractRequiredId(sourceUrl: string, alias: string): string {
 }
 
 // Preserve only the option identities used by snapshot projections.
+// Schema metadata has bounded structure. Refuse deeper values locally before
+// the generic marker reader visits them.
+function excessiveSchemaDepth(value: unknown, remaining = 16): boolean {
+	if (value === null || typeof value !== "object") return false;
+	return (
+		remaining === 0 ||
+		Object.values(value).some((child) =>
+			excessiveSchemaDepth(child, remaining - 1),
+		)
+	);
+}
 function schemaKey(id: unknown) {
 	try {
 		const key = propertyKey(id);
@@ -633,7 +644,6 @@ function selectionMetadata(
 	)
 		return { unsupported: true };
 	if (
-		markedPayload(property) ||
 		Object.keys(property).some(
 			(key) =>
 				![
@@ -677,6 +687,7 @@ function selectionMetadata(
 			!option.id.trim() ||
 			typeof option.name !== "string" ||
 			!option.name.trim() ||
+			(property.type !== "status" && option.name.includes(",")) ||
 			ids.has(option.id) ||
 			names.has(option.name.toLowerCase())
 		)
@@ -750,6 +761,7 @@ function mapPropertySchema(
 					"unsupported",
 				].includes(k),
 		) ||
+		excessiveSchemaDepth(property) ||
 		markedPayload(property);
 	if (conflicting)
 		return {
