@@ -29,6 +29,10 @@ test("the winning workflow must still point at the destination", async () => {
 				rawParent: { type: "data_source_id", data_source_id: data.sourceId },
 				properties: {
 					...event.properties,
+					"Signal Type": {
+						type: "select",
+						select: { name: "Workflow Run", color: "green" },
+					},
 					"Local Project": {
 						type: "relation",
 						relation: [{ id: moved ? data.buildId : id }],
@@ -222,5 +226,80 @@ test("fresh query ranking ignores unrelated assets and checks source, membership
 		expect(
 			await confirmNewLinks(api, project, [rows[0]!.id], rows, source),
 		).toBe(mode !== "parent");
+	}
+});
+test("workflow evidence compares identity and classification separately from display metadata", async () => {
+	const { confirmLatest } =
+		await import("../src/notion/linked-build-evidence.js");
+	const { readBuildSources } =
+		await import("../src/notion/build-source-list.js");
+	const project = "11111111-1111-4111-8111-111111111111";
+	const parent = { type: "data_source_id", data_source_id: data.sourceId };
+	for (const mode of ["color", "name", "id"]) {
+		let scan = 0;
+		const property = (fresh: boolean) => ({
+			type: "select",
+			id: mode === "id" && fresh ? "other" : "signal",
+			select: {
+				name: fresh && mode === "name" ? "Other" : "Workflow Run",
+				color: fresh ? "green" : "blue",
+			},
+		});
+		const sdk = {
+			request: async ({ path }: { path: string }) => ({
+				type: "page_or_data_source",
+				page_or_data_source: {},
+				object: "list",
+				has_more: false,
+				next_cursor: null,
+				results: path.includes(data.buildId)
+					? []
+					: [
+							{
+								object: "page",
+								id: "22222222-2222-4222-8222-222222222222",
+								parent,
+								archived: false,
+								last_edited_time: "2024-01-02T10:00:00Z",
+								properties: {
+									"Occurred At": {
+										type: "date",
+										date: { start: "2024-01-01", end: null },
+									},
+									"Signal Type": property(++scan > 1),
+									"Local Project": {
+										type: "relation",
+										relation: [{ id: project }],
+										has_more: false,
+									},
+								},
+							},
+						],
+			}),
+		} as never;
+		const events = await readBuildSources(sdk, data.sourceId);
+		const api = {
+			retrievePageState: async () => ({
+				...events[0],
+				archived: false,
+				parentType: parent.type,
+				parentDataSourceId: data.sourceId,
+				rawParent: parent,
+			}),
+		} as never;
+		expect(
+			await confirmLatest(
+				sdk,
+				{ observed: "2024-01-03" },
+				api,
+				project,
+				"2024-01-01",
+				"2024-01-03T10:00:00Z",
+				[],
+				data.buildId,
+				events,
+				data.sourceId,
+			),
+		).toBe(mode === "color");
 	}
 });
