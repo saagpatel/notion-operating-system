@@ -176,6 +176,13 @@ test("an unescaped separator in a generated project name vetoes an alias", () =>
 			["| Project | Status | Tool |", "|---|---|---|", ...order].join("\n"),
 		);
 		expect(registry([project])(project)).toBeUndefined();
+		const alias = { ...project, projectName: "A-B" };
+		expect(registry([alias])(alias)).toBeUndefined();
+		expect(
+			parseRegistry("| Project | Status | Tool |\n|---|---|---|\n" + lines[1])([
+				alias,
+			])(alias)?.tool,
+		).toBe("gpt");
 	}
 });
 
@@ -204,4 +211,30 @@ test("ambiguous serialized labels are vetoes, never sources", () => {
 	expect(lookup([raw], "A|B", "Group/A|B")).toBeUndefined();
 	expect(lookup([raw], "A\\|B", "Group/A\\|B")).toBeUndefined();
 	expect(lookup(["A\\|B"], "AB", "current")).toBeUndefined();
+});
+
+test("only a completed row with undisputed path ownership can supply values", () => {
+	const target = { projectName: "One", relativePath: "Group/One" };
+	const resolve = (lines: string[], inventory = [target]) =>
+		parseRegistry(
+			["| Project | Status | Tool |", "|---|---|---|", ...lines].join("\n"),
+		)(inventory)(target);
+	const qualified = "| One [Group/One] | active | codex |";
+	const bare = "| One | active | codex |";
+	const other = "| Two [Group/One] | parked | gpt |";
+	const truncated = "| One | active | code";
+	expect(resolve([qualified])?.tool).toBe("codex");
+	expect(
+		resolve([qualified], [target, { ...target, projectName: "Two" }]),
+	).toBeUndefined();
+	expect(resolve([truncated])?.tool).toBeUndefined();
+	for (const pair of [
+		[qualified, other],
+		[bare, other],
+		[bare, truncated],
+		[qualified, "| One [Group/One] | active | code"],
+	]) {
+		for (const order of [pair, [...pair].reverse()])
+			expect(resolve(order)?.tool).toBeUndefined();
+	}
 });

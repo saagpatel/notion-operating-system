@@ -1175,7 +1175,7 @@ export function parseRegistry(registryText: string) {
 			if (cells[0] === "Project" && cells[1] === "Status") header = cells;
 			continue;
 		}
-		if (cells.length !== header.length) {
+		if (!line.trimEnd().endsWith("|") || cells.length !== header.length) {
 			// An unreadable row must still veto another row claiming this label.
 			// The producer prints raw labels. Any surplus separator may be in the name.
 			const maxParts = Math.max(1, cells.length - header.length + 1);
@@ -1207,12 +1207,17 @@ export function parseRegistry(registryText: string) {
 	const exact = uniqueLabels(entries, (row) => row.label);
 	// Reserve every possible prefix. A path or a display name can itself contain brackets.
 	const reserved = new Set<string>();
+	const pathClaims = new Map<string, string | null>();
 	const bare = entries.filter(({ label }) => {
 		if (!unsafe(label) && !(label.endsWith("]") && label.includes(" [")))
 			return true;
 		reserved.add(projectLabel(label));
 		for (const match of label.matchAll(/ \[/g)) {
 			reserved.add(projectLabel(label.slice(0, match.index)));
+			if (label.endsWith("]")) {
+				const path = label.slice(match.index + 2, -1);
+				pathClaims.set(path, pathClaims.has(path) ? null : label);
+			}
 		}
 		return false;
 	});
@@ -1220,9 +1225,15 @@ export function parseRegistry(registryText: string) {
 	type Project = Pick<InventoryProject, "projectName" | "relativePath">;
 	return (inventory: Project[]) => {
 		const owners = uniqueLabels(inventory, (p) => projectLabel(p.projectName));
+		const paths = uniqueLabels(inventory, (p) => p.relativePath);
 		return (project: Project): RegistryEntry | undefined => {
 			const qualified = project.projectName + " [" + project.relativePath + "]";
-			if (unsafe(qualified)) return;
+			if (unsafe(qualified) || !paths.get(project.relativePath)) return;
+			if (
+				pathClaims.has(project.relativePath) &&
+				pathClaims.get(project.relativePath) !== qualified
+			)
+				return;
 			if (exact.has(qualified)) {
 				if (
 					qualified.indexOf(" [") !== qualified.lastIndexOf(" [") ||
