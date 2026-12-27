@@ -362,7 +362,7 @@ test("hydration respects explicit completion and concrete reference targets", as
 		});
 		const prefix = Array.from({ length: 25 }, () => ref(1, "a"));
 		const preview = ref(1, type === "page" ? "Untitled" : "Anonymous");
-		for (const conflict of ["complete", "target", "ok"]) {
+		for (const conflict of ["complete", "target", "text", "ok"]) {
 			const Name = {
 				id: "title",
 				type: "title",
@@ -382,7 +382,10 @@ test("hydration respects explicit completion and concrete reference targets", as
 				}),
 				retrieveFullTitle: async () => [
 					...prefix,
-					ref(conflict === "target" ? 2 : 1, "resolved"),
+					ref(
+						conflict === "target" ? 2 : 1,
+						conflict === "ok" ? preview.plain_text : "resolved",
+					),
 				],
 				retrievePageState: async () => ({
 					id: page.id,
@@ -400,7 +403,9 @@ test("hydration respects explicit completion and concrete reference targets", as
 				retainPartialSelectors: true,
 			});
 			if (conflict === "ok")
-				expect((await read)[0]?.title).toBe("a".repeat(25) + "resolved");
+				expect((await read)[0]?.title).toBe(
+					"a".repeat(25) + preview.plain_text,
+				);
 			else await expect(read).rejects.toThrow(/changed during|Inconsistent/);
 		}
 	}

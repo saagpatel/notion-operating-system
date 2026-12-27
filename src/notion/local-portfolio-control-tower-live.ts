@@ -89,8 +89,8 @@ export interface NotionPageProperty {
 	has_more?: boolean;
 	title?: IdentityFragment[];
 	rich_text?: IdentityFragment[];
-	select?: { name?: string | null } | null;
-	status?: { name?: string | null } | null;
+	select?: { id?: string; name?: string | null } | null;
+	status?: { id?: string; name?: string | null } | null;
 	multi_select?: Array<{ name?: string }>;
 	relation?: Array<{ id: string }>;
 	people?: Array<{ id?: string }>;
@@ -135,6 +135,7 @@ export interface FetchAllPagesOptions {
 			string,
 			{
 				type: string;
+				selectionOptions?: Array<{ id: string; name: string }>;
 				id?: string;
 				relation?: { data_source_id?: string };
 				rollup?: {
@@ -502,6 +503,16 @@ export async function fetchAllPages(
 			} else {
 				if (cell.type !== "select" && cell.type !== "status") throw fail();
 				const selected = cell[cell.type];
+				const choices = schema?.properties[name]?.selectionOptions;
+				if (
+					selected &&
+					choices &&
+					!choices.some(
+						(choice) =>
+							choice.id === selected.id && choice.name === selected.name,
+					)
+				)
+					throw fail();
 				if (
 					(cell.type === "select" ? "status" : "select") in cell ||
 					(selected !== null &&
@@ -535,6 +546,7 @@ export async function fetchAllPages(
 				{
 					id: propertyKey(column.id),
 					type: column.type,
+					selectionOptions: column.selectionOptions,
 					relation: normalizedReferenceId(column.relation?.data_source_id),
 					rollup: propertyKey(column.rollup?.relation_property_id),
 					rolledUp: propertyKey(column.rollup?.rollup_property_id),
@@ -1681,7 +1693,10 @@ function alignPreview(
 		const afterCap = cappedReference(resolved) && ++references > 25;
 		const redacted =
 			afterCap &&
-			item?.plain_text ===
+			item &&
+			mentionTarget(item) === undefined &&
+			item.href == null &&
+			item.plain_text ===
 				(resolved.mention?.type === "user" ? "Anonymous" : "Untitled");
 		if (
 			item &&

@@ -582,6 +582,36 @@ function extractRequiredId(sourceUrl: string, alias: string): string {
 	return id;
 }
 
+// Preserve only the option identities used by snapshot projections.
+function selectionMetadata(property: {
+	type: string;
+	select?: { options?: unknown };
+	status?: { options?: unknown };
+}) {
+	if (property.type !== "select" && property.type !== "status") return {};
+	const descriptor = property[property.type];
+	if (descriptor === undefined) return {};
+	const options = descriptor?.options;
+	if (!Array.isArray(options)) return { unsupported: true };
+	const selectionOptions: Array<{ id: string; name: string }> = [];
+	const ids = new Set<string>(),
+		names = new Set<string>();
+	for (const option of options) {
+		if (
+			typeof option?.id !== "string" ||
+			!option.id.trim() ||
+			typeof option.name !== "string" ||
+			!option.name.trim() ||
+			ids.has(option.id) ||
+			names.has(option.name)
+		)
+			return { unsupported: true };
+		ids.add(option.id);
+		names.add(option.name);
+		selectionOptions.push({ id: option.id, name: option.name });
+	}
+	return { selectionOptions };
+}
 function mapPropertySchema(
 	name: string,
 	property: {
@@ -594,6 +624,7 @@ function mapPropertySchema(
 ): PropertySchema {
 	return {
 		...markers(property),
+		...selectionMetadata(property),
 		...(property.type === "relation" && property.relation
 			? { relation: { data_source_id: property.relation.data_source_id } }
 			: {}),

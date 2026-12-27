@@ -1029,6 +1029,32 @@ test("receipt binds the build log and verifies the full session set and blocker"
 		else await expect(read()).rejects.toThrow(/snapshot count/);
 	}
 	Object.assign(client, { retrievePageState: original });
+	const ref = (plain_text: string, id?: string) => ({
+		plain_text,
+		type: "mention",
+		mention: { type: "page", page: { id } },
+	});
+	const prefix = Array.from({ length: 25 }, () => ref("A", id));
+	const blocker = properties["Biggest Blocker"];
+	const previous = client.retrieveRichTextIdentity;
+	const saved = blocker.rich_text;
+	Object.assign(client, {
+		retrieveRichTextIdentity: async () => [
+			...prefix,
+			ref("different", id),
+			text("tail"),
+		],
+	});
+	for (const target of [id, undefined]) {
+		Object.assign(blocker, { rich_text: [...prefix, ref("Untitled", target)] });
+		if (target)
+			await expect(read()).rejects.toThrow(
+				/blocker preview|Inconsistent project title/,
+			);
+		else await expect(read()).resolves.toHaveLength(1);
+	}
+	blocker.rich_text = saved;
+	Object.assign(client, { retrieveRichTextIdentity: previous });
 	url = "https://example.invalid/other";
 	await expect(read()).rejects.toThrow(/changed during title hydration/);
 	url = "";
@@ -1175,4 +1201,72 @@ test("unsupported selector schema remains opaque even if a row looks empty", asy
 			.mockResolvedValueOnce(withColumns("Project Key")),
 	});
 	await expect(read()).rejects.toThrow(/schema changed/);
+});
+
+test("single-page receipt compares live option IDs and labels after enumeration", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	for (const type of ["select", "status"]) {
+		const schema = (name: string) => ({
+			...projectSchema,
+			properties: {
+				...projectSchema.properties,
+				"Current State": {
+					id: "state",
+					type,
+					[type]: { options: [{ id: "state-id", name }] },
+				},
+			},
+		});
+		const client = Object.create(
+			DirectNotionClient.prototype,
+		) as DirectNotionClient;
+		const requestJson = vi
+			.fn()
+			.mockResolvedValueOnce(schema("Active"))
+			.mockResolvedValueOnce(schema("Active"))
+			.mockResolvedValueOnce(schema("Paused"));
+		const queryDataSourcePages = vi
+			.fn()
+			.mockResolvedValue({
+				results: [
+					{
+						id: "1".repeat(32),
+						parent: { data_source_id: projectSchema.id },
+						in_trash: false,
+						properties: {
+							...baseFields,
+							Name: {
+								type: "title",
+								id: "title",
+								title: [{ plain_text: "Same" }],
+							},
+							"Current State": {
+								id: "state",
+								type,
+								[type]: { id: "state-id", name: "Active" },
+							},
+						},
+					},
+				],
+				has_more: false,
+			});
+		Object.assign(client, { http: { requestJson }, queryDataSourcePages });
+		const first = await client.retrieveDataSource(projectSchema.id);
+		expect(first.properties["Current State"]?.selectionOptions).toEqual([
+			{ id: "state-id", name: "Active" },
+		]);
+		await expect(
+			fetchProjectInventory(
+				client,
+				projectSchema.id,
+				"Name",
+				first,
+				true,
+				"snapshot",
+				buildLogId,
+			),
+		).rejects.toThrow(/schema changed/);
+		expect(queryDataSourcePages).toHaveBeenCalledTimes(1);
+	}
 });
