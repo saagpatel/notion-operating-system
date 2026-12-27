@@ -2114,4 +2114,23 @@ test("confirmation checks both hydrated content and visible preview", async () =
 	}
 	read.mockResolvedValueOnce({ ...current, incomplete: true });
 	await expect(confirm()).rejects.toThrow(DestinationConflict);
+
+	const parent = { type: "data_source_id", data_source_id: projectSchema.id };
+	read.mockResolvedValueOnce({
+		...current,
+		rawParent: { ...parent, page_id: id },
+	});
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
+	Reflect.deleteProperty(client, "retrievePageState");
+	const raw = { ...page, parent, url: "" };
+	const http = { requestJson: vi.fn().mockResolvedValue(raw) };
+	Object.assign(client, { http });
+	await expect(confirm()).resolves.toBeUndefined();
+	http.requestJson.mockResolvedValueOnce({ ...raw, incomplete: true });
+	await expect(confirm()).rejects.toThrow(/Incomplete project page/);
+	http.requestJson.mockResolvedValueOnce({
+		...raw,
+		parent: { ...parent, page_id: id },
+	});
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
 });
