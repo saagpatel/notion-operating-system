@@ -506,18 +506,17 @@ export async function fetchAllPages(
 				const selected = cell[cell.type];
 				const choices = schema?.properties[name]?.selectionOptions;
 				if (
-					selected &&
-					choices &&
-					!choices.some(
-						(choice) =>
-							choice.id === selected.id && choice.name === selected.name,
-					)
-				)
-					throw fail();
-				if (
 					(cell.type === "select" ? "status" : "select") in cell ||
+					!Array.isArray(choices) ||
 					(selected !== null &&
-						(typeof selected?.name !== "string" || !selected.name.trim()))
+						(typeof selected?.id !== "string" ||
+							!selected.id.trim() ||
+							typeof selected.name !== "string" ||
+							!selected.name.trim() ||
+							!choices.some(
+								(choice) =>
+									choice.id === selected.id && choice.name === selected.name,
+							)))
 				)
 					throw fail();
 			}

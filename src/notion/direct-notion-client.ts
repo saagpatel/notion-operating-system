@@ -589,6 +589,8 @@ function selectionMetadata(property: {
 	status?: { options?: unknown };
 }) {
 	if (property.type !== "select" && property.type !== "status") return {};
+	if ((property.type === "select" ? "status" : "select") in property)
+		return { unsupported: true };
 	const descriptor = property[property.type];
 
 	const options = descriptor?.options;
