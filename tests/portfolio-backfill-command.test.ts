@@ -58,7 +58,7 @@ vi.mock(
 					url: "",
 					title: "Signal",
 					properties: {
-						"Local Project": { relation: [{ id: "1".repeat(32) }] },
+						"Local Project": { relation: [{ id: rows[0]!.id }] },
 						Status: { select: { name: "Active" } },
 						[source ? "Last Synced At" : "Occurred At"]: { date: { start } },
 					},
@@ -68,7 +68,7 @@ vi.mock(
 	}),
 );
 const rows = ["1", "2", "3"].map((n) => ({
-	id: n.repeat(32),
+	id: "aaaaaaaa-aaaa-4aaa-8aaa-" + n.repeat(12),
 	title: "Project " + n,
 	url: "",
 	properties: {},
