@@ -583,12 +583,24 @@ function extractRequiredId(sourceUrl: string, alias: string): string {
 }
 
 // Preserve only the option identities used by snapshot projections.
-function selectionMetadata(property: {
-	type: string;
-	select?: { options?: unknown };
-	status?: { options?: unknown; groups?: unknown };
-}) {
+function selectionMetadata(
+	key: string,
+	property: {
+		name?: string;
+		id?: string;
+		type: string;
+		select?: { options?: unknown };
+		status?: { options?: unknown; groups?: unknown };
+	},
+) {
 	if (property.type !== "select" && property.type !== "status") return {};
+	if (
+		!key.trim() ||
+		(property.name !== undefined && property.name !== key) ||
+		typeof property.id !== "string" ||
+		!decodeURIComponent(propertyKey(property.id)).trim()
+	)
+		return { unsupported: true };
 	if (
 		markedPayload(property) ||
 		Object.keys(property).some(
@@ -669,7 +681,7 @@ function mapPropertySchema(
 ): PropertySchema {
 	return {
 		...markers(property),
-		...selectionMetadata(property),
+		...selectionMetadata(name, property),
 		...(property.type === "relation" && property.relation
 			? { relation: { data_source_id: property.relation.data_source_id } }
 			: {}),

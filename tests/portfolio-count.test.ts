@@ -788,6 +788,8 @@ test("live selection schemas retain exact option identities and reject gaps and 
 			).toMatchObject({ unsupported: true });
 		}
 		for (const invalid of [
+			{ name: "Priority", [type]: { options: good } },
+			{ id: "%20", [type]: { options: good } },
 			{},
 			{ select: { options: good }, status: { options: good } },
 			...[
