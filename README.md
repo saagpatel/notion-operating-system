@@ -164,7 +164,7 @@ This is read-only by default. It groups stale `Active Build` projects by the mos
 From a checkout with development dependencies installed, run
 
 ```bash
-node --import tsx src/portfolio-audit/report-details.ts
+TSX_DISABLE_CACHE=1 node --import tsx src/portfolio-audit/report-details.ts
 ```
 
 This read-only command prints one JSON snapshot of the local portfolio generation.
