@@ -1,3 +1,8 @@
+import {
+	matchProjectLabels,
+	uniqueLabels,
+} from "../portfolio-audit/unique-labels.js";
+import { normalizedReferenceId } from "./identity-fragment.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
 
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
@@ -187,16 +192,22 @@ export async function runActivityRefreshCommand(
 				)
 			: [];
 
-	const datasetByTitle = new Map(
-		dataset.projects.map(
-			(project) => [normalizeTitle(project.projectName), project] as const,
-		),
+	const matchProject = matchProjectLabels(
+		dataset.projects,
+		projectPages,
+		(page) => textFromRichText(page.properties["Local Path"]),
 	);
+	const pageId = (page: DataSourcePageRef) =>
+		normalizedReferenceId(page.id) ?? "";
+	const destinations = uniqueLabels(projectPages, pageId);
+	const withheldActivityTitles: string[] = [];
 	const buildPagesByProjectId = buildPages.reduce<
 		Map<string, BuildSessionEvidence[]>
 	>((map, page) => {
 		const evidence = toBuildSessionEvidence(page);
-		for (const projectId of relationIds(page.properties["Local Project"])) {
+		for (const ref of relationIds(page.properties["Local Project"])) {
+			const projectId = normalizedReferenceId(ref);
+			if (!projectId) continue;
 			const bucket = map.get(projectId) ?? [];
 			bucket.push(evidence);
 			map.set(projectId, bucket);
@@ -207,7 +218,9 @@ export async function runActivityRefreshCommand(
 		.map((page) => toExternalSignalEventRecord(page))
 		.filter((event) => event.signalType === "Workflow Run" && event.occurredAt)
 		.reduce<Map<string, WorkflowRunEvidence[]>>((map, event) => {
-			for (const projectId of event.localProjectIds) {
+			for (const ref of event.localProjectIds) {
+				const projectId = normalizedReferenceId(ref);
+				if (!projectId) continue;
 				const bucket = map.get(projectId) ?? [];
 				bucket.push({ occurredAt: event.occurredAt });
 				map.set(projectId, bucket);
@@ -218,21 +231,39 @@ export async function runActivityRefreshCommand(
 	let lastActiveUpdates = 0;
 	let buildDateUpdates = 0;
 	let buildRelationUpdates = 0;
+	let withheldBuildRelations = 0;
 	const sampleChanges: ActivityRefreshProjectChange[] = [];
 
 	for (const page of projectPages) {
-		const project = datasetByTitle.get(normalizeTitle(page.title));
+		const project = matchProject(page);
+		if (project === null) withheldActivityTitles.push(page.title);
+		if (!destinations.get(pageId(page))) continue;
+		const directBuilds = buildPagesByProjectId.get(pageId(page)) ?? [];
+		const invalidBuild = directBuilds.some(
+			(build) => !normalizedReferenceId(build.id),
+		);
 		const buildEvidence = selectLatestBuildEvidence({
-			buildSessions: buildPagesByProjectId.get(page.id) ?? [],
-			workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
+			buildSessions: directBuilds,
+			workflowRuns: workflowRunsByProjectId.get(pageId(page)) ?? [],
 		});
 		const currentLastActive = dateValue(page.properties["Last Active"]);
 		const currentLastBuildDate = dateValue(
 			page.properties["Last Build Session Date"],
 		);
-		const currentBuildSessionIds = relationIds(
-			page.properties["Build Sessions"],
-		);
+		const cell = page.properties["Build Sessions"];
+		// Relation updates replace the entire array. A partial preview cannot authorize one.
+		const complete =
+			cell?.type === "relation" &&
+			cell.has_more === false &&
+			Array.isArray(cell.relation) &&
+			cell.relation.every((ref) => normalizedReferenceId(ref?.id));
+		// A preview can prove presence, never absence or completeness.
+		const currentBuildSessionIds =
+			cell?.type === "relation" && Array.isArray(cell.relation)
+				? cell.relation
+						.filter((ref) => normalizedReferenceId(ref?.id))
+						.map((ref) => ref.id)
+				: [];
 		const nextBuildSessionIds = uniqueIds([
 			...currentBuildSessionIds,
 			...buildEvidence.buildSessionIds,
@@ -250,16 +281,22 @@ export async function runActivityRefreshCommand(
 			lastActiveUpdates += 1;
 		}
 
-		if (
-			nextBuildSessionIds.length > 0 &&
-			!sameIds(currentBuildSessionIds, nextBuildSessionIds)
-		) {
-			updates["Build Sessions"] = relationValue(nextBuildSessionIds);
-			change.buildSessionsLinked = {
-				from: currentBuildSessionIds.length,
-				to: nextBuildSessionIds.length,
-			};
-			buildRelationUpdates += 1;
+		if (invalidBuild || !sameIds(currentBuildSessionIds, nextBuildSessionIds)) {
+			if (
+				invalidBuild ||
+				!complete ||
+				!nextBuildSessionIds.every((id) => normalizedReferenceId(id)) ||
+				nextBuildSessionIds.length > 100
+			) {
+				withheldBuildRelations++;
+			} else {
+				updates["Build Sessions"] = relationValue(nextBuildSessionIds);
+				change.buildSessionsLinked = {
+					from: currentBuildSessionIds.length,
+					to: nextBuildSessionIds.length,
+				};
+				buildRelationUpdates += 1;
+			}
 		}
 
 		const shouldAdvanceBuildDate =
@@ -300,9 +337,11 @@ export async function runActivityRefreshCommand(
 		ok: true,
 		live,
 		changedRows,
+		withheldActivityTitles,
 		lastActiveUpdates,
 		buildDateUpdates,
 		buildRelationUpdates,
+		withheldBuildRelations,
 		sampleChanges,
 	};
 	recordCommandOutputSummary(output);
@@ -327,13 +366,6 @@ function textFromRichText(
 		.trim();
 }
 
-function normalizeTitle(value: string): string {
-	return value
-		.trim()
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, "");
-}
-
 function sameIds(left: string[], right: string[]): boolean {
 	return (
 		JSON.stringify(uniqueIds(left).sort()) ===
@@ -342,7 +374,13 @@ function sameIds(left: string[], right: string[]): boolean {
 }
 
 function uniqueIds(values: string[]): string[] {
-	return [...new Set(values.filter((value) => value.trim().length > 0))];
+	const seen = new Set<string>();
+	return values.filter((value) => {
+		const key = normalizedReferenceId(value) ?? value.trim();
+		if (!key || seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
 }
 
 if (isDirectExecution(import.meta.url)) {
