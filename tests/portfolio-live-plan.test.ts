@@ -270,8 +270,12 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 									data_source_id: data.sourceId,
 									type: "dual_property",
 									dual_property: {
-										synced_property_id:
-											data.mismatch === "reverseNumeric"
+										synced_property_id: [
+											"singleStable",
+											"singleConflict",
+										].includes(data.creation)
+											? "unrelated"
+											: data.mismatch === "reverseNumeric"
 												? 42
 												: ["reverse", "conflictingReaders"].includes(
 															data.mismatch,
@@ -316,6 +320,21 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 				Object.assign(properties, {
 					Unrelated: { id: "unrelated", type: "unsupported" },
 				});
+				if (["singleStable", "singleConflict"].includes(data.creation))
+					return {
+						id,
+						properties: {
+							...properties,
+							"Build Sessions": {
+								...properties["Build Sessions"],
+								relation: {
+									type: "single_property",
+									single_property: {},
+									data_source_id: data.buildId,
+								},
+							},
+						},
+					};
 				if (data.mismatch === "conflictingReaders")
 					return {
 						id,
@@ -391,7 +410,19 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				titlePropertyName: "Name",
 				properties:
 					id === data.sourceId
-						? data.columns
+						? ["singleStable", "singleConflict"].includes(data.creation)
+							? {
+									...data.columns,
+									"Build Sessions": {
+										...data.columns["Build Sessions"],
+										relation: {
+											type: "single_property",
+											single_property: {},
+											data_source_id: data.buildId,
+										},
+									},
+								}
+							: data.columns
 						: {
 								...data.columns,
 								"Signal Type": { id: "signal", type: "select" },
@@ -400,8 +431,18 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 									id: "relation",
 									type: "relation",
 									relation: {
+										type: "dual_property",
+										dual_property: {
+											synced_property_id: [
+												"singleStable",
+												"singleConflict",
+											].includes(data.creation)
+												? "unrelated"
+												: "links",
+										},
 										data_source_id:
-											data.mismatch === "wrongEvent" && id !== data.buildId
+											(data.initial === "wrongBuild" && id === data.buildId) ||
+											(data.mismatch === "wrongEvent" && id !== data.buildId)
 												? data.buildId
 												: data.sourceId,
 									},
@@ -995,6 +1036,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			"advance",
 			"moved",
 			"added",
+			"singleStable",
 			"singleConflict",
 			"corrected",
 			"existingMoved",
@@ -1017,6 +1059,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 				"advance",
 				"moved",
 				"added",
+				"singleStable",
 				"singleConflict",
 				"corrected",
 				"existingMoved",
@@ -1071,7 +1114,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			if (mode === "corrected") expect(data.sourceReads).toBe(2);
 			if (mode === "secondMove") expect(data.sourceReads).toBe(2);
 			if (
-				["added", "singleConflict", "secondMove"].includes(mode) ||
+				["added", "secondMove"].includes(mode) ||
 				mode === "existingMoved" ||
 				mode === "moved" ||
 				mode === "late"
@@ -1082,7 +1125,9 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			expect(patch, mode).toBeDefined();
 			expect(patch["Build Sessions"].relation).toContainEqual({ id: session });
 			expect(patch["Last Build Session Date"]).toEqual(
-				mode === "Session Date" ? { date: { start: "2024-01-03" } } : undefined,
+				["singleStable", "Session Date"].includes(mode)
+					? { date: { start: "2024-01-03" } }
+					: undefined,
 			);
 		}
 		data.advance = false;
@@ -1963,6 +2008,7 @@ test("initial source outages preserve independent updates and report failure", a
 						"session schema",
 						"SDK session schema",
 						"SDK project schema",
+						"wrongBuild",
 						"lastBinding",
 						"numeric",
 					]
@@ -2020,11 +2066,17 @@ test("initial source outages preserve independent updates and report failure", a
 					...(refresh &&
 					initial !== "sessions" &&
 					initial !== "SDK session schema" &&
+					initial !== "wrongBuild" &&
 					initial !== "SDK project schema"
 						? { "Build Sessions": { relation: [{ id: session }] } }
 						: {}),
 				});
-				if (initial === "numeric" || initial === "lastBinding") continue;
+				if (
+					initial === "wrongBuild" ||
+					initial === "numeric" ||
+					initial === "lastBinding"
+				)
+					continue;
 				expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
 					inventoryFailures: [initial],
 					ok: false,
@@ -2050,38 +2102,55 @@ test("a newer inventory edit vetoes a stale direct read", async () => {
 		prev = process.exitCode;
 	try {
 		data.source = "generation";
-		for (const refresh of [true, false]) {
-			const row = {
-				id,
-				title: "Example",
-				url: "",
-				properties: {
-					"Last Active": { type: "date", id: "active", date: null },
-				},
-			};
-			projects
-				.mockReset()
-				.mockResolvedValueOnce([row])
-				.mockResolvedValue([
-					{
-						...row,
-						properties: {
-							"Last Active": {
-								type: "date",
-								id: "active",
-								date: { start: "2025-02-02", end: null },
+		for (const omit of [false, true])
+			for (const refresh of [true, false]) {
+				const row = {
+					id,
+					title: "Example",
+					url: "",
+					properties: {
+						"Last Active": { type: "date", id: "active", date: null },
+						"Last Build Session Date": { type: "date", id: "when", date: null },
+					},
+				};
+				projects
+					.mockReset()
+					.mockResolvedValueOnce([row])
+					.mockResolvedValue(
+						omit
+							? []
+							: [
+									{
+										...row,
+										properties: {
+											"Last Active": {
+												type: "date",
+												id: "active",
+												date: { start: "2025-02-02", end: null },
+											},
+										},
+									},
+								],
+					);
+				builds
+					.mockReset()
+					.mockResolvedValueOnce([
+						{
+							id: "22222222-2222-4222-8222-222222222222",
+							properties: {
+								"Session Date": { type: "date", date: { start: "2024-01-01" } },
+								"Local Project": { type: "relation", relation: [{ id }] },
 							},
 						},
-					},
-				]);
-			builds.mockReset().mockResolvedValue([]);
-			update.mockClear();
-			data.stale = true;
-			if (refresh) await runActivityRefreshCommand({ live: true });
-			else await main(["--live"]);
-			expect(projects.mock.calls.length).toBeGreaterThan(1);
-			expect(update).not.toHaveBeenCalled();
-		}
+					])
+					.mockResolvedValue([]);
+				update.mockClear();
+				data.stale = true;
+				if (refresh) await runActivityRefreshCommand({ live: true });
+				else await main(["--live"]);
+				expect(projects.mock.calls.length).toBeGreaterThan(1);
+				expect(update).not.toHaveBeenCalled();
+			}
 	} finally {
 		data.stale = false;
 		data.source = "legacy";

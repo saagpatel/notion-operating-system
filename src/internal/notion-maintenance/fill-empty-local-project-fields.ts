@@ -374,6 +374,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				intelligence &&
 				plan.updatedFields.some((name) => name !== buildField)
 			) {
+				let failed = false;
 				const fresh = await fetchProjectInventory(
 					sdk,
 					source,
@@ -381,13 +382,17 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					schema,
 					true,
 				).catch(() => {
+					failed = true;
 					ownershipReadFailures.push(page.id);
 					return [];
 				});
 				const refreshed = fresh.find((candidate) => candidate.id === page.id);
 				if (
-					refreshed &&
-					(refreshed.lastEditedTime !== page.lastEditedTime ||
+					!failed &&
+					(!refreshed ||
+						fresh.filter((candidate) => candidate.id === page.id).length !==
+							1 ||
+						refreshed.lastEditedTime !== page.lastEditedTime ||
 						!isDeepStrictEqual(refreshed.properties, page.properties))
 				) {
 					ownershipReadFailures.push(page.id);

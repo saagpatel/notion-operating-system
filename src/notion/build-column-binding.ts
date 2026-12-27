@@ -68,6 +68,7 @@ export async function buildBindings(
 			}
 		>;
 	},
+	directBuild?: { id: string; properties: Record<string, Column> },
 ) {
 	const [build, event, project] = await Promise.all(
 		[
@@ -109,6 +110,20 @@ export async function buildBindings(
 	}
 	const buildProject = build?.("Local Project", "relation"),
 		eventProject = event?.("Local Project", "relation");
+	const directLocal = directBuild?.properties["Local Project"];
+	const consistent =
+		!directBuild ||
+		(!!directLocal &&
+			!!buildProject &&
+			!markedPayload(directLocal) &&
+			normalizedReferenceId(directBuild.id) ===
+				normalizedReferenceId(buildId) &&
+			directLocal.type === "relation" &&
+			(directLocal.name === undefined ||
+				directLocal.name === "Local Project") &&
+			propertyKey(directLocal.id) === propertyKey(buildProject.id) &&
+			normalizedReferenceId(directLocal.relation?.data_source_id) ===
+				normalizedReferenceId(projectId));
 	function local(column: Column | undefined, row: DataSourcePageRef) {
 		return (
 			!!column &&
@@ -125,6 +140,7 @@ export async function buildBindings(
 	) {
 		return (
 			!!build &&
+			consistent &&
 			(!eventId || !!event) &&
 			(!directEvents ||
 				normalizedReferenceId(directEvents.id) ===
@@ -227,7 +243,20 @@ export async function buildBindings(
 				return false;
 			}
 		}
-		if (!source?.relation) return false;
+		if (!source?.relation || !consistent) return false;
+		if (directBuild) {
+			const observed = directLocal?.relation;
+			if (
+				!observed ||
+				observed.type !== source.relation.type ||
+				"dual_property" in observed !== "dual_property" in source.relation ||
+				"single_property" in observed !==
+					"single_property" in source.relation ||
+				propertyKey(observed.dual_property?.synced_property_id) !==
+					propertyKey(reverse)
+			)
+				return false;
+		}
 		if (relation.type === "single_property")
 			return (
 				!!relation.single_property &&

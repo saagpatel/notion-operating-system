@@ -271,6 +271,7 @@ export async function runActivityRefreshCommand(
 			true,
 			inventoryFailures,
 			eventSchema,
+			"id" in buildSchema ? buildSchema : undefined,
 		);
 	const binding = await bind();
 	const completeBuildInventory =
@@ -477,6 +478,7 @@ export async function runActivityRefreshCommand(
 
 		if (live) {
 			if (change.lastActive) {
+				let failed = false;
 				const fresh = await fetchProjectInventory(
 					sdk,
 					config.database.dataSourceId,
@@ -484,13 +486,17 @@ export async function runActivityRefreshCommand(
 					projectSchema,
 					true,
 				).catch(() => {
+					failed = true;
 					ownershipReadFailures.push(page.id);
 					return [];
 				});
 				const refreshed = fresh.find((candidate) => candidate.id === page.id);
 				if (
-					refreshed &&
-					(refreshed.lastEditedTime !== page.lastEditedTime ||
+					!failed &&
+					(!refreshed ||
+						fresh.filter((candidate) => candidate.id === page.id).length !==
+							1 ||
+						refreshed.lastEditedTime !== page.lastEditedTime ||
 						!isDeepStrictEqual(refreshed.properties, page.properties))
 				) {
 					ownershipReadFailures.push(page.id);
