@@ -1,11 +1,26 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import { main } from "../src/internal/notion-maintenance/create-local-project-rows-from-truth.js";
-import { activityDate } from "../src/portfolio-audit/portfolio-truth.js";
-const { request } = vi.hoisted(() => ({
+import {
+	activityDate,
+	indexTruthProjects,
+	joinProjectPages,
+} from "../src/portfolio-audit/portfolio-truth.js";
+let home: string;
+beforeEach(async () => {
+	home = await mkdtemp(join(tmpdir(), "create-home-"));
+	vi.stubEnv("HOME", home);
+});
+afterEach(async () => {
+	vi.unstubAllEnvs();
+	await rm(home, { recursive: true, force: true });
+});
+const inventory = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+const { request, installed } = vi.hoisted(() => ({
 	request: vi.fn(),
+	installed: vi.fn(),
 }));
 vi.mock("../src/cli/context.js", () => ({
 	resolveRequiredNotionToken: () => "fixture",
@@ -16,15 +31,108 @@ vi.mock("../src/cli/command-summary.js", () => ({
 vi.mock("../src/notion/notion-sdk.js", () => ({
 	createNotionSdkClient: () => ({ request }),
 }));
+vi.mock("../src/portfolio-generation-reader.js", async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import("../src/portfolio-generation-reader.js")
+	>()),
+	readPortfolioTruth: installed,
+}));
 vi.mock(
 	"../src/notion/local-portfolio-control-tower-live.js",
 	async (importOriginal) => ({
 		...(await importOriginal<
 			typeof import("../src/notion/local-portfolio-control-tower-live.js")
 		>()),
-		fetchAllPages: async () => [],
+		fetchProjectInventory: inventory,
 	}),
 );
+function row(project_key: string, path: string, display_name = "Alpha") {
+	return { identity: { project_key, path, display_name } };
+}
+test("creates from the explicit file and preserves the key if another project reuses the path", async () => {
+	const root = await mkdtemp(join(tmpdir(), "create-rows-"));
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		const file = join(root, "explicit.json");
+		await writeFile(
+			file,
+			JSON.stringify({
+				projects: [row("a", "demo "), row("other", "demo", "Other")],
+			}),
+		);
+		installed.mockResolvedValue({
+			authoritative: true,
+			payload: { projects: [row("b", "elsewhere")] },
+		});
+		request.mockClear();
+		const args = ["--live", "--truth-path", file, "--project-path", "demo "];
+		request.mockResolvedValueOnce({ properties: {} });
+		await expect(main(args)).rejects.toThrow(/Project Key/);
+		expect(request).toHaveBeenCalledTimes(1);
+		request
+			.mockResolvedValueOnce({
+				properties: { "Project Key": { type: "rich_text" } },
+			})
+			.mockResolvedValueOnce({ id: "new", url: "" });
+		await main(args);
+		expect(installed).not.toHaveBeenCalled();
+		expect(request).toHaveBeenCalledTimes(3);
+		const post = request.mock.calls[2]![0] as {
+			method: string;
+			body: {
+				properties: Record<
+					string,
+					{ rich_text: { text: { content: string } }[] }
+				>;
+			};
+		};
+		expect(post.method).toBe("post");
+		const read = (name: string) => ({
+			type: "rich_text",
+			rich_text: post.body.properties[name]!.rich_text.map((v) => ({
+				plain_text: v.text.content,
+			})),
+		});
+		const properties = {
+			"Project Key": read("Project Key"),
+			"Local Path": read("Local Path"),
+		};
+		expect(properties["Project Key"].rich_text[0]?.plain_text).toBe("a");
+		expect(properties["Local Path"].rich_text[0]?.plain_text).toMatch(
+			/\/demo $/,
+		);
+		const next = indexTruthProjects({
+			projects: [row("a", "moved"), row("b", "demo ", "Beta")],
+		});
+		const page = { title: "Alpha", id: "one", url: "", properties };
+		expect(joinProjectPages([page], next.lookup)[0]).toEqual({
+			state: "unknown",
+		});
+		expect(
+			joinProjectPages(
+				[{ ...page, properties: { "Local Path": read("Local Path") } }],
+				next.lookup,
+			)[0]?.row?.identity.project_key,
+		).toBeUndefined();
+		const count = request.mock.calls.length;
+		await writeFile(
+			file,
+			JSON.stringify({
+				projects: [
+					{
+						identity: { project_key: 42, path: "demo ", display_name: "Alpha" },
+					},
+				],
+			}),
+		);
+		await expect(main(args)).rejects.toThrow(/unknown/);
+		expect(request).toHaveBeenCalledTimes(count);
+	} finally {
+		log.mockRestore();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 test("uses Pacific dates across UTC midnight and respects date-only fields", () => {
 	for (const input of [
 		"2026-12-25T23:59:59Z",
@@ -58,7 +166,12 @@ test("omits unknown activity at creation even when the command has a run date", 
 				derived: { last_meaningful_activity_at: value },
 			};
 			await writeFile(file, JSON.stringify({ projects: [project] }));
-			request.mockResolvedValue({ id: "created", url: "" });
+			request.mockClear();
+			request
+				.mockResolvedValueOnce({
+					properties: { "Project Key": { type: "rich_text" } },
+				})
+				.mockResolvedValueOnce({ id: "created", url: "" });
 			await main([
 				"--live",
 				"--truth-path",
@@ -68,6 +181,8 @@ test("omits unknown activity at creation even when the command has a run date", 
 				"--today",
 				"2025-03-04",
 			]);
+			expect(request).toHaveBeenCalledTimes(2);
+			expect(request.mock.calls[0]![0].method).toBe("get");
 			const post = request.mock.calls.at(-1)![0];
 			expect(post.method).toBe("post");
 			if (value === "2024-02-29" || value === "2025-03-04")
@@ -80,3 +195,117 @@ test("omits unknown activity at creation even when the command has a run date", 
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("preserves the exact requested title through selection and creation", async () => {
+	const root = await mkdtemp(join(tmpdir(), "exact-name-"));
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		const file = join(root, "truth.json");
+		await writeFile(
+			file,
+			JSON.stringify({
+				projects: [row("a", "one", "Alpha"), row("b", "two", "Alpha ")],
+			}),
+		);
+		request.mockClear();
+		request
+			.mockResolvedValueOnce({
+				properties: { "Project Key": { type: "rich_text" } },
+			})
+			.mockResolvedValueOnce({ id: "new", url: "" });
+		await main(["--live", "--truth-path", file, "--project-title", "Alpha "]);
+		expect(request).toHaveBeenCalledTimes(2);
+		const post = request.mock.calls[1]![0];
+		expect(post.method).toBe("post");
+		expect(post.body.properties.Name.title[0].text.content).toBe("Alpha ");
+		expect(post.body.properties["Project Key"].rich_text[0].text.content).toBe(
+			"b",
+		);
+	} finally {
+		log.mockRestore();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("serializes overlapping creation by key and path", async () => {
+	const file = join(home, "truth.json");
+	await writeFile(file, JSON.stringify({ projects: [row("a", "demo")] }));
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	let exists = false;
+	inventory.mockImplementation(async () =>
+		exists
+			? [
+					{
+						id: "existing",
+						title: "Alpha",
+						properties: {
+							Name: { type: "title", title: [{ plain_text: "Alpha" }] },
+							"Project Key": {
+								type: "rich_text",
+								rich_text: [{ plain_text: "a" }],
+							},
+						},
+					},
+				]
+			: [],
+	);
+	request
+		.mockReset()
+		.mockResolvedValueOnce({
+			properties: { "Project Key": { type: "rich_text" } },
+		})
+		.mockImplementationOnce(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			exists = true;
+			return { id: "existing", url: "" };
+		})
+		.mockResolvedValueOnce({
+			properties: { "Project Key": { type: "rich_text" } },
+		});
+	try {
+		const args = ["--live", "--truth-path", file];
+		await Promise.all([
+			main([...args, "--project-key", "a"]),
+			main([...args, "--project-path", "demo"]),
+		]);
+		expect(request.mock.calls.map(([op]) => op.method)).toEqual([
+			"get",
+			"post",
+			"get",
+		]);
+		expect(
+			log.mock.calls.filter(([output]) => output.includes("skip-existing")),
+		).toHaveLength(1);
+	} finally {
+		log.mockRestore();
+		inventory.mockResolvedValue([]);
+	}
+});
+
+test("holds the destination after an uncertain POST even if the inventory still looks empty", async () => {
+	const file = join(home, "truth.json");
+	await writeFile(file, JSON.stringify({ projects: [row("a", "demo")] }));
+	request
+		.mockReset()
+		.mockResolvedValueOnce({
+			properties: { "Project Key": { type: "rich_text" } },
+		})
+		.mockRejectedValueOnce(new Error("timeout"));
+	inventory.mockReset().mockResolvedValue([]);
+	const args = ["--live", "--truth-path", file];
+	await expect(main([...args, "--project-key", "a"])).rejects.toThrow(
+		/Reconcile.*demo/,
+	);
+	await expect(main([...args, "--project-path", "demo"])).rejects.toThrow(
+		/Reconcile.*demo/,
+	);
+	expect(inventory).toHaveBeenCalledTimes(1);
+	expect(request.mock.calls.map(([op]) => op.method)).toEqual(["get", "post"]);
+});
+
+// These fixtures inject pages downstream of fetchProjectInventory. Issuance and
+// rejection of unverified copies are covered at the reader boundary.
+vi.mock("../src/portfolio-audit/project-page-proof.js", () => ({
+	pageProof: () => "inline",
+	completeInventory: () => true,
+}));
