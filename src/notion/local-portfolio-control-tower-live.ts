@@ -132,6 +132,30 @@ function projectParent(value: unknown, source: string) {
 	);
 }
 
+const conflictingIds = new WeakMap<
+	DataSourcePageRef,
+	{
+		source: string;
+		blocked: Set<string>;
+		bindings: Map<string, { name: string; type: string }>;
+	}
+>();
+export function ambiguousInventoryId(
+	page: DataSourcePageRef,
+	key: string,
+	source: string,
+	name: string,
+	type: unknown,
+) {
+	const proof = conflictingIds.get(page);
+	return (
+		!proof ||
+		proof.source !== normalizedReferenceId(source) ||
+		proof.bindings.get(key)?.name !== name ||
+		proof.bindings.get(key)?.type !== type ||
+		proof.blocked.has(key)
+	);
+}
 const pendingTitles = new WeakMap<
 	DataSourcePageRef,
 	{ kind: "inline" | "complete"; inventory: Readonly<{ size: number }> }
@@ -241,6 +265,74 @@ export async function fetchAllPages(
 						});
 					},
 				});
+	// Preserve conflicting IDs across both scans and hydration before partial
+	// selector normalization can erase an original claim.
+	const bindings = new Map<string, { name: string; type: string }>();
+	if (options.exactProjectIdentity)
+		for (const [name, column] of Object.entries(schema?.properties ?? {})) {
+			const id = propertyKey(column.id);
+			if (id && typeof column.type === "string" && !markedPayload(column))
+				bindings.set(id, { name, type: column.type });
+		}
+	const values = new Map<string, Map<string, unknown>>();
+	const conflicts = new Map<string, Set<string>>();
+	const owners = new Map<string, Map<string, string>>();
+	const identities = new Map<string, Map<string, string>>();
+	function trackIds(
+		pageId: unknown,
+		cells: Record<string, unknown> | undefined,
+	) {
+		const id = normalizedReferenceId(pageId);
+		if (!id) return;
+		const seen = owners.get(id) ?? new Map<string, string>();
+		owners.set(id, seen);
+		const named = identities.get(id) ?? new Map<string, string>();
+		identities.set(id, named);
+		const observed = values.get(id) ?? new Map<string, unknown>();
+		values.set(id, observed);
+		const blocked = conflicts.get(id) ?? new Set<string>();
+		conflicts.set(id, blocked);
+		// Evidence must agree with the schema even if a different ID or
+		// missing cell is observed only during the first scan.
+		for (const [name, column] of Object.entries(schema?.properties ?? {})) {
+			const expected = propertyKey(column.id);
+			const cell = cells?.[name] as
+				{ id?: unknown; type?: unknown } | undefined;
+			if (
+				expected &&
+				(propertyKey(cell?.id) !== expected || cell?.type !== column.type)
+			)
+				blocked.add(expected);
+			if (expected && cell && name !== titlePropertyName) {
+				const payload =
+					name === "Project Key" || name === "Local Path"
+						? selectorEvidence(
+								{ properties: cells as DataSourcePageRef["properties"] },
+								name,
+							)
+						: { ...cell, id: propertyKey(cell.id) };
+				if (
+					observed.has(name) &&
+					!isDeepStrictEqual(observed.get(name), payload)
+				)
+					blocked.add(expected);
+				else if (!observed.has(name))
+					observed.set(name, structuredClone(payload));
+			}
+		}
+		for (const [name, value] of Object.entries(cells ?? {})) {
+			const key = propertyKey((value as { id?: unknown } | null)?.id);
+			if (!key) continue;
+			if (seen.has(key) && seen.get(key) !== name) blocked.add(key);
+			const previous = named.get(name);
+			if (previous && previous !== key) {
+				blocked.add(previous);
+				blocked.add(key);
+			}
+			named.set(name, key);
+			seen.set(key, name);
+		}
+	}
 	const titles = new WeakMap<DataSourcePageRef, unknown>();
 	const first = await enumerate();
 	if (!options.exactProjectIdentity || !first.multiple) return first.pages;
@@ -388,6 +480,8 @@ export async function fetchAllPages(
 				let verified: unknown;
 				let hydratedCell = false;
 
+				if (options.exactProjectIdentity) trackIds(page.id, page.properties);
+
 				if (
 					options.exactProjectIdentity &&
 					title?.type === "title" &&
@@ -400,6 +494,7 @@ export async function fetchAllPages(
 					const client = reader();
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
+					trackIds(page.id, refreshed.properties);
 					if (
 						incompleteEnvelope(refreshed) ||
 						!singleTitle(refreshed.properties, titlePropertyName) ||
@@ -571,6 +666,12 @@ export async function fetchAllPages(
 		const inventory = Object.freeze({ size: pages.length });
 		if (options.exactProjectIdentity)
 			for (const [index, page] of pages.entries()) {
+				const blocked = conflicts.get(normalizedReferenceId(page.id) ?? "");
+				conflictingIds.set(page, {
+					bindings,
+					blocked: blocked ?? new Set<string>(),
+					source: normalizedReferenceId(dataSourceId)!,
+				});
 				pendingTitles.set(page, {
 					inventory,
 					kind: completed.has(index) ? "complete" : "inline",
@@ -878,7 +979,7 @@ function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
 	return item.href ?? null;
 }
 
-function selectorEvidence(
+export function selectorEvidence(
 	page: Pick<DataSourcePageRef, "properties">,
 	name: "Project Key" | "Local Path",
 ) {
