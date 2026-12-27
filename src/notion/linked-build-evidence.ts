@@ -77,11 +77,28 @@ function identified(
 	sessions: boolean | null,
 ) {
 	const ids = new Map<string, string>();
+	const options = new Map<string, string>(),
+		labels = new Map<string, string>(),
+		names = new Map<string, string>();
+	const members = new Set<string>();
 	return rows.every((row) => {
+		const member = normalizedReferenceId(row.id);
+		if (!member || members.has(member)) return false;
+		members.add(member);
 		const fields = ["Local Project"];
 		if (sessions !== null && linked(row, project)) {
 			if (sessions) fields.push("Session Date");
 			else {
+				const signal = classification(row.properties["Signal Type"]);
+				if (!signal) return false;
+				const { option, name } = signal;
+				if (
+					(options.has(option) && options.get(option) !== name) ||
+					(labels.has(name) && labels.get(name) !== option)
+				)
+					return false;
+				options.set(option, name);
+				labels.set(name, option);
 				fields.push("Signal Type");
 				if (row.properties["Signal Type"]?.select?.name === "Workflow Run")
 					fields.push("Occurred At");
@@ -91,6 +108,8 @@ function identified(
 			if (!sourceCell(row.properties, name)) return false;
 			const id = propertyKey(row.properties[name]!.id)!;
 			if (ids.has(name) && ids.get(name) !== id) return false;
+			if (names.has(id) && names.get(id) !== name) return false;
+			names.set(id, name);
 			ids.set(name, id);
 			return true;
 		});
