@@ -66,7 +66,7 @@ test("checks target presence, ownership, revision and description dependencies s
 		parentDataSourceId: data.sourceId,
 	};
 	const fields = ["Last Meaningful Work"];
-	function check(
+	async function check(
 		before: Parameters<typeof confirmPage>[1],
 		after:
 			| typeof now
@@ -76,6 +76,30 @@ test("checks target presence, ownership, revision and description dependencies s
 		targets = fields,
 	) {
 		const api = { retrievePageState: async () => after };
+		const { fetchProjectInventory } =
+			await import("../src/notion/local-portfolio-control-tower-live.js");
+		if (before.properties.Name === title) {
+			const raw = {
+				...before,
+				archived: false,
+				last_edited_time: before.lastEditedTime,
+				parent: { data_source_id: data.sourceId },
+			};
+			const [issued] = await fetchProjectInventory(
+				{
+					request: async () => ({
+						results: [raw],
+						has_more: false,
+						next_cursor: null,
+					}),
+				} as never,
+				data.sourceId,
+				"Name",
+				{ id: data.sourceId, properties: page.properties },
+				true,
+			);
+			before = issued!;
+		}
 		return confirmPage(
 			api as unknown as Parameters<typeof confirmPage>[0],
 			before,
