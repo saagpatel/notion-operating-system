@@ -1,6 +1,7 @@
 import { test, expect, vi } from "vitest";
-const { update, projects, builds } = vi.hoisted(() => ({
+const { update, projects, builds, data } = vi.hoisted(() => ({
 	update: vi.fn(),
+	data: { source: "legacy", doc: "" },
 	projects: vi.fn(),
 	builds: vi.fn(),
 }));
@@ -24,12 +25,17 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 	buildProjectIntelligenceDataset: async () => ({
 		projects: [],
-		scope: { sourceCoverage: { source: "legacy" } },
+		scope: { sourceCoverage: { source: data.source } },
 	}),
 	joinIntelligencePages: (rows: unknown[]) =>
 		rows.map(() => ({
 			state: "matched",
-			row: { lastActive: "2024-02-02", projectKey: "stale" },
+			row: {
+				primaryContextDoc: data.doc,
+				relativePath: "alpha",
+				lastActive: "2024-02-02",
+				projectKey: "stale",
+			},
 		})),
 }));
 vi.mock(
@@ -95,5 +101,47 @@ test("legacy matches cannot authorize patches and oversized relations do not sup
 		).toBe(true);
 	} finally {
 		log.mockRestore();
+	}
+});
+
+test("generation plans leave missing context and run commands empty until a document is discovered", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const rich = { type: "rich_text", rich_text: [] };
+	projects.mockResolvedValue([
+		{
+			id: "11111111-1111-4111-8111-111111111111",
+			title: "Alpha",
+			url: "",
+			properties: {
+				Name: { type: "title", title: [{ plain_text: "Alpha" }] },
+				"Project Key": rich,
+				"Local Path": rich,
+				"Primary Context Doc": rich,
+				"Primary Run Command": rich,
+			},
+		},
+	]);
+	builds.mockReset().mockResolvedValue([]);
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		data.source = "generation";
+		for (const doc of ["", "AGENTS.md"]) {
+			data.doc = doc;
+			update.mockClear();
+			await main(["--live"]);
+			const properties = update.mock.calls[0]?.[0].properties;
+			expect(properties).toBeDefined();
+			expect(properties).not.toHaveProperty("Primary Run Command");
+			if (doc)
+				expect(
+					properties["Primary Context Doc"].rich_text[0].text.content,
+				).toBe(doc);
+			else expect(properties).not.toHaveProperty("Primary Context Doc");
+		}
+	} finally {
+		log.mockRestore();
+		data.source = "legacy";
+		data.doc = "";
 	}
 });

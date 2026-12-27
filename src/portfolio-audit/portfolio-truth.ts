@@ -173,7 +173,7 @@ function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
 	return groups;
 }
 
-function validKey(key: unknown): key is string {
+export function validKey(key: unknown): key is string {
 	return (
 		typeof key === "string" &&
 		key.length > 0 &&

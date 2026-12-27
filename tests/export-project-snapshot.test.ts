@@ -52,7 +52,7 @@ async function writePortfolioGenerationFixture(
 				},
 				derived: {
 					attention_state: "active-product",
-					last_meaningful_activity_at: "2026-08-29",
+					last_meaningful_activity_at: "2026-08-27T10:00:00Z",
 				},
 			},
 		],
@@ -568,6 +568,11 @@ test("intelligence uses the verified generation and never recovers a damaged one
 			registry: { matched: 1 },
 		});
 		expect(result.projects[0]?.projectKey).toBe("generated");
+		expect(result.projects[0]?.primaryContextDoc).toBe("");
+		await writeFile(path.join(root, "example", "AGENTS.md"), "Context");
+		expect(
+			(await buildProjectIntelligenceDataset()).projects[0]?.primaryContextDoc,
+		).toBe("AGENTS.md");
 		await writeFile(path.join(generationDir, "portfolio-truth.json"), "{}");
 		await expect(buildProjectIntelligenceDataset()).rejects.toThrow(
 			/integrity mismatch/,

@@ -1,5 +1,3 @@
-import { losAngelesToday } from "../utils/date.js";
-import { snapshotRevision } from "../notion/snapshot-revision.js";
 import { readWorkbook } from "../workbooks/file-workbook.js";
 import { readPortfolioTruth } from "../portfolio-generation-reader.js";
 import {
@@ -945,23 +943,16 @@ async function loadParsedSources() {
 
 		loadWorkbookRows(),
 	]);
-	let observed = losAngelesToday();
-	if (readback.authoritative) {
-		for (const timestamp of [
-			readback.generationCreatedAt,
-			readback.payload["generated_at"],
-		]) {
-			if (!snapshotRevision(timestamp)) {
-				observed = "";
-				break;
-			}
-			const day = losAngelesToday(new Date(timestamp));
-			if (day < observed) observed = day;
-		}
-	}
 	return {
 		authoritative: readback.authoritative,
-		truth: indexTruthProjects(readback.payload, observed, {
+		truth: indexTruthProjects(readback.payload, undefined, {
+			cutoffs: readback.authoritative
+				? [
+						readback.generationCreatedAt,
+						readback.payload["generated_at"],
+						new Date().toISOString(),
+					]
+				: [],
 			allowEmpty: true,
 		}),
 		workbookRows,
@@ -1200,13 +1191,7 @@ async function inspectProjectSignals(
 		"IMPLEMENTATION-ROADMAP.md",
 		"RESUMPTION-PROMPT.md",
 		"HINSITE.md",
-	]
-		.filter(
-			(name) =>
-				filenames.has(name) ||
-				Boolean(statExists(path.join(projectPath, name))),
-		)
-		.map((name) => name);
+	].filter((name) => filenames.has(name));
 
 	const packageJson = hasPackageJson
 		? await safeReadJson(path.join(projectPath, "package.json"))

@@ -385,6 +385,20 @@ test("backfill binds the key and path together and refuses unreadable selectors"
 			target,
 		),
 	).toEqual({});
+	const keyless = identityBackfill(before, {
+		projectKey: "",
+		relativePath: "old",
+	});
+	expect(keyless).toEqual({});
+	const replacement = indexTruthProjects({
+		projects: [project("b", "old", "Beta")],
+	});
+	expect(
+		joinProjectPages(
+			[{ ...before, properties: { ...before.properties, ...keyless } }],
+			replacement.lookup,
+		)[0]?.state,
+	).not.toBe("matched");
 	const patch = identityBackfill(before, target);
 	expect(Object.keys(patch).sort()).toEqual(["Local Path", "Project Key"]);
 	expect(

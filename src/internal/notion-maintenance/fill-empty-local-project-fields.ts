@@ -2,6 +2,7 @@ import "../../config/load-default-env.js";
 
 import {
 	activityDate,
+	validKey,
 	pageIdentity,
 	projectPath,
 } from "../../portfolio-audit/portfolio-truth.js";
@@ -28,7 +29,6 @@ import {
 	datePropertyValue,
 	fetchAllPages,
 	fetchProjectInventory,
-	multiSelectValue,
 	richTextValue,
 	selectPropertyValue,
 	selectValue,
@@ -366,6 +366,7 @@ export function identityBackfill(
 	const id = pageIdentity(page);
 	if (
 		!id ||
+		!validKey(project.projectKey) ||
 		!project.relativePath ||
 		project.relativePath.length > 2000 ||
 		project.projectKey.length > 2000 ||
@@ -385,7 +386,7 @@ export function identityBackfill(
 	)
 		return {};
 	const values: Record<string, ReturnType<typeof richTextValue>> = {};
-	if (project.projectKey && !id.key) {
+	if (!id.key) {
 		if (page.properties["Project Key"]?.type !== "rich_text") return {};
 		values["Project Key"] = richTextValue(project.projectKey);
 	}
@@ -532,263 +533,53 @@ function buildFieldPlan(
 	const updatedFields: string[] = [];
 	const activity = backfillActivity(live, intelligence, today);
 
-	fillRichText(
-		properties,
-		updatedFields,
-		"Primary Run Command",
-		live.primaryRunCommand,
-		firstNonEmpty(intelligence?.primaryRunCommand, deriveRunCommand(live)),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Primary Context Doc",
-		live.primaryContextDoc,
-		firstNonEmpty(
-			intelligence?.primaryContextDoc,
-			derivePrimaryContextDoc(live, intelligence),
-		),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Summary",
-		live.summary,
-		firstNonEmpty(
-			intelligence?.canonicalSummary,
-			deriveOneLinePitch(live, intelligence),
-		),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"One-Line Pitch",
-		live.oneLinePitch,
-		deriveOneLinePitch(live, intelligence),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Problem Solved",
-		live.problemSolved,
-		firstNonEmpty(
-			intelligence?.problemSolved,
-			live.oneLinePitch,
-			deriveOneLinePitch(live, intelligence),
-		),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Primary User",
-		live.primaryUser,
-		derivePrimaryUser(live, intelligence),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Last Meaningful Work",
-		live.lastMeaningfulWork,
-		activity.lastMeaningfulWork,
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Known Risks",
-		live.knownRisks,
-		deriveKnownRisks(live, intelligence),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Audit Notes",
-		live.auditNotes,
-		deriveAuditNotes(live, intelligence),
-	);
+	// Display-only heuristics must not become persistent facts.
 	if (intelligence) {
 		const identity = identityBackfill(page, intelligence);
 		Object.assign(properties, identity);
 		updatedFields.push(...Object.keys(identity));
+		for (const [name, current, value] of [
+			[
+				"Primary Context Doc",
+				live.primaryContextDoc,
+				intelligence.primaryContextDoc,
+			],
+			["Summary", live.summary, intelligence.canonicalSummary],
+			["Stack", live.stack, intelligence.stack],
+			["Merged Into", live.mergedInto, intelligence.mergedInto],
+		] as const) {
+			const cell = page.properties[name];
+			if (
+				!value?.trim() ||
+				value.length > 2000 ||
+				current.trim() ||
+				cell?.type !== "rich_text" ||
+				markedPayload(cell) ||
+				!Array.isArray(cell.rich_text) ||
+				cell.rich_text.length
+			)
+				continue;
+			properties[name] = richTextValue(value);
+			updatedFields.push(name);
+		}
+		const notes = page.properties["Project Health Notes"];
+		if (
+			notes?.type === "rich_text" &&
+			!markedPayload(notes) &&
+			Array.isArray(notes.rich_text) &&
+			!notes.rich_text.length
+		) {
+			const health = healthProperties(
+				live.projectHealthNotes,
+				intelligence,
+				"",
+			);
+			Object.assign(properties, health);
+			updatedFields.push(...Object.keys(health));
+		}
 	}
-	fillRichText(
-		properties,
-		updatedFields,
-		"Start Here",
-		live.startHere,
-		deriveStartHere(live, intelligence),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Stack",
-		live.stack,
-		firstNonEmpty(intelligence?.stack, deriveStack(live)),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Next Move",
-		live.nextMove,
-		firstNonEmpty(intelligence?.nextMove, deriveNextMove(live)),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Biggest Blocker",
-		live.biggestBlocker,
-		intelligence?.biggestBlocker || deriveBlocker(live),
-	);
-	const health = healthProperties(
-		live.projectHealthNotes,
-		intelligence,
-		deriveProjectHealthNotes(live, intelligence),
-	);
-	Object.assign(properties, health);
-	updatedFields.push(...Object.keys(health));
-	fillRichText(
-		properties,
-		updatedFields,
-		"Key Integrations",
-		live.keyIntegrations,
-		deriveKeyIntegrations(live, intelligence),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Missing Core Pieces",
-		live.missingCorePieces,
-		deriveMissingCorePieces(live, intelligence),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Monetization / Strategic Value",
-		live.monetizationValue,
-		deriveMonetizationValue(live, intelligence),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Value / Outcome",
-		live.valueOutcome,
-		deriveValueOutcome(live, intelligence),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Completion",
-		live.completion,
-		deriveCompletion(live, intelligence),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Readiness",
-		live.readiness,
-		deriveReadiness(live, intelligence),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Merged Into",
-		live.mergedInto,
-		deriveMergedInto(live, intelligence),
-	);
-
 	Object.assign(properties, selections);
 	updatedFields.push(...Object.keys(selections));
-	fillSelect(
-		properties,
-		updatedFields,
-		"Source Group",
-		live.sourceGroup,
-		intelligence?.sourceGroup || "Standalone Projects",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Current State",
-		live.currentState,
-		intelligence?.currentState || "Active Build",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Portfolio Call",
-		live.portfolioCall,
-		intelligence?.portfolioCall || "Build Now",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Category",
-		live.category,
-		intelligence?.canonicalCategory || inferCategory(live, intelligence),
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Docs Quality",
-		live.docsQuality,
-		intelligence?.docsQuality || inferDocsQuality(live),
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Test Posture",
-		live.testPosture,
-		intelligence?.testPosture || "Unknown",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Evidence Confidence",
-		live.evidenceConfidence,
-		intelligence?.evidenceConfidence || "Low",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Setup Friction",
-		live.setupFriction,
-		intelligence?.setupFriction || "Low",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Runs Locally",
-		live.runsLocally,
-		intelligence?.runsLocally || "Unknown",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Build Maturity",
-		live.buildMaturity,
-		intelligence?.buildMaturity || "Idea",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Ship Readiness",
-		live.shipReadiness,
-		intelligence?.shipReadiness || "Not Ready",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Effort to Demo",
-		live.effortToDemo,
-		intelligence?.effortToDemo || "Unknown",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Effort to Ship",
-		live.effortToShip,
-		intelligence?.effortToShip || "Unknown",
-	);
-
 	fillSelect(
 		properties,
 		updatedFields,
@@ -816,34 +607,6 @@ function buildFieldPlan(
 		"Latest Deployment Status",
 		live.latestDeploymentStatus,
 		summary.latestDeploymentStatus,
-	);
-
-	fillMultiSelect(
-		properties,
-		updatedFields,
-		"Project Shape",
-		live.projectShape,
-		firstNonEmptyArray(
-			intelligence?.projectShape,
-			deriveProjectShape(live, intelligence),
-		),
-	);
-	fillMultiSelect(
-		properties,
-		updatedFields,
-		"Deployment Surface",
-		live.deploymentSurface,
-		firstNonEmptyArray(
-			intelligence?.deploymentSurface,
-			deriveDeploymentSurface(live, intelligence),
-		),
-	);
-	fillMultiSelect(
-		properties,
-		updatedFields,
-		"Integration Tags",
-		live.integrationTags,
-		deriveIntegrationTags(live, intelligence),
 	);
 
 	fillDate(
@@ -1003,24 +766,6 @@ export function readLiveProjectSnapshot(
 	};
 }
 
-function fillRichText(
-	properties: Record<string, unknown>,
-	updatedFields: string[],
-	name: string,
-	current: string,
-	fallback: string,
-): void {
-	if (current.trim() || !fallback.trim()) {
-		return;
-	}
-	const literal =
-		name === "Primary Run Command" || name === "Primary Context Doc";
-	properties[name] = richTextValue(
-		literal ? fallback : ensureSentence(fallback),
-	);
-	updatedFields.push(name);
-}
-
 function fillSelect(
 	properties: Record<string, unknown>,
 	updatedFields: string[],
@@ -1032,20 +777,6 @@ function fillSelect(
 		return;
 	}
 	properties[name] = selectPropertyValue(fallback);
-	updatedFields.push(name);
-}
-
-function fillMultiSelect(
-	properties: Record<string, unknown>,
-	updatedFields: string[],
-	name: string,
-	current: string[],
-	fallback: string[],
-): void {
-	if (current.length > 0 || fallback.length === 0) {
-		return;
-	}
-	properties[name] = multiSelectValue(fallback);
 	updatedFields.push(name);
 }
 
@@ -1075,385 +806,6 @@ function fillNumber(
 	}
 	properties[name] = { number: fallback };
 	updatedFields.push(name);
-}
-
-function deriveRunCommand(live: LiveProjectSnapshot): string {
-	if (live.startHere.trim()) {
-		return (
-			live.startHere.replace(/^Open\s+/i, "").trim() ||
-			"Open the local files directly"
-		);
-	}
-	return "Open the local files directly";
-}
-
-function derivePrimaryContextDoc(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	if (intelligence?.primaryContextDoc?.trim()) {
-		return intelligence.primaryContextDoc;
-	}
-	return "README.md";
-}
-
-function deriveOneLinePitch(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	if (intelligence?.oneLinePitch?.trim()) {
-		return intelligence.oneLinePitch;
-	}
-	const override = SPECIAL_SUMMARY_OVERRIDES.get(live.title);
-	if (override) {
-		return override;
-	}
-	return `${humanizeTitle(live.title)} is the current operating project row for this workflow and its next build slice.`;
-}
-
-function derivePrimaryUser(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	const text =
-		`${live.category} ${live.oneLinePitch} ${intelligence?.canonicalSummary ?? ""}`.toLowerCase();
-	if (/incident|ticket|support|kb|notion|internal|ops/.test(text)) {
-		return "Internal operators and support-facing power users.";
-	}
-	if (/job|resume|application/.test(text)) {
-		return "The solo operator managing the job-search workflow and its outputs.";
-	}
-	if (/game|creative|studio|album|visual/.test(text)) {
-		return "End users exploring the interactive experience plus the solo builder shaping it.";
-	}
-	if (/developer|repo|audit|cli|tool|translator|mcp/.test(text)) {
-		return "The solo builder and other technical power users running the workflow directly.";
-	}
-	return "The solo builder and internal power users who need this workflow to work reliably.";
-}
-
-function deriveKnownRisks(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	const blocker = firstNonEmpty(
-		live.biggestBlocker,
-		intelligence?.biggestBlocker,
-	);
-	if (blocker) {
-		return blocker;
-	}
-	if ((live.runsLocally || "").toLowerCase() === "unknown") {
-		return "The main risk is that the current local run path has not been revalidated recently.";
-	}
-	return "The main risk is that the core workflow still needs a fresh end-to-end validation pass.";
-}
-
-function deriveProjectHealthNotes(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	const state =
-		live.currentState || intelligence?.currentState || "Active Build";
-	const build =
-		live.buildMaturity || intelligence?.buildMaturity || "Functional Core";
-	const readiness =
-		live.shipReadiness || intelligence?.shipReadiness || "Needs Hardening";
-	return `${state} — build maturity is ${build.toLowerCase()} and ship readiness is ${readiness.toLowerCase()}.`;
-}
-
-function deriveAuditNotes(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	const summary = firstNonEmpty(
-		live.oneLinePitch,
-		intelligence?.canonicalSummary,
-		deriveOneLinePitch(live, intelligence),
-	);
-	return `Audit refresh captured this project as ${summary.toLowerCase()}`;
-}
-
-function deriveKeyIntegrations(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	if (intelligence?.keyIntegrations?.trim()) {
-		return intelligence.keyIntegrations;
-	}
-	const parts = uniqueStrings([
-		...live.deploymentSurface,
-		live.stack,
-		live.primaryTool,
-		...live.integrationTags,
-		live.primaryContextDoc,
-	]);
-	if (parts.length > 0) {
-		return parts.join(", ");
-	}
-	return "Local repo workflow, Notion project tracking, and the primary run path documented on the page.";
-}
-
-function deriveMissingCorePieces(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	if (intelligence?.missingCorePieces?.trim()) {
-		return intelligence.missingCorePieces;
-	}
-	const blocker = firstNonEmpty(
-		live.biggestBlocker,
-		intelligence?.biggestBlocker,
-	);
-	if (blocker) {
-		return `Still needs the blocker resolved: ${trimTrailingPeriod(blocker)}.`;
-	}
-	const readiness =
-		live.shipReadiness || intelligence?.shipReadiness || "Not Ready";
-	if (readiness === "Ship-Ready") {
-		return "Still needs final packaging, launch proof, and a tidy release handoff.";
-	}
-	return "Still needs a verified end-to-end workflow, stronger proof capture, and a tighter next execution slice.";
-}
-
-function deriveMonetizationValue(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	const text =
-		`${live.category} ${live.oneLinePitch} ${intelligence?.canonicalSummary ?? ""}`.toLowerCase();
-	if (/commercial|saas|compliance|job|application/.test(text)) {
-		return "Commercial upside with strong portfolio proof if the workflow is finished and validated.";
-	}
-	if (/incident|support|knowledge|notion|ops/.test(text)) {
-		return "Strategic internal leverage by turning repeated operational work into a reusable system.";
-	}
-	if (/game|creative|studio|visual/.test(text)) {
-		return "High showcase value if the project is pushed to a polished, demo-ready finish.";
-	}
-	if (/foundation|library|reusable|mcp|tool/.test(text)) {
-		return "Strategic portfolio leverage because the project can compound across multiple future builds.";
-	}
-	return "Strategic value comes from turning the current workflow into a stronger proof point and reusable portfolio asset.";
-}
-
-function deriveValueOutcome(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	if (intelligence?.valueOutcome?.trim()) {
-		return intelligence.valueOutcome;
-	}
-	const summary = firstNonEmpty(
-		live.problemSolved,
-		live.oneLinePitch,
-		intelligence?.canonicalSummary,
-	);
-	if (!summary) {
-		return "Turns this project into a clearer portfolio proof point once the next slice is validated.";
-	}
-	return `Turns the current ${summary.toLowerCase()} into a clearer portfolio asset once the next slice is validated.`;
-}
-
-function deriveCompletion(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	if (intelligence?.completion?.trim()) {
-		return intelligence.completion;
-	}
-	const state = (
-		live.currentState ||
-		intelligence?.currentState ||
-		"Active Build"
-	).toLowerCase();
-	if (state === "shipped") {
-		return "Core workflow is already shipped; remaining work is maintenance, polish, and stronger release proof.";
-	}
-	if (state === "ready for review" || state === "ready to demo") {
-		return "Core workflow is largely in place, but the project still needs validation, polish, and a bounded finish slice before it can be treated as complete.";
-	}
-	if (state === "parked" || state === "archived") {
-		return "A partial foundation exists, but completion is intentionally paused unless the project is reopened.";
-	}
-	return "The project has a real foundation, but completion still depends on executing the next build slice, resolving the main blocker, and proving the core workflow end to end.";
-}
-
-function deriveReadiness(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	if (intelligence?.readiness?.trim()) {
-		return intelligence.readiness;
-	}
-	const build =
-		live.buildMaturity || intelligence?.buildMaturity || "Functional Core";
-	const readiness =
-		live.shipReadiness || intelligence?.shipReadiness || "Not Ready";
-	const docs = (
-		live.docsQuality ||
-		intelligence?.docsQuality ||
-		"Usable"
-	).toLowerCase();
-	const tests = (
-		live.testPosture ||
-		intelligence?.testPosture ||
-		"unknown"
-	).toLowerCase();
-	const runStatus = (
-		live.runsLocally ||
-		intelligence?.runsLocally ||
-		"Unknown"
-	).toLowerCase();
-	return `${build} with ${readiness.toLowerCase()} posture. Docs are ${docs}, tests are ${tests}, local run status is ${runStatus}, and the next move is ${trimTrailingPeriod(firstNonEmpty(live.nextMove, intelligence?.nextMove, "to verify the main workflow"))}.`;
-}
-
-function deriveMergedInto(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	if (intelligence?.mergedInto?.trim()) {
-		return intelligence.mergedInto;
-	}
-	if (/\(staging\)/i.test(live.title)) {
-		return "Canonical staging surface for this project.";
-	}
-	return "No merge target; treat this row as the canonical operating surface.";
-}
-
-function deriveStartHere(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	if (intelligence?.startHere?.trim()) {
-		return intelligence.startHere;
-	}
-	const command = deriveRunCommand(live);
-	return command === "Open the local files directly"
-		? "Open the local files directly and confirm the primary workflow."
-		: `Run ${command} and verify the primary workflow.`;
-}
-
-function deriveStack(live: LiveProjectSnapshot): string {
-	return SPECIAL_STACK_OVERRIDES.get(live.title) ?? "Local project workflow";
-}
-
-function deriveNextMove(live: LiveProjectSnapshot): string {
-	const command = deriveRunCommand(live);
-	return command === "Open the local files directly"
-		? "Open the local files directly, confirm the intended workflow, and capture the next real blocker."
-		: `Run ${command}, verify the happy path, and capture the first blocker.`;
-}
-
-function deriveBlocker(live: LiveProjectSnapshot): string {
-	if (SPECIAL_BLOCKER_OVERRIDES.has(live.title)) {
-		return SPECIAL_BLOCKER_OVERRIDES.get(live.title) ?? "";
-	}
-	return "A specific blocker is not documented yet; rerun the primary workflow and capture the first failure.";
-}
-
-function inferCategory(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string {
-	const text =
-		`${live.title} ${live.oneLinePitch} ${intelligence?.canonicalSummary ?? ""}`.toLowerCase();
-	if (/incident|ticket|support|ops|notion|audit|github|mcp/.test(text)) {
-		return "IT Tool";
-	}
-	if (/desktop|macos|menu bar|clipboard/.test(text)) {
-		return "Desktop App";
-	}
-	return "Dev Tool";
-}
-
-function inferDocsQuality(live: LiveProjectSnapshot): string {
-	return live.primaryContextDoc.trim() ? "Usable" : "Missing";
-}
-
-function deriveProjectShape(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string[] {
-	if (/\bsandbox\b/i.test(live.title)) {
-		return ["System", "Tool"];
-	}
-	const category =
-		live.category ||
-		intelligence?.canonicalCategory ||
-		inferCategory(live, intelligence);
-	if (/desktop/i.test(category)) {
-		return ["Product", "Tool"];
-	}
-	if (/it tool|dev tool/i.test(category)) {
-		return ["Tool"];
-	}
-	return ["Tool"];
-}
-
-function deriveDeploymentSurface(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string[] {
-	if (/\bsandbox\b/i.test(live.title)) {
-		return ["Internal Tool"];
-	}
-	const text =
-		`${live.title} ${live.oneLinePitch} ${live.stack} ${intelligence?.canonicalSummary ?? ""}`.toLowerCase();
-	const values: string[] = [];
-	if (/desktop|macos|menu bar|clipboard/.test(text)) {
-		values.push("Desktop");
-	}
-	if (/web|dashboard|portal|page/.test(text)) {
-		values.push("Web");
-	}
-	if (/cli|audit|scaffold|mcp/.test(text)) {
-		values.push("CLI");
-	}
-	if (/internal|ops|support|sandbox/.test(text)) {
-		values.push("Internal Tool");
-	}
-	if (
-		values.length === 0 &&
-		(live.localPath.trim() || intelligence?.relativePath?.trim())
-	) {
-		values.push("CLI");
-	}
-	return uniqueStrings(values.length > 0 ? values : ["Web"]);
-}
-
-function deriveIntegrationTags(
-	live: LiveProjectSnapshot,
-	intelligence?: ProjectIntelligenceRow,
-): string[] {
-	const text =
-		`${deriveKeyIntegrations(live, intelligence)} ${live.stack} ${live.title} ${live.localPath} ${intelligence?.relativePath ?? ""}`.toLowerCase();
-	const values = new Set<string>();
-	if (/github/.test(text)) {
-		values.add("GitHub");
-	}
-	if (/notion/.test(text)) {
-		values.add("Notion");
-	}
-	if (/sqlite/.test(text)) {
-		values.add("SQLite");
-	}
-	if (/ollama/.test(text)) {
-		values.add("Ollama");
-	}
-	if (/vercel/.test(text)) {
-		values.add("Vercel");
-	}
-	if (/slack/.test(text)) {
-		values.add("Slack");
-	}
-	if (
-		values.size === 0 &&
-		(live.localPath.trim() || intelligence?.relativePath?.trim())
-	) {
-		values.add("GitHub");
-	}
-	return [...values];
 }
 
 function groupBuildSessionsByProjectId(
@@ -1513,10 +865,6 @@ function firstNonEmpty(...values: Array<string | undefined>): string {
 	return values.find((value) => Boolean(value?.trim()))?.trim() ?? "";
 }
 
-function firstNonEmptyArray(...values: Array<string[] | undefined>): string[] {
-	return values.find((value) => Array.isArray(value) && value.length > 0) ?? [];
-}
-
 function ensureSentence(value: string): string {
 	const trimmed = value.trim();
 	if (!trimmed) {
@@ -1524,58 +872,6 @@ function ensureSentence(value: string): string {
 	}
 	return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
-
-function trimTrailingPeriod(value: string): string {
-	return value.trim().replace(/[.!?]+$/, "");
-}
-
-function uniqueStrings(values: string[]): string[] {
-	return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
-}
-
-function humanizeTitle(value: string): string {
-	return value
-		.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-		.replace(/[_-]+/g, " ")
-		.trim();
-}
-
-const SPECIAL_SUMMARY_OVERRIDES = new Map<string, string>([
-	[
-		"Screenshot to Data Select",
-		"Desktop workflow for turning screenshots into structured selections and usable data outputs.",
-	],
-	[
-		"da-scaffold",
-		"Starter scaffold for quickly spinning up new local project experiments without rebuilding the operating defaults from scratch.",
-	],
-	[
-		"Sandbox Local Portfolio Project",
-		"Safe sandbox for testing local portfolio actuation, Notion wiring, and operating-system workflow changes.",
-	],
-]);
-
-const SPECIAL_STACK_OVERRIDES = new Map<string, string>([
-	[
-		"Screenshot to Data Select",
-		"Desktop workflow, screenshot processing, local selection tooling",
-	],
-	[
-		"da-scaffold",
-		"Project scaffolding, local templates, developer workflow tooling",
-	],
-	[
-		"Sandbox Local Portfolio Project",
-		"Notion workflow sandbox, local portfolio automation, internal tooling",
-	],
-]);
-
-const SPECIAL_BLOCKER_OVERRIDES = new Map<string, string>([
-	[
-		"Sandbox Local Portfolio Project",
-		"The main blocker is deciding which sandbox experiments should be promoted into durable workflow changes versus left isolated.",
-	],
-]);
 
 if (isDirectExecution(import.meta.url)) {
 	void main().catch((error) => {
