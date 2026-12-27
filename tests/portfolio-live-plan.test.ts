@@ -2136,6 +2136,16 @@ test("a newer inventory edit vetoes a stale direct read", async () => {
 							? []
 							: [
 									{
+										...other,
+										properties: {
+											"Last Build Session Date": {
+												type: "date",
+												id: "when",
+												date: { start: "2025-01-02", end: null },
+											},
+										},
+									},
+									{
 										...row,
 										properties: {
 											"Last Active": {
