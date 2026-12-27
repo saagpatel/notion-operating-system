@@ -93,6 +93,35 @@ test("every declared worksheet must be decoded and inspected", async () => {
 	const sheet = await zip.file(path)!.async("string");
 	const bytes = () => zip.generateAsync({ type: "nodebuffer" });
 	await expect(checkCellFormulas(await bytes())).resolves.toBeUndefined();
+	const bookPart = "xl/workbook.xml",
+		content = await zip.file(bookPart)!.async("string");
+	for (const altered of [
+		content.replace('sheetId="2"', 'sheetId="1"'),
+		content.replace('sheetId="2"', 'sheetId="0"'),
+		content
+			.replace(
+				"<sheets>",
+				'<x:sheets xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+			)
+			.replace("</sheets>", "</x:sheets>"),
+	]) {
+		expect(altered).not.toBe(content);
+		zip.file(bookPart, altered);
+		await expect(checkCellFormulas(await bytes())).rejects.toThrow(
+			/declaration/,
+		);
+	}
+	zip.file(bookPart, content);
+	zip.file(
+		file,
+		xml
+			.replace(
+				"<Relationships ",
+				'<x:Relationships xmlns:x="http://schemas.openxmlformats.org/package/2006/relationships" ',
+			)
+			.replace("</Relationships>", "</x:Relationships>"),
+	);
+	await expect(checkCellFormulas(await bytes())).rejects.toThrow(/declaration/);
 	zip.file(file, xml.replace("sheet2.xml", "summary.xml"));
 	zip.file("xl/worksheets/summary.xml", sheet);
 	zip.remove(path);

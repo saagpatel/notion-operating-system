@@ -47,18 +47,47 @@ function verifyTargets(rels: string, book: string, seen: Set<string>) {
 	function invalid(): never {
 		throw new Error("Ambiguous worksheet declaration");
 	}
+	function pathCheck(
+		parser: SaxesParser<{ xmlns: true }>,
+		path: string[],
+		ns: string,
+	) {
+		const stack: string[] = [];
+		let container = false;
+		parser.on("closetag", () => {
+			stack.pop();
+		});
+		return (local: string, prefix: string, uri: string) => {
+			if (local === "AlternateContent") invalid();
+			const index = path.indexOf(local);
+			if (!stack.length || index >= 0) {
+				if (
+					index !== stack.length ||
+					prefix ||
+					uri !== ns ||
+					stack.some((key, i) => key !== path[i])
+				)
+					invalid();
+				if (index === path.length - 2) {
+					if (container) invalid();
+					container = true;
+				}
+			}
+			stack.push(local);
+			return index === path.length - 1;
+		};
+	}
 	const links = new SaxesParser({ xmlns: true });
+	const relation = pathCheck(
+		links,
+		["Relationships", "Relationship"],
+		"http://schemas.openxmlformats.org/package/2006/relationships",
+	);
 	links.on("opentag", (tag) => {
-		if (tag.local === "AlternateContent") invalid();
-		if (tag.local !== "Relationship") return;
-		if (
-			tag.prefix ||
-			tag.uri !== "http://schemas.openxmlformats.org/package/2006/relationships"
-		)
-			invalid();
+		if (!relation(tag.local, tag.prefix, tag.uri)) return;
 		const id = tag.attributes["Id"]?.value ?? "",
 			type = tag.attributes["Type"]?.value;
-		if (!id || ids.has(id)) invalid();
+		if (!id || Object.hasOwn(Object.prototype, id) || ids.has(id)) invalid();
 		ids.add(id);
 		if (type !== office + "/worksheet") return;
 		const target = tag.attributes["Target"]?.value ?? "";
@@ -73,9 +102,19 @@ function verifyTargets(rels: string, book: string, seen: Set<string>) {
 	links.write(rels).close();
 	if (seen.size) invalid();
 	const declarations = new SaxesParser({ xmlns: true });
+	const declared = pathCheck(
+		declarations,
+		["workbook", "sheets", "sheet"],
+		main,
+	);
+	const sheetIds = new Set<number>();
 	declarations.on("opentag", (tag) => {
-		if (tag.local === "AlternateContent") invalid();
-		if (tag.local !== "sheet") return;
+		if (!declared(tag.local, tag.prefix, tag.uri)) return;
+		const number = tag.attributes["sheetId"]?.value ?? "",
+			numeric = Number(number);
+		if (!/^[1-9]\d*$/.test(number) || numeric > 65534 || sheetIds.has(numeric))
+			invalid();
+		sheetIds.add(numeric);
 		const id = tag.attributes["r:id"],
 			name = tag.attributes["name"]?.value ?? "";
 		if (
