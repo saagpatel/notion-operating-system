@@ -738,6 +738,7 @@ test("a flattened title alone cannot prove a page match", async () => {
 });
 test("preserve category spelling and require every stack member", () => {
 	for (const stack of [
+		Object.assign(new Array<unknown>(3), { 0: "Rust", 2: "Go" }),
 		["Rust", null],
 		["Rust", " "],
 		["Rust", {}],
