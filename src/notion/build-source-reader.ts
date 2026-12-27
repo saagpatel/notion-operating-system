@@ -1,10 +1,14 @@
-import type {DataSourcePageRef} from "./local-portfolio-control-tower-live.js";
-import {normalizedReferenceId} from "./identity-fragment.js";
-import {snapshotRevision} from "./snapshot-revision.js";
-import {markedPayload} from "./property-evidence.js";
-import {activityDate} from "../portfolio-audit/portfolio-truth.js";
-export function activeSource(archived:unknown,trash:unknown){
-return (archived===false||trash===false)&&(archived===undefined||archived===false)&&(trash===undefined||trash===false);
+import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js";
+import { normalizedReferenceId } from "./identity-fragment.js";
+import { snapshotRevision } from "./snapshot-revision.js";
+import { markedPayload } from "./property-evidence.js";
+import { activityDate } from "../portfolio-audit/portfolio-truth.js";
+export function activeSource(archived: unknown, trash: unknown) {
+	return (
+		(archived === false || trash === false) &&
+		(archived === undefined || archived === false) &&
+		(trash === undefined || trash === false)
+	);
 }
 export function eligibleSource(row: DataSourcePageRef) {
 	const cell = row.properties["Local Project"];
@@ -65,12 +69,14 @@ export async function readBuildSources(sdk: Client, source: string) {
 			throw new Error("Incomplete build inventory");
 		for (const row of result.results) {
 			if (
-				incompleteEnvelope(row) ||incompleteEnvelope(row.parent)||incompleteEnvelope(row.properties)||
+				incompleteEnvelope(row) ||
+				incompleteEnvelope(row.parent) ||
+				incompleteEnvelope(row.properties) ||
 				!normalizedReferenceId(row.id) ||
 				row.parent?.type !== "data_source_id" ||
 				normalizedReferenceId(row.parent.data_source_id) !==
 					normalizedReferenceId(source) ||
-				!activeSource(row.archived,row.in_trash)||
+				!activeSource(row.archived, row.in_trash) ||
 				!snapshotRevision(row.last_edited_time) ||
 				!row.properties ||
 				typeof row.properties !== "object" ||
@@ -95,7 +101,12 @@ export async function readBuildSources(sdk: Client, source: string) {
 			return pages;
 		}
 		const next = result.next_cursor;
-		if (typeof next !== "string" || !next.trim() ||next!==next.trim()|| cursors.has(next))
+		if (
+			typeof next !== "string" ||
+			!next.trim() ||
+			next !== next.trim() ||
+			cursors.has(next)
+		)
 			throw new Error("Incomplete build pagination");
 		cursors.add(next);
 		cursor = next;
@@ -112,18 +123,53 @@ export function completeBuildLinks(pages: DataSourcePageRef[]) {
 // Completeness of one enumeration, independent of later source confirmation.
 // A truncated relation may hide any project. A damaged date can only affect
 // owners of the row when membership is complete.
-export function completeRanking(project:string,builds:DataSourcePageRef[],events:DataSourcePageRef[],at:string){
-if(!normalizedReferenceId(project)||!snapshotRevision(at)||!completeBuildLinks(builds)||!completeBuildLinks(events))return false;
-function dated(row:DataSourcePageRef,name:string){
-const cell=row.properties[name];
-if(cell?.type!=="date"||markedPayload(cell))return false;
-if(cell.date===null)return name==="Session Date" && snapshotRevision(row.createdTime)&&!!activityDate(row.createdTime,undefined,[at]);
-return !!cell.date &&typeof cell.date==="object"&&!Array.isArray(cell.date)&&(!("end" in cell.date)||cell.date.end===null)&&!!activityDate(cell.date.start,undefined,[at]);
-}
-return builds.every(row=>!linked(row,project)||dated(row,"Session Date"))&&events.every(row=>{
-if(!linked(row,project))return true;
-const cell=row.properties["Signal Type"];
-if(cell?.type!=="select"||markedPayload(cell)||typeof cell.select?.name!=="string"||!cell.select.name.trim()||cell.select.name.trim()!==cell.select.name)return false;
-return cell.select.name!=="Workflow Run"||dated(row,"Occurred At");
-});
+export function completeRanking(
+	project: string,
+	builds: DataSourcePageRef[],
+	events: DataSourcePageRef[],
+	at: string,
+) {
+	if (
+		!normalizedReferenceId(project) ||
+		!snapshotRevision(at) ||
+		!completeBuildLinks(builds) ||
+		!completeBuildLinks(events)
+	)
+		return false;
+	function dated(row: DataSourcePageRef, name: string) {
+		const cell = row.properties[name];
+		if (cell?.type !== "date" || markedPayload(cell)) return false;
+		if (cell.date === null)
+			return (
+				name === "Session Date" &&
+				snapshotRevision(row.createdTime) &&
+				!!activityDate(row.createdTime, undefined, [at])
+			);
+		return (
+			!!cell.date &&
+			typeof cell.date === "object" &&
+			!Array.isArray(cell.date) &&
+			"end" in cell.date &&
+			cell.date.end === null &&
+			!!activityDate(cell.date.start, undefined, [at])
+		);
+	}
+	return (
+		builds.every(
+			(row) => !linked(row, project) || dated(row, "Session Date"),
+		) &&
+		events.every((row) => {
+			if (!linked(row, project)) return true;
+			const cell = row.properties["Signal Type"];
+			if (
+				cell?.type !== "select" ||
+				markedPayload(cell) ||
+				typeof cell.select?.name !== "string" ||
+				!cell.select.name.trim() ||
+				cell.select.name.trim() !== cell.select.name
+			)
+				return false;
+			return cell.select.name !== "Workflow Run" || dated(row, "Occurred At");
+		})
+	);
 }
