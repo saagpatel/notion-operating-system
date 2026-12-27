@@ -1,4 +1,3 @@
-import { symlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import {
 	chmod,
