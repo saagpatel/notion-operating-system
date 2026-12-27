@@ -486,6 +486,8 @@ export async function fetchAllPages(
 				const originalTitle = title;
 				if (options.exactProjectIdentity) trackIds(page.id, page.properties);
 
+				if (options.exactProjectIdentity) trackIds(page.id, page.properties);
+
 				if (
 					options.exactProjectIdentity &&
 					title?.type === "title" &&
