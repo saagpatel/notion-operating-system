@@ -26,6 +26,8 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		doc: "",
 		activity: "2024-02-02",
 		columns: {
+			"Local Path": { type: "rich_text", id: "path" },
+			"Project Key": { type: "rich_text", id: "key" },
 			incomplete: { type: "date", id: "safe" },
 			"Latest External Activity": { id: "external", type: "date" },
 			"Session Date": { id: "session", type: "date" },
@@ -131,6 +133,17 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 							},
 						});
 					}
+					if (repeat && data.creation === "otherSession" && rows.length) {
+						vi.setSystemTime(new Date("2026-03-23T16:02:00Z"));
+						rows.push({
+							...rows[0],
+							id: "88888888-8888-4888-8888-888888888888",
+							properties: {
+								...rows[0].properties,
+								"Local Project": { type: "relation", relation: [] },
+							},
+						});
+					}
 					for (const row of rows) {
 						for (const [key, id] of [
 							["Local Project", "relation"],
@@ -144,7 +157,9 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 							if (row.properties[key]?.date)
 								row.properties[key].date.end ??= null;
 						row.lastEditedTime =
-							data.creation === "other" && row.properties["Occurred At"]
+							(data.creation === "otherSession" &&
+								row.id.startsWith("88888888")) ||
+							(data.creation === "other" && row.properties["Occurred At"])
 								? "2026-03-23T16:01:00Z"
 								: data.creation === "late"
 									? "2099-01-02T01:00:00Z"
@@ -1444,6 +1459,103 @@ test("scheduled sessions do not displace eligible workflow dates", async () => {
 					else expect(update).not.toHaveBeenCalled();
 				}
 	} finally {
+		log.mockRestore();
+	}
+});
+
+test("a path repair cannot flatten a mention, link or style", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	const simple = {
+		type: "text",
+		plain_text: "alpha.",
+		text: { content: "alpha.", link: null },
+		href: null,
+	};
+	try {
+		data.source = "generation";
+		for (const parts of [
+			[simple],
+			[
+				{ type: "mention", plain_text: "alpha", mention: { type: "page" } },
+				{ type: "text", plain_text: ".", text: { content: "." } },
+			],
+			[{ ...simple, href: "https://example.org" }],
+			[{ ...simple, annotations: { bold: true } }],
+		]) {
+			projects.mockReset().mockResolvedValue([
+				{
+					id: "11111111-1111-4111-8111-111111111111",
+					title: "Alpha",
+					url: "",
+					properties: {
+						"Project Key": {
+							type: "rich_text",
+							id: "key",
+							rich_text: [{ plain_text: "stale" }],
+						},
+						"Local Path": { type: "rich_text", id: "path", rich_text: parts },
+					},
+				},
+			]);
+			builds.mockReset().mockResolvedValue([]);
+			update.mockClear();
+			await main(["--live"]);
+			expect(update.mock.calls.length).toBe(parts[0] === simple ? 1 : 0);
+		}
+	} finally {
+		data.source = "legacy";
+		log.mockRestore();
+	}
+});
+test("a newly observed unrelated session preserves the original verified link", async () => {
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const id = "11111111-1111-4111-8111-111111111111",
+		session = "22222222-2222-4222-8222-222222222222";
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		vi.setSystemTime(new Date("2026-03-23T16:00:00Z"));
+		data.creation = "otherSession";
+		projects.mockReset().mockResolvedValue([
+			{
+				id,
+				title: "Alpha",
+				url: "",
+				properties: {
+					"Build Sessions": {
+						id: "links",
+						type: "relation",
+						relation: [],
+						has_more: false,
+					},
+					"Last Build Session Date": { type: "date", id: "when", date: null },
+				},
+			},
+		]);
+		builds
+			.mockReset()
+			.mockResolvedValueOnce([
+				{
+					id: session,
+					properties: {
+						"Local Project": { type: "relation", relation: [{ id }] },
+						"Session Date": { type: "date", date: { start: "2024-01-02" } },
+					},
+				},
+			])
+			.mockResolvedValue([]);
+		update.mockClear();
+		await runActivityRefreshCommand({ live: true });
+		expect(update.mock.calls[0]?.[0].properties).toEqual({
+			"Build Sessions": { relation: [{ id: session }] },
+			"Last Build Session Date": { date: { start: "2024-01-02" } },
+		});
+	} finally {
+		data.creation = "match";
+		vi.useRealTimers();
 		log.mockRestore();
 	}
 });

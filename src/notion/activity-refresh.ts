@@ -461,6 +461,7 @@ export async function runActivityRefreshCommand(
 			}
 			if (!Object.keys(updates).length) continue;
 			let latestSessions = buildPages;
+			let linksAt = at;
 			if (
 				change.lastBuildSessionDate &&
 				!(await confirmLatest(
@@ -469,6 +470,7 @@ export async function runActivityRefreshCommand(
 						observed,
 						observeSessions: (rows) => {
 							latestSessions = rows;
+							linksAt = new Date().toISOString();
 						},
 					},
 					api,
@@ -503,7 +505,7 @@ export async function runActivityRefreshCommand(
 						),
 						latestSessions,
 						config.relatedDataSources.buildLogId,
-						at,
+						linksAt,
 					).catch(() => {
 						if (!buildReadFailures.includes(page.id))
 							buildReadFailures.push(page.id);

@@ -1116,13 +1116,22 @@ async function discoverAllProjectDirectories(): Promise<InventoryProject[]> {
 				"production",
 				"rag-knowledge-base",
 			);
-			const ragKbStat = await fs
-				.stat(path.join(PROJECTS_ROOT, ragKbPath))
-				.catch((error: NodeJS.ErrnoException) => {
-					if (error.code === "ENOENT") return null;
-					throw error;
-				});
-			if (ragKbStat?.isDirectory()) {
+			let current = PROJECTS_ROOT;
+			let present = true;
+			for (const component of ragKbPath.split("/")) {
+				current = path.join(current, component);
+				const stat = await fs
+					.lstat(current)
+					.catch((error: NodeJS.ErrnoException) => {
+						if (error.code === "ENOENT") return null;
+						throw error;
+					});
+				if (!stat?.isDirectory()) {
+					present = false;
+					break;
+				}
+			}
+			if (present) {
 				discovered.push({
 					projectName:
 						PATH_NAME_OVERRIDES.get(ragKbPath) ?? "RAG Knowledge Base",

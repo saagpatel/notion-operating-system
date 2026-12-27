@@ -31,7 +31,9 @@ function project(
 function page(id: string, title: string, path = "", key = "") {
 	const rich = (plain_text: string) => ({
 		type: "rich_text",
-		rich_text: [{ plain_text }],
+		rich_text: plain_text
+			? [{ plain_text, type: "text", text: { content: plain_text } }]
+			: [],
 	});
 	return {
 		id,
@@ -700,4 +702,61 @@ test("ambiguous workbook values remain empty until corrected and registry values
 		Verdict: { select: { id: "2" } },
 		"Primary Tool": { select: { id: "3" } },
 	});
+});
+
+test("the special nested inventory cannot follow a replacement tree", async () => {
+	const { symlink } = await import("node:fs/promises");
+	const tmp = await mkdtemp(join(tmpdir(), "nested-"));
+	const root = join(tmp, "projects"),
+		outside = join(tmp, "outside"),
+		leaf = "rag-knowledge-base",
+		relative = "claude-code/production/" + leaf;
+	try {
+		vi.stubEnv("PROJECTS_ROOT", root);
+		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", join(tmp, "generation"));
+		const truth = join(tmp, "truth.json");
+		vi.stubEnv("PORTFOLIO_TRUTH_PATH", truth);
+		vi.resetModules();
+		const { buildProjectIntelligenceDataset } =
+			await import("../src/portfolio-audit/project-intelligence.js");
+		await mkdir(join(root, "claude-code"), { recursive: true });
+		await mkdir(join(outside, leaf), { recursive: true });
+		await writeFile(join(outside, leaf, "AGENTS.md"), "unrelated");
+		await writeFile(
+			truth,
+			JSON.stringify({
+				projects: [project("key", relative, "RAG Knowledge Base")],
+			}),
+		);
+		const book = createWorkbook();
+		book.addWorksheet("Projects").addRows([
+			["Project Name", "Project Key", "Status"],
+			["RAG Knowledge Base", "key", "Running"],
+		]);
+		await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
+		const parent = join(root, "claude-code", "production");
+		await symlink(outside, parent);
+		for (const kind of ["parent", "leaf", "real"]) {
+			if (kind === "leaf") {
+				await rm(parent);
+				await mkdir(parent);
+				await symlink(join(outside, leaf), join(parent, leaf));
+			}
+			if (kind === "real") {
+				await rm(join(parent, leaf));
+				await mkdir(join(parent, leaf));
+			}
+			const result = await buildProjectIntelligenceDataset();
+			expect(result.projects.some((p) => p.relativePath === relative)).toBe(
+				kind === "real",
+			);
+			expect(result.scope.sourceCoverage.workbook.matched).toBe(
+				kind === "real" ? 1 : 0,
+			);
+		}
+	} finally {
+		vi.unstubAllEnvs();
+		vi.resetModules();
+		await rm(tmp, { recursive: true, force: true });
+	}
 });

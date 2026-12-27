@@ -503,6 +503,37 @@ export function stillOwnsIdentity(
 		owners[0].row === expected
 	);
 }
+function plainLegacyPath(parts: unknown, value: string) {
+	if (!value) return Array.isArray(parts) && parts.length === 0;
+	if (!Array.isArray(parts) || parts.length !== 1) return false;
+	const fragment = parts[0];
+	if (
+		fragment?.type !== "text" ||
+		fragment.plain_text !== value ||
+		fragment.text?.content !== value ||
+		fragment.href != null ||
+		fragment.text.link != null
+	)
+		return false;
+	if (
+		Object.keys(fragment).some(
+			(k) => !["type", "plain_text", "text", "href", "annotations"].includes(k),
+		) ||
+		Object.keys(fragment.text).some((k) => !["content", "link"].includes(k))
+	)
+		return false;
+	return (
+		!("annotations" in fragment) ||
+		isDeepStrictEqual(fragment.annotations, {
+			bold: false,
+			italic: false,
+			strikethrough: false,
+			underline: false,
+			code: false,
+			color: "default",
+		})
+	);
+}
 // Each page carries the property types returned by the data source.
 export function identityBackfill(
 	page: DataSourcePageRef,
@@ -527,12 +558,17 @@ export function identityBackfill(
 		return {};
 	if (
 		supplied !== project.relativePath &&
-		page.properties["Local Path"]?.type !== "rich_text"
+		(page.properties["Local Path"]?.type !== "rich_text" ||
+			!plainLegacyPath(page.properties["Local Path"].rich_text, id.path ?? ""))
 	)
 		return {};
 	const values: Record<string, ReturnType<typeof richTextValue>> = {};
 	if (!id.key) {
-		if (page.properties["Project Key"]?.type !== "rich_text") return {};
+		if (
+			page.properties["Project Key"]?.type !== "rich_text" ||
+			!plainLegacyPath(page.properties["Project Key"].rich_text, "")
+		)
+			return {};
 		values["Project Key"] = richTextValue(project.projectKey);
 	}
 	if (
