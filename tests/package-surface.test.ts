@@ -271,7 +271,7 @@ describe("package surface", () => {
 			{
 				script: "portfolio-audit:fill-empty-local-project-fields",
 				expected:
-					"Backfill missing Local Portfolio Project fields from intelligence, execution, and external-signal evidence.",
+					"Fill missing project facts and linked build dates. Intelligence and external-signal sync own recommendations and aggregates.",
 			},
 		];
 

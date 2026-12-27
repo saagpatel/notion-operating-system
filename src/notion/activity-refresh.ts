@@ -1,23 +1,74 @@
+import { AppError } from "../utils/errors.js";
+import { maintenanceDataset } from "./maintenance-dataset.js";
+import {
+	eligibleSource,
+	completeBuildLinks,
+	readBuildSources,
+} from "./build-source-reader.js";
+import {
+	verifiedRanking,
+	confirmLatest,
+	createdFallback,
+	confirmNewLinks,
+	completeSessionLinks,
+} from "./linked-build-evidence.js";
+import { isDeepStrictEqual } from "node:util";
+import { normalizedReferenceId } from "./identity-fragment.js";
+import {
+	confirmPage,
+	DestinationConflict,
+	verifiedColumn,
+	destinationDate,
+	sourceDay,
+} from "./portfolio-date-evidence.js";
+import { markedPayload } from "./property-evidence.js";
+import { activityDate } from "../portfolio-audit/portfolio-truth.js";
+import { losAngelesToday } from "../utils/date.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
 
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
 import { resolveRequiredNotionToken } from "../cli/context.js";
 import { isDirectExecution, runLegacyCliPath } from "../cli/legacy.js";
-import { buildProjectIntelligenceDataset } from "../portfolio-audit/project-intelligence.js";
+import { joinIntelligencePages } from "../portfolio-audit/project-intelligence.js";
 
-import { DirectNotionClient } from "./direct-notion-client.js";
+import {
+	DirectNotionClient,
+	TitleHydrationConflict,
+} from "./direct-notion-client.js";
 import {
 	DEFAULT_LOCAL_PORTFOLIO_CONTROL_TOWER_PATH,
 	loadLocalPortfolioControlTowerConfig,
 } from "./local-portfolio-control-tower.js";
 import {
 	type DataSourcePageRef,
-	dateValue,
-	fetchAllPages,
+	fetchProjectInventory,
 	relationIds,
 	relationValue,
 } from "./local-portfolio-control-tower-live.js";
-import { toExternalSignalEventRecord } from "./local-portfolio-external-signals-live.js";
+
+// A replacement from a partial project relation would erase unseen links.
+export function mergedBuildLinks(
+	property: DataSourcePageRef["properties"][string] | undefined,
+	evidence: string[],
+	onOversize?: () => void,
+) {
+	if (
+		property?.type !== "relation" ||
+		markedPayload(property) ||
+		property.has_more !== false ||
+		!Array.isArray(property.relation) ||
+		property.relation.some(
+			(item) => typeof item?.id !== "string" || !item.id.trim(),
+		)
+	)
+		return undefined;
+	const merged = uniqueIds([...relationIds(property), ...evidence]);
+	if (merged.length > 100) {
+		onOversize?.();
+		return undefined;
+	}
+	return merged;
+}
 
 export interface BuildSessionEvidence {
 	id: string;
@@ -53,10 +104,14 @@ interface ActivityRefreshProjectChange {
 	buildSessionsLinked?: { from: number; to: number };
 }
 
-export function selectLatestBuildEvidence(input: {
-	buildSessions: BuildSessionEvidence[];
-	workflowRuns: WorkflowRunEvidence[];
-}): SelectedBuildEvidence {
+export function selectLatestBuildEvidence(
+	input: {
+		buildSessions: BuildSessionEvidence[];
+		workflowRuns: WorkflowRunEvidence[];
+	},
+	observed = losAngelesToday(),
+	at = new Date().toISOString(),
+): SelectedBuildEvidence {
 	const buildSessionIds = uniqueIds(
 		input.buildSessions.map((session) => session.id),
 	);
@@ -64,7 +119,10 @@ export function selectLatestBuildEvidence(input: {
 	const latestBuildSession = input.buildSessions
 		.map((session) => ({
 			...session,
-			effectiveDate: session.sessionDate || session.createdDate,
+			effectiveDate:
+				activityDate(session.sessionDate || session.createdDate, observed, [
+					at,
+				]) ?? "",
 		}))
 		.filter((session) => session.effectiveDate)
 		.sort((left, right) =>
@@ -72,6 +130,9 @@ export function selectLatestBuildEvidence(input: {
 		)[0];
 
 	const latestWorkflowRun = input.workflowRuns
+		.map((run) => ({
+			occurredAt: activityDate(run.occurredAt, observed, [at]) ?? "",
+		}))
 		.filter((run) => run.occurredAt)
 		.sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))[0];
 
@@ -152,59 +213,70 @@ export async function runActivityRefreshCommand(
 		options.config ?? DEFAULT_LOCAL_PORTFOLIO_CONTROL_TOWER_PATH,
 	);
 	const sdk = createNotionSdkClient(token);
+	const inventoryFailures: string[] = [];
 	const api = new DirectNotionClient(token);
 
 	const [dataset, projectSchema, buildSchema] = await Promise.all([
-		buildProjectIntelligenceDataset(),
+		maintenanceDataset(),
 		api.retrieveDataSource(config.database.dataSourceId),
-		api.retrieveDataSource(config.relatedDataSources.buildLogId),
+		api.retrieveDataSource(config.relatedDataSources.buildLogId).catch(() => {
+			inventoryFailures.push("session schema");
+			return { properties: {} };
+		}),
 	]);
 
 	const eventSchema = config.phase5ExternalSignals
-		? await api.retrieveDataSource(
-				config.phase5ExternalSignals.events.dataSourceId,
-			)
+		? await api
+				.retrieveDataSource(config.phase5ExternalSignals.events.dataSourceId)
+				.catch(() => {
+					inventoryFailures.push("event schema");
+					return undefined;
+				})
 		: undefined;
 
 	const [projectPages, buildPages] = await Promise.all([
-		fetchAllPages(
+		fetchProjectInventory(
 			sdk,
 			config.database.dataSourceId,
 			projectSchema.titlePropertyName,
+			projectSchema,
+			true,
 		),
-		fetchAllPages(
-			sdk,
-			config.relatedDataSources.buildLogId,
-			buildSchema.titlePropertyName,
-		),
+		readBuildSources(sdk, config.relatedDataSources.buildLogId).catch(() => {
+			inventoryFailures.push("sessions");
+			return [];
+		}),
 	]);
 	const eventPages =
 		config.phase5ExternalSignals && eventSchema
-			? await fetchAllPages(
+			? await readBuildSources(
 					sdk,
 					config.phase5ExternalSignals.events.dataSourceId,
-					eventSchema.titlePropertyName,
-				)
+				).catch(() => {
+					inventoryFailures.push("events");
+					return [];
+				})
 			: [];
 
-	const datasetByTitle = new Map(
-		dataset.projects.map(
-			(project) => [normalizeTitle(project.projectName), project] as const,
-		),
-	);
-	const pagePathKeys = new Map(
-		projectPages.map(
-			(page) =>
-				[
-					page.id,
-					normalizeProjectPath(textFromRichText(page.properties["Local Path"])),
-				] as const,
-		),
+	const buildReadFailures: string[] = [];
+	const sourceReadFailures: string[] = [];
+	const ownershipReadFailures: string[] = [];
+	const completeBuildInventory =
+		!inventoryFailures.length &&
+		completeBuildLinks(buildPages) &&
+		completeBuildLinks(eventPages);
+	const at = new Date().toISOString();
+	const observed = losAngelesToday();
+	const matches = joinIntelligencePages(
+		projectPages,
+		dataset.projects,
+		dataset.lookupTruth,
 	);
 	const buildPagesByProjectId = buildPages.reduce<
 		Map<string, BuildSessionEvidence[]>
 	>((map, page) => {
-		const evidence = toBuildSessionEvidence(page);
+		if (!eligibleSource(page)) return map;
+		const evidence = toBuildSessionEvidence(page, at, buildSchema.properties);
 		for (const projectId of relationIds(page.properties["Local Project"])) {
 			const bucket = map.get(projectId) ?? [];
 			bucket.push(evidence);
@@ -212,19 +284,23 @@ export async function runActivityRefreshCommand(
 		}
 		return map;
 	}, new Map());
-	const buildPagesByPathKey = new Map<string, BuildSessionEvidence[]>();
-	for (const [projectId, evidence] of buildPagesByProjectId.entries()) {
-		const pathKey = pagePathKeys.get(projectId) ?? "";
-		if (!pathKey) {
-			continue;
-		}
-		const bucket = buildPagesByPathKey.get(pathKey) ?? [];
-		bucket.push(...evidence);
-		buildPagesByPathKey.set(pathKey, bucket);
-	}
 
 	const workflowRunsByProjectId = eventPages
-		.map((page) => toExternalSignalEventRecord(page))
+		.filter(eligibleSource)
+		.filter(
+			(row) =>
+				row.properties["Signal Type"]?.type === "select" &&
+				!markedPayload(row.properties["Signal Type"]),
+		)
+		.map((page) => ({
+			localProjectIds: relationIds(page.properties["Local Project"]),
+			signalType: page.properties["Signal Type"]?.select?.name,
+			occurredAt: sourceDay(
+				page.properties["Occurred At"],
+				at,
+				page.lastEditedTime,
+			),
+		}))
 		.filter((event) => event.signalType === "Workflow Run" && event.occurredAt)
 		.reduce<Map<string, WorkflowRunEvidence[]>>((map, event) => {
 			for (const projectId of event.localProjectIds) {
@@ -234,68 +310,94 @@ export async function runActivityRefreshCommand(
 			}
 			return map;
 		}, new Map());
-	const workflowRunsByPathKey = new Map<string, WorkflowRunEvidence[]>();
-	for (const [projectId, evidence] of workflowRunsByProjectId.entries()) {
-		const pathKey = pagePathKeys.get(projectId) ?? "";
-		if (!pathKey) {
-			continue;
-		}
-		const bucket = workflowRunsByPathKey.get(pathKey) ?? [];
-		bucket.push(...evidence);
-		workflowRunsByPathKey.set(pathKey, bucket);
-	}
 
-	let changedRows = 0;
+	const conflicts: string[] = [];
+	let withheldSources = 0;
+	let changedRows = 0,
+		withheldOwnership = 0,
+		withheldSchema = 0;
 	let lastActiveUpdates = 0;
 	let buildDateUpdates = 0;
 	let buildRelationUpdates = 0;
+	let incompleteBuildRelations = 0,
+		oversizedBuildRelations = 0;
 	const sampleChanges: ActivityRefreshProjectChange[] = [];
 
-	for (const page of projectPages) {
-		const project = datasetByTitle.get(normalizeTitle(page.title));
-		const pagePathKey = pagePathKeys.get(page.id) ?? "";
-		const directBuildSessions = buildPagesByProjectId.get(page.id) ?? [];
-		const pathBuildSessions =
-			directBuildSessions.length > 0
-				? directBuildSessions
-				: (buildPagesByPathKey.get(pagePathKey) ?? []);
-		const directWorkflowRuns = workflowRunsByProjectId.get(page.id) ?? [];
-		const pathWorkflowRuns =
-			directWorkflowRuns.length > 0
-				? directWorkflowRuns
-				: (workflowRunsByPathKey.get(pagePathKey) ?? []);
-		const usesPathFallbackBuildEvidence =
-			directBuildSessions.length === 0 && pathBuildSessions.length > 0;
-		const buildEvidence = selectLatestBuildEvidence({
-			buildSessions: pathBuildSessions,
-			workflowRuns: pathWorkflowRuns,
-		});
-
-		const currentLastActive = dateValue(page.properties["Last Active"]);
-		const currentLastBuildDate = dateValue(
-			page.properties["Last Build Session Date"],
+	for (const [index, page] of projectPages.entries()) {
+		const project =
+			dataset.scope.sourceCoverage.source === "generation"
+				? matches[index]?.row
+				: undefined;
+		// Never carry evidence across two pages that share a path. Direct
+		// page relations are independent of the portfolio truth join.
+		const buildEvidence = selectLatestBuildEvidence(
+			{
+				buildSessions: buildPagesByProjectId.get(page.id) ?? [],
+				workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
+			},
+			observed,
+			at,
 		);
-		const currentBuildSessionIds = relationIds(
-			page.properties["Build Sessions"],
-		);
-		const nextBuildSessionIds = uniqueIds([
-			...currentBuildSessionIds,
-			...(usesPathFallbackBuildEvidence ? [] : buildEvidence.buildSessionIds),
-		]);
 
+		const current = (name: string) =>
+			destinationDate(
+				projectSchema.properties,
+				name,
+				page.properties[name],
+				at,
+			);
+		const currentLastActive = current("Last Active");
+		const currentLastBuildDate = current("Last Build Session Date");
+		const links = page.properties["Build Sessions"];
+		let oversized = false;
+		const relation = projectSchema.properties["Build Sessions"];
+		const target = normalizedReferenceId(config.relatedDataSources.buildLogId);
+		const validLinks =
+			verifiedColumn(
+				projectSchema.properties,
+				"Build Sessions",
+				links,
+				"relation",
+			) &&
+			target &&
+			normalizedReferenceId(relation?.relation?.data_source_id) === target;
+		const nextBuildSessionIds = mergedBuildLinks(
+			validLinks && completeSessionLinks(page.id, buildPages, at)
+				? links
+				: undefined,
+			buildEvidence.buildSessionIds,
+			() => {
+				oversized = true;
+				oversizedBuildRelations++;
+			},
+		);
+		if (
+			!oversized &&
+			!nextBuildSessionIds &&
+			buildEvidence.buildSessionIds.length
+		)
+			incompleteBuildRelations++;
+		const currentBuildSessionIds = nextBuildSessionIds
+			? relationIds(links)
+			: [];
 		const updates: Record<string, unknown> = {};
 		const change: ActivityRefreshProjectChange = { title: page.title };
 
 		if (
 			project?.lastActive &&
-			(currentLastActive === "" || project.lastActive > currentLastActive)
+			currentLastActive !== undefined &&
+			(currentLastActive === null || project.lastActive > currentLastActive)
 		) {
 			updates["Last Active"] = { date: { start: project.lastActive } };
-			change.lastActive = { from: currentLastActive, to: project.lastActive };
+			change.lastActive = {
+				from: currentLastActive ?? "",
+				to: project.lastActive,
+			};
 			lastActiveUpdates += 1;
 		}
 
 		if (
+			nextBuildSessionIds &&
 			nextBuildSessionIds.length > 0 &&
 			!sameIds(currentBuildSessionIds, nextBuildSessionIds)
 		) {
@@ -308,8 +410,17 @@ export async function runActivityRefreshCommand(
 		}
 
 		const shouldAdvanceBuildDate =
+			completeBuildInventory &&
+			verifiedRanking(
+				page.id,
+				buildPages,
+				eventPages,
+				at,
+				(row) => !!createdFallback(row, buildSchema.properties, at),
+			) &&
 			buildEvidence.latest.date !== "" &&
-			(currentLastBuildDate === "" ||
+			currentLastBuildDate !== undefined &&
+			(currentLastBuildDate === null ||
 				buildEvidence.latest.date > currentLastBuildDate);
 
 		if (shouldAdvanceBuildDate) {
@@ -317,7 +428,7 @@ export async function runActivityRefreshCommand(
 				date: { start: buildEvidence.latest.date },
 			};
 			change.lastBuildSessionDate = {
-				from: currentLastBuildDate,
+				from: currentLastBuildDate ?? "",
 				to: buildEvidence.latest.date,
 				source: buildEvidence.latest.source,
 			};
@@ -328,6 +439,166 @@ export async function runActivityRefreshCommand(
 			continue;
 		}
 
+		if (live) {
+			if (change.lastActive) {
+				const fresh = await fetchProjectInventory(
+					sdk,
+					config.database.dataSourceId,
+					projectSchema.titlePropertyName,
+					projectSchema,
+					true,
+				).catch(() => {
+					ownershipReadFailures.push(page.id);
+					return [];
+				});
+				const joined = joinIntelligencePages(
+					fresh,
+					dataset.projects,
+					dataset.lookupTruth,
+				);
+				const owners = fresh.flatMap((candidate, i) =>
+					candidate.id === page.id ? [joined[i]] : [],
+				);
+				if (
+					!(await dataset.sourcesUnchanged().catch(() => {
+						sourceReadFailures.push(page.id);
+						return false;
+					})) ||
+					owners.length !== 1 ||
+					owners[0]?.state !== "matched" ||
+					owners[0].row !== project
+				) {
+					delete updates["Last Active"];
+					delete change.lastActive;
+					lastActiveUpdates--;
+					withheldOwnership++;
+				}
+			}
+			if (!Object.keys(updates).length) continue;
+			let latestSessions: typeof buildPages | undefined;
+			let linksAt = at;
+			if (
+				change.lastBuildSessionDate &&
+				!(await confirmLatest(
+					sdk,
+					{
+						observed,
+						observeSessions: (rows) => {
+							latestSessions = rows;
+							linksAt = new Date().toISOString();
+						},
+					},
+					api,
+					page.id,
+					change.lastBuildSessionDate.to,
+					at,
+					buildPages,
+					config.relatedDataSources.buildLogId,
+					eventPages,
+					config.phase5ExternalSignals?.events.dataSourceId,
+					buildSchema.properties,
+				).catch(() => {
+					if (!buildReadFailures.includes(page.id))
+						buildReadFailures.push(page.id);
+					return false;
+				}))
+			) {
+				delete updates["Last Build Session Date"];
+				delete change.lastBuildSessionDate;
+				buildDateUpdates--;
+				withheldSources++;
+			}
+			if (
+				change.buildSessionsLinked &&
+				!change.lastBuildSessionDate &&
+				!latestSessions &&
+				!buildReadFailures.includes(page.id)
+			) {
+				try {
+					latestSessions = await readBuildSources(
+						sdk,
+						config.relatedDataSources.buildLogId,
+					);
+					linksAt = new Date().toISOString();
+				} catch {
+					buildReadFailures.push(page.id);
+				}
+			}
+			if (
+				change.buildSessionsLinked &&
+				nextBuildSessionIds &&
+				(!latestSessions ||
+					!completeBuildLinks(latestSessions) ||
+					!(await confirmNewLinks(
+						api,
+						page.id,
+						nextBuildSessionIds.filter(
+							(id) => !currentBuildSessionIds.includes(id),
+						),
+						latestSessions,
+						config.relatedDataSources.buildLogId,
+						linksAt,
+					).catch(() => {
+						if (!buildReadFailures.includes(page.id))
+							buildReadFailures.push(page.id);
+						return false;
+					})))
+			) {
+				delete updates["Build Sessions"];
+				delete change.buildSessionsLinked;
+				buildRelationUpdates--;
+				withheldSources++;
+			}
+			if (!Object.keys(updates).length) continue;
+			const currentSchema = await api.retrieveDataSource(
+				config.database.dataSourceId,
+			);
+			for (const name of Object.keys(updates)) {
+				if (
+					isDeepStrictEqual(
+						currentSchema.properties[name],
+						projectSchema.properties[name],
+					)
+				)
+					continue;
+				delete updates[name];
+				withheldSchema++;
+				if (name === "Last Active") {
+					delete change.lastActive;
+					lastActiveUpdates--;
+				}
+				if (name === "Build Sessions") {
+					delete change.buildSessionsLinked;
+					buildRelationUpdates--;
+				}
+				if (name === "Last Build Session Date") {
+					delete change.lastBuildSessionDate;
+					buildDateUpdates--;
+				}
+			}
+			if (!Object.keys(updates).length) continue;
+			try {
+				await confirmPage(
+					api,
+					page,
+					config.database.dataSourceId,
+					Object.keys(updates),
+					currentSchema.properties,
+				);
+			} catch (error) {
+				if (
+					!(error instanceof AppError && error.details?.status === 404) &&
+					!(error instanceof DestinationConflict) &&
+					!(error instanceof TitleHydrationConflict)
+				)
+					throw error;
+				conflicts.push(page.id);
+				if (change.lastActive) lastActiveUpdates--;
+				if (change.buildSessionsLinked) buildRelationUpdates--;
+				if (change.lastBuildSessionDate) buildDateUpdates--;
+				continue;
+			}
+		}
 		changedRows += 1;
 		if (sampleChanges.length < limit) {
 			sampleChanges.push(change);
@@ -341,9 +612,45 @@ export async function runActivityRefreshCommand(
 		}
 	}
 
+	const unavailable = dataset.scope.sourceCoverage.source === "unavailable";
+	if (
+		inventoryFailures.length ||
+		buildReadFailures.length ||
+		sourceReadFailures.length ||
+		ownershipReadFailures.length ||
+		unavailable ||
+		conflicts.length
+	)
+		process.exitCode = 1;
 	const output = {
-		ok: true,
+		portfolioError: unavailable
+			? "Could not read portfolio dataset. Portfolio fields withheld."
+			: undefined,
+		ownershipReadFailures,
+		sourceReadFailures,
+		buildReadFailures,
+		inventoryFailures,
+		ok:
+			!inventoryFailures.length &&
+			!buildReadFailures.length &&
+			!sourceReadFailures.length &&
+			!ownershipReadFailures.length &&
+			!unavailable &&
+			!conflicts.length,
+		conflicts,
+		withheldSources,
+		completeBuildInventory,
+		withheldSchema,
+		withheldOwnership,
 		live,
+		incompleteBuildRelations,
+		oversizedBuildRelations,
+		sourceCoverage: dataset.scope.sourceCoverage,
+		scannedProjects: projectPages.length,
+		unknownProjects: matches.filter((match) => match.state === "unknown")
+			.length,
+		ambiguousProjects: matches.filter((match) => match.state === "ambiguous")
+			.length,
 		changedRows,
 		lastActiveUpdates,
 		buildDateUpdates,
@@ -354,37 +661,21 @@ export async function runActivityRefreshCommand(
 	console.log(JSON.stringify(output, null, 2));
 }
 
-function toBuildSessionEvidence(page: DataSourcePageRef): BuildSessionEvidence {
+function toBuildSessionEvidence(
+	page: DataSourcePageRef,
+	at: string,
+	columns: Parameters<typeof createdFallback>[1],
+): BuildSessionEvidence {
 	return {
 		id: page.id,
 		title: page.title,
-		sessionDate: dateValue(page.properties["Session Date"]),
-		createdDate: page.createdTime?.slice(0, 10) ?? "",
+		sessionDate: sourceDay(
+			page.properties["Session Date"],
+			at,
+			page.lastEditedTime,
+		),
+		createdDate: createdFallback(page, columns, at),
 	};
-}
-
-function textFromRichText(
-	property: DataSourcePageRef["properties"][string] | undefined,
-): string {
-	return (property?.rich_text ?? [])
-		.map((item) => item.plain_text ?? "")
-		.join("")
-		.trim();
-}
-
-function normalizeTitle(value: string): string {
-	return value
-		.trim()
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, "");
-}
-
-function normalizeProjectPath(value: string): string {
-	return value
-		.replace(/^\/Users\/d\/Projects\//, "")
-		.trim()
-		.toLowerCase()
-		.replace(/[^a-z0-9/]+/g, "");
 }
 
 function sameIds(left: string[], right: string[]): boolean {

@@ -34,7 +34,10 @@ function stableJson(value: unknown): string {
 	return JSON.stringify(value);
 }
 
-async function writePortfolioGenerationFixture(root: string): Promise<{
+async function writePortfolioGenerationFixture(
+	root: string,
+	projectPath = "lab/generated",
+): Promise<{
 	generationDir: string;
 	truthSha: string;
 }> {
@@ -42,8 +45,15 @@ async function writePortfolioGenerationFixture(root: string): Promise<{
 		generated_at: "2026-08-27T09:00:00.000Z",
 		projects: [
 			{
-				identity: { display_name: "Generated Project" },
-				derived: { attention_state: "active-product" },
+				identity: {
+					project_key: "generated",
+					path: projectPath,
+					display_name: "Generated Project",
+				},
+				derived: {
+					attention_state: "active-product",
+					last_meaningful_activity_at: "2026-08-27T10:00:00Z",
+				},
 			},
 		],
 	};
@@ -495,6 +505,96 @@ test("watermark uses valid source instants with complete fractional precision", 
 		expect(
 			snapshot.projects.filter((p) => p.source_last_edited_at === null),
 		).toHaveLength(2);
+	}
+});
+
+test("intelligence uses the verified generation and never recovers a damaged one from legacy data", async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), "verified-inventory-"));
+	try {
+		const generation = path.join(root, ".generation");
+		const legacy = path.join(root, "legacy.json");
+		vi.stubEnv("PROJECTS_ROOT", root);
+		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", generation);
+		vi.stubEnv("PORTFOLIO_TRUTH_PATH", legacy);
+		vi.resetModules();
+		const { buildProjectIntelligenceDataset } =
+			await import("../src/portfolio-audit/project-intelligence.js");
+		const { createWorkbook, writeWorkbookFile } =
+			await import("../src/workbooks/file-workbook.js");
+		const { generationDir } = await writePortfolioGenerationFixture(
+			generation,
+			"example",
+		);
+		await mkdir(path.join(root, "example"));
+		await writeFile(
+			legacy,
+			JSON.stringify({
+				projects: [
+					{
+						identity: {
+							project_key: "wrong",
+							display_name: "Legacy",
+							path: "example",
+						},
+					},
+				],
+			}),
+		);
+		await writeFile(
+			path.join(root, "project-registry.md"),
+			"| Project | Status |\n|---|---|\n| Generated Project | active |",
+		);
+		const book = createWorkbook();
+		book.addWorksheet("Projects").addRow(["Project Name"]);
+		await writeWorkbookFile(
+			book,
+			path.join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+		);
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			for (const day of ["2026-08-27", "2026-09-03"]) {
+				vi.setSystemTime(new Date(day + "T18:00:00Z"));
+				expect(
+					(await buildProjectIntelligenceDataset()).projects[0]?.lastActive,
+				).toBe("");
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+		const result = await buildProjectIntelligenceDataset();
+		expect(result.scope.sourceCoverage).toMatchObject({
+			source: "generation",
+			truth: { matched: 1 },
+			registry: { matched: 1 },
+		});
+		expect(result.projects[0]?.projectKey).toBe("generated");
+		expect(result.projects[0]?.primaryContextDoc).toBe("");
+		await symlink("missing", path.join(root, "example", "CLAUDE.md"));
+		await symlink(
+			"../legacy.json",
+			path.join(root, "example", "DISCOVERY-SUMMARY.md"),
+		);
+		await mkdir(path.join(root, "example", "docs"));
+		await writeFile(
+			path.join(root, "example", "docs", "overview.md"),
+			"overview",
+		);
+		await symlink("docs/overview.md", path.join(root, "example", "README.md"));
+		expect(
+			(await buildProjectIntelligenceDataset()).projects[0]?.contextDocs,
+		).toEqual(["README.md"]);
+		await writeFile(path.join(root, "example", "AGENTS.md"), "Context");
+		expect(
+			(await buildProjectIntelligenceDataset()).projects[0]?.primaryContextDoc,
+		).toBe("AGENTS.md");
+		await writeFile(path.join(generationDir, "portfolio-truth.json"), "{}");
+		await expect(buildProjectIntelligenceDataset()).rejects.toThrow(
+			/integrity mismatch/,
+		);
+	} finally {
+		vi.unstubAllEnvs();
+		vi.resetModules();
+		await rm(root, { recursive: true, force: true });
 	}
 });
 
