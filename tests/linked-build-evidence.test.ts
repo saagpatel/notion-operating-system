@@ -26,6 +26,7 @@ test("the winning workflow must still point at the destination", async () => {
 				archived: false,
 				parentType: "data_source_id",
 				parentDataSourceId: data.sourceId,
+				rawParent: { type: "data_source_id", data_source_id: data.sourceId },
 				properties: {
 					...event.properties,
 					"Local Project": {
@@ -77,6 +78,10 @@ test("a missing build source permits an independent witness, authentication fail
 								...rows[0]!,
 								parentType: "data_source_id",
 								parentDataSourceId: data.buildId,
+								rawParent: {
+									type: "data_source_id",
+									data_source_id: data.buildId,
+								},
 								archived: false,
 								properties: {
 									...rows[0]!.properties,
@@ -92,6 +97,7 @@ test("a missing build source permits an independent witness, authentication fail
 						...rows[1]!,
 						parentType: "data_source_id",
 						parentDataSourceId: data.buildId,
+						rawParent: { type: "data_source_id", data_source_id: data.buildId },
 						archived: false,
 						inTrash: false,
 					};
@@ -108,4 +114,113 @@ test("a missing build source permits an independent witness, authentication fail
 	await expect(read(200, true)).resolves.toBe(false);
 	await expect(read(404)).resolves.toBe(true);
 	await expect(read(401)).rejects.toThrow(/unavailable/);
+});
+test("fresh query ranking ignores unrelated assets and checks source, membership and creation", async () => {
+	const { confirmLatest, confirmNewLinks } =
+		await import("../src/notion/linked-build-evidence.js");
+	const { readBuildSources } =
+		await import("../src/notion/build-source-list.js");
+	const project = "11111111-1111-4111-8111-111111111111",
+		source = data.buildId;
+	const parent = { type: "data_source_id", data_source_id: source };
+	const schema = { "Session Date": { type: "date", id: "date" } };
+	for (const mode of [
+		"stable",
+		"attachment",
+		"moved",
+		"added",
+		"created",
+		"parent",
+		"directCreation",
+	]) {
+		let queries = 0;
+		const sdk = {
+			request: async () => {
+				const fresh = ++queries > 1;
+				return {
+					type: "page_or_data_source",
+					page_or_data_source: {},
+					object: "list",
+					has_more: false,
+					next_cursor: null,
+					results: [
+						"22222222-2222-4222-8222-222222222222",
+						"55555555-5555-4555-8555-555555555555",
+					].map((id, i) => ({
+						id,
+						parent,
+						object: "page",
+						archived: false,
+						last_edited_time: "2024-02-05T12:00:00Z",
+						created_time:
+							fresh && mode === "created"
+								? "2024-02-01T12:00:00Z"
+								: "2024-02-02T12:00:00Z",
+						properties: {
+							"Session Date": {
+								...schema["Session Date"],
+								date: i ? { start: "2024-01-01", end: null } : null,
+							},
+							"Local Project": {
+								type: "relation",
+								has_more: false,
+								relation:
+									i &&
+									((mode === "added" && !fresh) || (mode === "moved" && fresh))
+										? []
+										: [{ id: project }],
+							},
+							Attachment: {
+								type: "files",
+								files: [
+									{ url: fresh && mode === "attachment" ? "new" : "old" },
+								],
+							},
+						},
+					})),
+				};
+			},
+		} as never;
+		const rows = await readBuildSources(sdk, source);
+		const api = {
+			retrieveDataSource: async () => ({ properties: schema }),
+			retrievePageState: async () => ({
+				...rows[0],
+				createdTime:
+					mode === "directCreation" ? undefined : rows[0]?.createdTime,
+				archived: false,
+				parentType: parent.type,
+				parentDataSourceId: source,
+				rawParent: mode === "parent" ? { ...parent, incomplete: true } : parent,
+			}),
+		} as never;
+		let linked = 0;
+		expect(
+			await confirmLatest(
+				sdk,
+				{
+					observed: "2024-02-06",
+					observeSessions: (current) => {
+						linked = current.filter(
+							(r) => r.properties["Local Project"]?.relation?.length,
+						).length;
+					},
+				},
+				api,
+				project,
+				"2024-02-02",
+				"2024-02-06T12:00:00Z",
+				rows,
+				source,
+				[],
+				undefined,
+				schema,
+			),
+		).toBe(["stable", "attachment"].includes(mode));
+		expect(queries).toBe(2);
+		expect(linked).toBe(mode === "moved" ? 1 : 2);
+		expect(
+			await confirmNewLinks(api, project, [rows[0]!.id], rows, source),
+		).toBe(mode !== "parent");
+	}
 });

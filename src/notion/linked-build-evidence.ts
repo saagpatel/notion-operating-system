@@ -1,3 +1,4 @@
+import { sourceParent } from "./build-source-list.js";
 import {
 	linked,
 	activeSource,
@@ -52,6 +53,7 @@ async function unchanged(
 	}
 	return (
 		activeSource(current.archived, current.inTrash) &&
+		sourceParent(current.rawParent, source) &&
 		current.parentType === "data_source_id" &&
 		normalizedReferenceId(current.parentDataSourceId) ===
 			normalizedReferenceId(source) &&
@@ -163,7 +165,7 @@ export async function confirmLatest(
 		readBuildSources(sdk, buildId),
 		eventId ? readBuildSources(sdk, eventId) : Promise.resolve([]),
 	]);
-	policy.observeSessions?.(sessions);
+	policy.observeSessions?.(structuredClone(sessions));
 	if (
 		!completeRanking(
 			project,
@@ -178,9 +180,28 @@ export async function confirmLatest(
 		new Map(
 			rows.filter((row) => linked(row, project)).map((row) => [row.id, row]),
 		);
+	const evidence = (rows: DataSourcePageRef[], session: boolean) =>
+		new Map(
+			Array.from(members(rows), ([id, row]) => {
+				const date = row.properties[session ? "Session Date" : "Occurred At"];
+				return [
+					id,
+					{
+						revision: row.lastEditedTime,
+						relation: row.properties["Local Project"],
+						date,
+						signal: session ? undefined : row.properties["Signal Type"],
+						created:
+							session && columns && date?.date === null
+								? row.createdTime
+								: undefined,
+					},
+				] as const;
+			}),
+		);
 	if (
-		!isDeepStrictEqual(members(sessions), members(builds)) ||
-		!isDeepStrictEqual(members(runs), members(events))
+		!isDeepStrictEqual(evidence(sessions, true), evidence(builds, true)) ||
+		!isDeepStrictEqual(evidence(runs, false), evidence(events, false))
 	)
 		return false;
 	const days = [
