@@ -1,3 +1,5 @@
+import { resolve, join, relative, isAbsolute } from "node:path";
+import { homedir } from "node:os";
 import { normalizedReferenceId } from "../notion/identity-fragment.js";
 import { projectPath } from "./portfolio-truth.js";
 
@@ -72,11 +74,84 @@ export function matchProjectLabels<
 	// Today's inventory cannot rule out a past fallback. Reserve every
 	// visible title and veto BOTH pages when a different page holds it.
 	const titles = uniqueLabels(pages, (p) => legacy(p.title));
+	// A different spelling may still refer to the same Mac directory.
+	// Compare lexical aliases only as a veto. Never authorize by folded path.
+	const root = process.env.PROJECTS_ROOT ?? join(homedir(), "Projects");
+	const alias = (value: string) =>
+		value
+			? resolve(root, value)
+					.normalize("NFD")
+					.split("ı")
+					.map((part) => part.toLowerCase().toUpperCase())
+					.join("ı")
+					.normalize("NFD")
+			: "";
+	// A stored directory can outlive its inventory row. An expected
+	// directory can exist before any path is written. Index both for
+	// every consumer, keeping each page as a single owner per spelling.
+	const holders = new Map<string, P | null>();
+	const historic = new Map<string, P | null>();
+	function reserve(index: Map<string, P | null>, value: string, page: P) {
+		const k = alias(value);
+		if (k && index.get(k) !== page) index.set(k, index.has(k) ? null : page);
+	}
+	function spellings(value: string) {
+		if (!value) return [];
+		// Reconstruct the spelling the old writer saw after lexical
+		// resolution inside the project root. Only the relative form
+		// exposes leading whitespace in the first directory name.
+		const local = relative(alias(resolve(root)), alias(value));
+		const inside =
+			local !== ".." && !local.startsWith("../") && !isAbsolute(local);
+		return [
+			sentence(value),
+			sentence(projectPath(value)),
+			sentence(resolve(root, value)),
+			inside ? sentence(local) : "",
+		];
+	}
+	for (const page of pages) {
+		const candidate = sources.get(key(page.title));
+		const proposed =
+			candidate && equivalentLabel(page.title, candidate.projectName)
+				? candidate.relativePath
+				: "";
+		for (const value of [pathOf(page), proposed]) {
+			reserve(holders, value, page);
+			for (const spelling of spellings(value))
+				reserve(historic, spelling, page);
+		}
+	}
+	const oldTitles = uniqueLabels(pages, (p) => alias(sentence(p.title)));
+	const directories = uniqueLabels(projects, (p) => alias(p.relativePath));
+	const oldPaths = uniqueLabels(projects, (p) =>
+		alias(sentence(p.relativePath || p.projectName)),
+	);
+	function conflicts<X>(
+		index: Map<string, X | null>,
+		label: string,
+		owner: X | undefined,
+	) {
+		return index.has(label) && index.get(label) !== owner;
+	}
 	return (page: P) => {
 		const name = key(page.title);
 		if (!destinations.get(name) || !ids.get(id(page))) return null;
 		const project = sources.get(name);
 		const raw = pathOf(page);
+		if (conflicts(holders, alias(sentence(page.title)), page)) return null;
+		for (const value of [raw, project?.relativePath ?? ""]) {
+			const claimed = alias(value);
+			if (
+				conflicts(holders, claimed, page) ||
+				conflicts(historic, claimed, page) ||
+				conflicts(oldTitles, claimed, page) ||
+				conflicts(directories, claimed, project) ||
+				conflicts(oldPaths, claimed, project) ||
+				spellings(value).some((v) => conflicts(holders, alias(v), page))
+			)
+				return null;
+		}
 		if (rawConflict(page, raw)) return null;
 		const path = projectPath(raw);
 		const fallback = legacy(page.title);

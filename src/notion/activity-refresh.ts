@@ -362,8 +362,7 @@ function textFromRichText(
 ): string {
 	return (property?.rich_text ?? [])
 		.map((item) => item.plain_text ?? "")
-		.join("")
-		.trim();
+		.join("");
 }
 
 function sameIds(left: string[], right: string[]): boolean {

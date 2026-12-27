@@ -7,6 +7,11 @@ const { update, summary, pages, evidence } = vi.hoisted(() => ({
 	pages: vi.fn(),
 	evidence: {
 		lastActive: "",
+		projects: [] as {
+			projectName: string;
+			relativePath: string;
+			primaryTool: string;
+		}[],
 		primaryTool: "",
 		contextQuality: "",
 		external: "",
@@ -34,16 +39,19 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 }));
 vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 	buildProjectIntelligenceDataset: async () => ({
-		projects: evidence.lastActive
-			? [
-					{
-						projectName: "Project 1",
-						lastActive: evidence.lastActive,
-						primaryTool: evidence.primaryTool,
-						contextQuality: evidence.contextQuality,
-					},
-				]
-			: [],
+		projects: evidence.projects.length
+			? evidence.projects
+			: evidence.lastActive
+				? [
+						{
+							projectName: "Project 1",
+							relativePath: "Group/Project 1",
+							lastActive: evidence.lastActive,
+							primaryTool: evidence.primaryTool,
+							contextQuality: evidence.contextQuality,
+						},
+					]
+				: [],
 	}),
 }));
 vi.mock(
@@ -275,5 +283,574 @@ test("only fills empty registry selects with supplied values", async () => {
 		).not.toHaveProperty(quality);
 	} finally {
 		evidence.lastActive = evidence.primaryTool = evidence.contextQuality = "";
+	}
+});
+
+test("ambiguous sources and destinations withhold the entire disputed patch", async () => {
+	const source = {
+		projectName: "Project 1",
+		relativePath: "Group/Project 1",
+		primaryTool: "codex",
+	};
+	const alias = {
+		projectName: "Project-1",
+		relativePath: "Second",
+		primaryTool: "claude-code",
+	};
+	try {
+		for (const projects of [[source, alias], [alias, source], [source]]) {
+			evidence.projects = projects;
+			const disputed =
+				projects.length === 1
+					? [rows[0], { ...rows[2], title: "Project-1" }]
+					: [rows[0]];
+			pages.mockReturnValue([...disputed, rows[1]]);
+			update
+				.mockReset()
+				.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+			const { result } = await run(true);
+			expect(result.withheldTitles).toEqual(disputed.map((p) => p!.title));
+			expect(update.mock.calls.map(([arg]) => arg.pageId)).toEqual([
+				rows[1]!.id,
+			]);
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+
+test("exact path survives repeat backfill and competing ID or path claims block both pages", async () => {
+	const relativePath = "Group/Project 1";
+	const first = rows[0]!;
+	const withPath = (row: typeof first, path: string) => ({
+		...row,
+		properties: { "Local Path": { rich_text: [{ plain_text: path }] } },
+	});
+	async function apply(batch: typeof rows) {
+		pages.mockReturnValue(batch);
+		update
+			.mockReset()
+			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+		return (await run(true)).result;
+	}
+	try {
+		evidence.projects = [
+			{ projectName: first.title, relativePath, primaryTool: "codex" },
+		];
+		await apply([first]);
+		const path =
+			update.mock.calls[0]![0].properties["Local Path"].rich_text[0].text
+				.content;
+		expect(path).toBe(relativePath);
+		expect((await apply([withPath(first, path)])).withheldTitles).toEqual([]);
+		expect(update.mock.calls[0]![0].properties).not.toHaveProperty(
+			"Local Path",
+		);
+		for (const other of [
+			{ ...rows[1]!, id: first.id.replaceAll("-", "") },
+			withPath(rows[1]!, path),
+		]) {
+			expect((await apply([first, other, rows[2]!])).withheldTitles).toEqual([
+				first.title,
+				other.title,
+			]);
+			expect(update.mock.calls.map(([call]) => call.pageId)).toEqual([
+				rows[2]!.id,
+			]);
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+
+test("ampersands and non-Latin qualifiers cannot redirect registry writes", async () => {
+	try {
+		evidence.projects = [
+			{
+				projectName: "R and D",
+				relativePath: "Research",
+				primaryTool: "codex",
+			},
+			{ projectName: "RD", relativePath: "Other", primaryTool: "claude-code" },
+			{ projectName: "Alpha", relativePath: "Alpha", primaryTool: "gpt" },
+		];
+		pages.mockReturnValue([
+			{ ...rows[0], title: "R&D" },
+			{ ...rows[1], title: "Alpha (東京)" },
+		]);
+		update
+			.mockReset()
+			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+		expect((await run(true)).result.ok).toBe(true);
+		const [research, qualified] = update.mock.calls.map(
+			([call]) => call.properties,
+		);
+		expect(research["Local Path"].rich_text[0].text.content).toBe("Research");
+		expect(research["Primary Tool"].select.name).toBe("codex");
+		expect(qualified).not.toHaveProperty("Local Path");
+		expect(qualified).not.toHaveProperty("Primary Tool");
+	} finally {
+		evidence.projects = [];
+	}
+});
+
+test("a loose key cannot transfer data between symbol-qualified projects", async () => {
+	try {
+		for (const [projectName, title] of [
+			["Atlas (C++)", "Atlas (C#)"],
+			["Foo Bar", "Foobar"],
+			["Sensor (offset -1)", "Sensor (offset 1)"],
+			["Data_Set", "Data Set"],
+			["foo-bar", "foo bar"],
+			["One (+)", "One (*)"],
+		] as const) {
+			evidence.projects = [
+				{ projectName, relativePath: "other", primaryTool: "codex" },
+			];
+			pages.mockReturnValue([{ ...rows[0], title }]);
+			update.mockReset();
+			expect((await run(true)).result.withheldTitles).toEqual([title]);
+			expect(update).not.toHaveBeenCalled();
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+
+test("caseless competitors block both destinations, including symbol-only labels", async () => {
+	try {
+		for (const [name, other] of [
+			["Straße", "STRASSE"],
+			["ẞ", "ss"],
+			["ΟΣ", "ος"],
+			["++", "++"],
+			["+ +", "+  +"],
+			["+ +", "+\t+"],
+			["Café", "Cafe\u0301"],
+			["R&D", "R and D"],
+		] as const) {
+			evidence.projects = [
+				{ projectName: name, relativePath: "example", primaryTool: "codex" },
+			];
+			const first = { ...rows[0], title: name };
+			pages.mockReturnValue([first, { ...rows[1], title: other }]);
+			update
+				.mockReset()
+				.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+			expect((await run(true)).result.withheldTitles).toEqual([name, other]);
+			expect(update).not.toHaveBeenCalled();
+			pages.mockReturnValue([first]);
+			expect((await run(true)).result.projectsUpdated).toBe(1);
+			expect(
+				update.mock.calls[0]![0].properties["Primary Tool"].select.name,
+			).toBe("codex");
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+
+test("old sentence paths can veto a new claimant but never authorize a write", async () => {
+	const relativePath = "Group/Atlas";
+	const owner = { ...rows[0]!, title: "Atlas" };
+	const former = {
+		...rows[1]!,
+		title: "Renamed",
+		properties: {
+			"Local Path": { rich_text: [{ plain_text: relativePath + "." }] },
+		},
+	};
+	try {
+		evidence.projects = [
+			{ projectName: owner.title, relativePath, primaryTool: "codex" },
+		];
+		for (const order of [
+			[owner, former],
+			[former, owner],
+		]) {
+			pages.mockReturnValue([...order, rows[2]]);
+			update
+				.mockReset()
+				.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+			expect((await run(true)).result.withheldTitles).toEqual(
+				order.map((p) => p.title),
+			);
+			expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([rows[2]!.id]);
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("symbol-only qualifiers stay distinct even with the same variation selector", async () => {
+	try {
+		const names = ["\u2600\ufe0f", "\u2601\ufe0f"];
+		evidence.projects = names.map((projectName, i) => ({
+			projectName,
+			relativePath: "path" + i,
+			primaryTool: i ? "codex" : "gpt",
+		}));
+		pages.mockReturnValue(names.map((title, i) => ({ ...rows[i], title })));
+		update
+			.mockReset()
+			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+		expect((await run(true)).result.withheldTitles).toEqual([]);
+		expect(
+			update.mock.calls.map(
+				([call]) => call.properties["Primary Tool"].select.name,
+			),
+		).toEqual(["gpt", "codex"]);
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("preflight proposed paths against other legacy owners before any write", async () => {
+	try {
+		const names = ["++", "++.", "Safe"];
+		const batch = names.map((title, i) => ({ ...rows[i]!, title }));
+		for (const order of [batch, [...batch].reverse()]) {
+			evidence.projects = order.map(({ title }) => ({
+				projectName: title,
+				relativePath: "Group/" + title,
+				primaryTool: "codex",
+			}));
+			let current = order;
+			for (let pass = 0; pass < 2; pass++) {
+				pages.mockReturnValue(current);
+				update
+					.mockReset()
+					.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+				expect((await run(true)).result.withheldTitles).toEqual(
+					order.filter((p) => p.title !== "Safe").map((p) => p.title),
+				);
+				expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([
+					batch[2]!.id,
+				]);
+				const path = update.mock.calls[0]![0].properties["Local Path"];
+				if (pass === 0) {
+					expect(path.rich_text[0].text.content).toBe("Group/Safe");
+					current = order.map((p) =>
+						p.title === "Safe"
+							? {
+									...p,
+									properties: {
+										"Local Path": {
+											rich_text: [
+												{ plain_text: path.rich_text[0].text.content },
+											],
+										},
+									},
+								}
+							: p,
+					);
+				} else expect(path).toBeUndefined();
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("all legacy owners trim before punctuation, including unselected sources", async () => {
+	const page = {
+		...rows[0]!,
+		title: "Dotted",
+		properties: {
+			"Local Path": { rich_text: [{ plain_text: "Group/Atlas." }] },
+		},
+	};
+	try {
+		for (const path of ["Group/Atlas ", " Group/Atlas", "Group/Atlas.  "]) {
+			const sources = [
+				{ projectName: "Earlier", relativePath: path, primaryTool: "codex" },
+				{
+					projectName: "Dotted",
+					relativePath: "Group/Atlas.",
+					primaryTool: "gpt",
+				},
+			];
+			for (const order of [sources, [...sources].reverse()]) {
+				evidence.projects = order;
+				pages.mockReturnValue([page]);
+				update.mockReset();
+				expect((await run(true)).result.withheldTitles).toEqual(["Dotted"]);
+				expect(update).not.toHaveBeenCalled();
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("an empty source path reserves its old title fallback only as a veto", async () => {
+	const page = {
+		...rows[0]!,
+		title: "Dotted",
+		properties: { "Local Path": { rich_text: [{ plain_text: "Atlas." }] } },
+	};
+	try {
+		for (const relativePath of ["", "   "]) {
+			const sources = [
+				{ projectName: "Atlas", relativePath, primaryTool: "codex" },
+				{ projectName: "Dotted", relativePath: "Atlas.", primaryTool: "gpt" },
+			];
+			for (const order of [sources, [...sources].reverse()]) {
+				evidence.projects = order;
+				pages.mockReturnValue([page, { ...rows[1]!, title: "Atlas" }]);
+				update
+					.mockReset()
+					.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+				expect((await run(true)).result.withheldTitles).toEqual([
+					"Dotted",
+					"Atlas",
+				]);
+				expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([]);
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("the historical fallback used the actual page title for absent and empty sources", async () => {
+	const dotted = {
+		...rows[0]!,
+		title: "Dotted",
+		properties: { "Local Path": { rich_text: [{ plain_text: "R&D." }] } },
+	};
+	const owner = { ...rows[1]!, title: "R&D" };
+	const empty = {
+		projectName: "R and D",
+		relativePath: "",
+		primaryTool: "gpt",
+	};
+	const other = { ...empty, projectName: "R and D (old)", relativePath: "Old" };
+	const exact = {
+		projectName: "Dotted",
+		relativePath: "R&D.",
+		primaryTool: "codex",
+	};
+	try {
+		for (const sources of [
+			[],
+			[empty],
+			[empty, other],
+			[other, empty],
+			[{ ...empty, projectName: "R&D", relativePath: "Group/R&D" }],
+		]) {
+			evidence.projects = [exact, ...sources];
+			for (const order of [
+				[owner, dotted],
+				[dotted, owner],
+			]) {
+				pages.mockReturnValue(order);
+				update
+					.mockReset()
+					.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+				expect((await run(true)).result.withheldTitles).toEqual(
+					order.map((p) => p.title),
+				);
+				expect(update).not.toHaveBeenCalled();
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("a proposed path cannot appropriate a missing project's old title fallback", async () => {
+	const former = { ...rows[0]!, title: "R&D" };
+	const claimant = { ...rows[1]!, title: "Dotted" };
+	try {
+		evidence.projects = [
+			{ projectName: "Dotted", relativePath: "R&D.", primaryTool: "gpt" },
+		];
+		for (const order of [
+			[former, claimant],
+			[claimant, former],
+		]) {
+			pages.mockReturnValue(order);
+			update.mockReset();
+			expect((await run(true)).result.withheldTitles).toEqual(
+				order.map((p) => p.title),
+			);
+			expect(update).not.toHaveBeenCalled();
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("read back significant path spaces without creating a false title dispute", async () => {
+	const first = { ...rows[0]!, title: "Dotted" };
+	const second = { ...rows[1]!, title: "Widget" };
+	try {
+		evidence.projects = [
+			{ projectName: "Dotted", relativePath: " Widget.", primaryTool: "codex" },
+			{
+				projectName: "Widget",
+				relativePath: "Group/Widget",
+				primaryTool: "gpt",
+			},
+		];
+		pages.mockReturnValue([first, second]);
+		update
+			.mockReset()
+			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+		expect((await run(true)).result.withheldTitles).toEqual([]);
+		const path =
+			update.mock.calls[0]![0].properties["Local Path"].rich_text[0].text
+				.content;
+		expect(path).toBe(" Widget.");
+		pages.mockReturnValue([
+			{
+				...first,
+				properties: { "Local Path": { rich_text: [{ plain_text: path }] } },
+			},
+			second,
+		]);
+		update.mockClear();
+		expect((await run(true)).result.withheldTitles).toEqual([]);
+		expect(update.mock.calls[0]![0].properties).not.toHaveProperty(
+			"Local Path",
+		);
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("case and canonical path aliases veto both claims without affecting an unrelated page", async () => {
+	try {
+		for (const [relativePath, stored] of [
+			["Group/Atlas", "group/atlas"],
+			["Group/Café", "group/Cafe\u0301"],
+			["Group/Atlas", "GROUP/./Atlas/"],
+			["Group/Atlas", "group/atlas."],
+		] as const) {
+			evidence.projects = [
+				{ projectName: "Atlas", relativePath, primaryTool: "codex" },
+			];
+			const claimant = { ...rows[0]!, title: "Atlas" };
+			const holder = {
+				...rows[1]!,
+				title: "Former",
+				properties: { "Local Path": { rich_text: [{ plain_text: stored }] } },
+			};
+			for (const order of [
+				[claimant, holder],
+				[holder, claimant],
+			]) {
+				pages.mockReturnValue([...order, rows[2]]);
+				update
+					.mockReset()
+					.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+				expect((await run(true)).result.withheldTitles).toEqual(
+					order.map((p) => p.title),
+				);
+				expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([rows[2]!.id]);
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("a disappeared source still reserves its stored path against a dotted claim", async () => {
+	try {
+		evidence.projects = [
+			{
+				projectName: "Dotted",
+				relativePath: "Group/Atlas.",
+				primaryTool: "gpt",
+			},
+		];
+		for (const existing of ["", "Group/Atlas."]) {
+			for (const stored of [
+				"Group/Atlas",
+				"group/atlas",
+				"./Group/Atlas/",
+				"Group/./Atlas/",
+				"Group/Else/../Atlas/",
+			]) {
+				const withPath = (i: number, title: string, path: string) => ({
+					...rows[i]!,
+					title,
+					properties: { "Local Path": { rich_text: [{ plain_text: path }] } },
+				});
+				const missing = withPath(0, "Former", stored),
+					dotted = withPath(1, "Dotted", existing);
+				for (const order of [
+					[missing, dotted],
+					[dotted, missing],
+				]) {
+					pages.mockReturnValue([...order, rows[2]]);
+					update
+						.mockReset()
+						.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+					expect((await run(true)).result.withheldTitles).toEqual(
+						order.map((p) => p.title),
+					);
+					expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([
+						rows[2]!.id,
+					]);
+				}
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("dotless i stays distinct in exact directory paths", async () => {
+	try {
+		const paths = ["Group/kır", "Group/kir"];
+		evidence.projects = paths.map((relativePath, i) => ({
+			projectName: rows[i]!.title,
+			relativePath,
+			primaryTool: "codex",
+		}));
+		pages.mockReturnValue(rows.slice(0, 2));
+		update
+			.mockReset()
+			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+		expect((await run(true)).result.withheldTitles).toEqual([]);
+		expect(
+			update.mock.calls.map(
+				([call]) => call.properties["Local Path"].rich_text[0].text.content,
+			),
+		).toEqual(paths);
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("resolve root-relative aliases before rendering a legacy directory name", async () => {
+	try {
+		evidence.projects = [
+			{ projectName: "Dotted", relativePath: "Widget.", primaryTool: "gpt" },
+		];
+		const dotted = { ...rows[1]!, title: "Dotted" };
+		for (const stored of [
+			"././ Widget",
+			"Group/../ Widget",
+			"././ Widget /",
+			"././ WIDGET",
+			"././Other/ Widget",
+		]) {
+			const former = {
+				...rows[0]!,
+				title: "Former",
+				properties: { "Local Path": { rich_text: [{ plain_text: stored }] } },
+			};
+			for (const order of [
+				[former, dotted],
+				[dotted, former],
+			]) {
+				pages.mockReturnValue(order);
+				update
+					.mockReset()
+					.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+				const result = (await run(true)).result;
+				if (stored.includes("Other/")) {
+					expect(result.withheldTitles).toEqual(["Former"]);
+					expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([dotted.id]);
+				} else {
+					expect(result.withheldTitles).toEqual(order.map((p) => p.title));
+					expect(update).not.toHaveBeenCalled();
+				}
+			}
+		}
+	} finally {
+		evidence.projects = [];
 	}
 });

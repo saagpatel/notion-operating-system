@@ -406,3 +406,38 @@ test("only exact ID spellings and at most 100 links authorize replacement", asyn
 		);
 	}
 });
+test("path reads preserve significant spaces when checking a competing fallback", async () => {
+	data.projects = [page(1, "Dotted", " Widget."), page(2, "Widget", "")];
+	data.events = [];
+	data.builds = [];
+	data.sources = [
+		source("Dotted", " Widget."),
+		source("Widget", "Group/Widget"),
+	];
+	expect((await run()).lastActiveUpdates).toBe(2);
+	data.projects = [page(1, "Dotted", "Widget."), page(2, "Widget", "")];
+	expect((await run()).withheldActivityTitles).toEqual(["Dotted", "Widget"]);
+	expect(update).not.toHaveBeenCalled();
+});
+test("stored historical paths veto empty claimants before any activity write", async () => {
+	data.builds = [];
+	data.events = [];
+	data.sources = [
+		source("Dotted", "Group/Atlas."),
+		source("Good", "Group/Good"),
+	];
+	for (const stored of ["Group/Atlas", "Group/./Atlas/", "Group/x/../Atlas/"]) {
+		const first = page(1, "Former", stored),
+			second = page(2, "Dotted", "");
+		for (const order of [
+			[first, second],
+			[second, first],
+		]) {
+			data.projects = [...order, page(3, "Good", "")];
+			expect((await run()).withheldActivityTitles).toEqual(
+				order.map((p) => p.title),
+			);
+			expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([id(3)]);
+		}
+	}
+});
