@@ -295,9 +295,13 @@ export class DirectNotionClient implements NotionApi {
 			]),
 		);
 
-		const titlePropertyName = Object.values(properties).find(
-			(property) => property.type === "title",
-		)?.name;
+		const titles = Object.values(properties).filter(
+			(property) =>
+				property.type === "title" &&
+				property.writable &&
+				!markedPayload(property),
+		);
+		const titlePropertyName = titles.length === 1 ? titles[0]!.name : undefined;
 		if (!titlePropertyName) {
 			throw new AppError(
 				`Data source ${dataSourceId} does not expose a title property`,
@@ -596,8 +600,21 @@ function mapPropertySchema(
 	// A descriptor cannot redirect another key or assert a different selection type.
 	const conflicting =
 		(property.name !== undefined && property.name !== name) ||
-		("select" in property && property.type !== "select") ||
-		("status" in property && property.type !== "status");
+		Object.keys(property).some(
+			(k) =>
+				k !== property.type &&
+				![
+					"id",
+					"type",
+					"name",
+					"description",
+					"request_status",
+					"object",
+					"incomplete",
+					"unsupported",
+				].includes(k),
+		) ||
+		markedPayload(property);
 	if (conflicting)
 		return {
 			name,
