@@ -487,13 +487,6 @@ function buildFieldPlan(
 	fillRichText(
 		properties,
 		updatedFields,
-		"Stack",
-		live.stack,
-		firstNonEmpty(intelligence?.stack, deriveStack(live)),
-	);
-	fillRichText(
-		properties,
-		updatedFields,
 		"Next Move",
 		live.nextMove,
 		firstNonEmpty(intelligence?.nextMove, deriveNextMove(live)),
@@ -1245,10 +1238,6 @@ function deriveStartHere(
 		: `Run ${command} and verify the primary workflow.`;
 }
 
-function deriveStack(live: LiveProjectSnapshot): string {
-	return SPECIAL_STACK_OVERRIDES.get(live.title) ?? "Local project workflow";
-}
-
 function deriveNextMove(live: LiveProjectSnapshot): string {
 	const command = deriveRunCommand(live);
 	return command === "Open the local files directly"
@@ -1463,21 +1452,6 @@ const SPECIAL_SUMMARY_OVERRIDES = new Map<string, string>([
 	[
 		"Sandbox Local Portfolio Project",
 		"Safe sandbox for testing local portfolio actuation, Notion wiring, and operating-system workflow changes.",
-	],
-]);
-
-const SPECIAL_STACK_OVERRIDES = new Map<string, string>([
-	[
-		"Screenshot to Data Select",
-		"Desktop workflow, screenshot processing, local selection tooling",
-	],
-	[
-		"da-scaffold",
-		"Project scaffolding, local templates, developer workflow tooling",
-	],
-	[
-		"Sandbox Local Portfolio Project",
-		"Notion workflow sandbox, local portfolio automation, internal tooling",
 	],
 ]);
 

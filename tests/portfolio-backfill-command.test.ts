@@ -11,6 +11,7 @@ const { update, summary, pages, evidence } = vi.hoisted(() => ({
 			projectName: string;
 			relativePath: string;
 			primaryTool: string;
+			stack?: string;
 		}[],
 		primaryTool: "",
 		contextQuality: "",
@@ -849,6 +850,39 @@ test("resolve root-relative aliases before rendering a legacy directory name", a
 					expect(update).not.toHaveBeenCalled();
 				}
 			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("omit unsupported Stack from plans and patches even with legacy hints", async () => {
+	try {
+		for (const hint of ["", "Unknown", "Legacy framework"]) {
+			evidence.projects = [
+				{
+					projectName: "Project 1",
+					relativePath: "One",
+					primaryTool: "codex",
+					stack: hint,
+				},
+			];
+			pages.mockReturnValue([
+				rows[0],
+				{ ...rows[1], title: "da-scaffold" },
+				{
+					...rows[2],
+					properties: { Stack: { rich_text: [{ plain_text: "Existing" }] } },
+				},
+			]);
+			update
+				.mockReset()
+				.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+			expect((await run(false)).result.fieldCounts).not.toHaveProperty("Stack");
+			expect(update).not.toHaveBeenCalled();
+			expect((await run(true)).result.fieldCounts).not.toHaveProperty("Stack");
+			expect(update).toHaveBeenCalledTimes(3);
+			for (const [patch] of update.mock.calls)
+				expect(patch.properties).not.toHaveProperty("Stack");
 		}
 	} finally {
 		evidence.projects = [];
