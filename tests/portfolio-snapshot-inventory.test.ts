@@ -45,6 +45,13 @@ const projectSchema = {
 		Name: { id: "title", type: "title" },
 	},
 };
+function rawOptions() {
+	return Object.fromEntries(
+		Object.entries(projectSchema.properties)
+			.filter(([, column]) => column.type === "select")
+			.map(([name, column]) => [name, { ...column, select: { options: [] } }]),
+	);
+}
 function direct(queryDataSourcePages: unknown, schema: unknown) {
 	return Object.assign(Object.create(DirectNotionClient.prototype), {
 		queryDataSourcePages,
@@ -871,7 +878,10 @@ test("receipt binds the build log and verifies the full session set and blocker"
 		Object.assign(schema.properties["Build Session Count"].rollup, {
 			rollup_property_id,
 		});
-		requestJson.mockResolvedValueOnce(schema);
+		requestJson.mockResolvedValueOnce({
+			...schema,
+			properties: { ...schema.properties, ...rawOptions() },
+		});
 	}
 	const first = await mapped.retrieveDataSource(projectSchema.id);
 	retrieveDataSource
@@ -1211,6 +1221,7 @@ test("single-page receipt compares live option IDs and labels after enumeration"
 			...projectSchema,
 			properties: {
 				...projectSchema.properties,
+				...rawOptions(),
 				"Current State": {
 					id: "state",
 					type,
@@ -1226,31 +1237,29 @@ test("single-page receipt compares live option IDs and labels after enumeration"
 			.mockResolvedValueOnce(schema("Active"))
 			.mockResolvedValueOnce(schema("Active"))
 			.mockResolvedValueOnce(schema("Paused"));
-		const queryDataSourcePages = vi
-			.fn()
-			.mockResolvedValue({
-				results: [
-					{
-						id: "1".repeat(32),
-						parent: { data_source_id: projectSchema.id },
-						in_trash: false,
-						properties: {
-							...baseFields,
-							Name: {
-								type: "title",
-								id: "title",
-								title: [{ plain_text: "Same" }],
-							},
-							"Current State": {
-								id: "state",
-								type,
-								[type]: { id: "state-id", name: "Active" },
-							},
+		const queryDataSourcePages = vi.fn().mockResolvedValue({
+			results: [
+				{
+					id: "1".repeat(32),
+					parent: { data_source_id: projectSchema.id },
+					in_trash: false,
+					properties: {
+						...baseFields,
+						Name: {
+							type: "title",
+							id: "title",
+							title: [{ plain_text: "Same" }],
+						},
+						"Current State": {
+							id: "state",
+							type,
+							[type]: { id: "state-id", name: "Active" },
 						},
 					},
-				],
-				has_more: false,
-			});
+				},
+			],
+			has_more: false,
+		});
 		Object.assign(client, { http: { requestJson }, queryDataSourcePages });
 		const first = await client.retrieveDataSource(projectSchema.id);
 		expect(first.properties["Current State"]?.selectionOptions).toEqual([
