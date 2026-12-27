@@ -95,6 +95,7 @@ function completeSchema(schema: unknown) {
 				typeof c.type === "string" &&
 				!!c.type.trim(),
 		) &&
+		(!("object" in envelope) || envelope.object === "data_source") &&
 		!markedPayload(envelope) &&
 		(!("has_more" in envelope) || envelope.has_more === false) &&
 		envelope.next_cursor == null &&
@@ -175,13 +176,15 @@ async function buildBindings(
 	directEvents = structuredClone(directEvents);
 	directBuild = structuredClone(directBuild);
 	const [build, event] = await Promise.all(
-		[columns(sdk, buildId), eventId ? columns(sdk, eventId) : undefined].map(
-			async (read, i) =>
-				read?.catch(() => {
-					const failure = ["SDK session schema", "SDK event schema"][i]!;
-					if (!failures.includes(failure)) failures.push(failure);
-					return undefined;
-				}),
+		[
+			columns(sdk, buildId),
+			eventId === undefined ? undefined : columns(sdk, eventId),
+		].map(async (read, i) =>
+			read?.catch(() => {
+				const failure = ["SDK session schema", "SDK event schema"][i]!;
+				if (!failures.includes(failure)) failures.push(failure);
+				return undefined;
+			}),
 		),
 	);
 	const session = build?.("Session Date", "date"),
@@ -247,7 +250,12 @@ async function buildBindings(
 			!!normalizedReferenceId(id) &&
 			!!normalizedReferenceId(projectId) &&
 			consistent &&
-			(!eventId || !!event) &&
+			normalizedReferenceId(projectId) !== normalizedReferenceId(buildId) &&
+			(eventId === undefined
+				? events.length === 0
+				: !!event &&
+					normalizedReferenceId(eventId) !== normalizedReferenceId(projectId) &&
+					normalizedReferenceId(eventId) !== normalizedReferenceId(buildId)) &&
 			(directEvents === undefined ||
 				(completeSchema(directEvents) &&
 					!!eventId &&

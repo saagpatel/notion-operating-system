@@ -276,3 +276,57 @@ test("an invalid session source never reaches the SDK", async () => {
 	expect((await read()).dates(b, [], [])).toBe(false);
 	expect(calls).toBe(0);
 });
+
+test("a different response kind and a supplied empty event ID cannot authorize dates", async () => {
+	let kind = "data_source";
+	const requests: string[] = [];
+	const sdk = {
+		request: async ({ path }: { path: string }) => {
+			requests.push(path);
+			return {
+				object: kind,
+				id: build,
+				properties: {
+					"Local Project": {
+						type: "relation",
+						id: "r",
+						relation: { data_source_id: project },
+					},
+					"Session Date": { type: "date", id: "d" },
+				},
+			};
+		},
+	} as unknown as Parameters<typeof bindingReader>[0];
+	const row = {
+		id: "7".repeat(32),
+		title: "",
+		url: "",
+		lastEditedTime: "2024-01-10T12:00:00Z",
+		properties: {
+			"Local Project": {
+				type: "relation",
+				id: "r",
+				relation: [{ id: b }],
+				has_more: false,
+			},
+			"Session Date": {
+				type: "date",
+				id: "d",
+				date: { start: "2024-01-02", end: null },
+			},
+		},
+	};
+	const read = bindingReader(sdk, project, build, undefined, []);
+	const first = await read();
+	expect(first.dates(b, [row], [])).toBe(true);
+	kind = "database";
+	await read();
+	kind = "data_source";
+	expect(first.dates(b, [row], [])).toBe(false);
+	expect((await read()).dates(b, [row], [])).toBe(false);
+	requests.length = 0;
+	expect(
+		(await bindingReader(sdk, project, build, "", [])()).dates(b, [row], []),
+	).toBe(false);
+	expect(requests).toEqual(["data_sources/" + build]);
+});
