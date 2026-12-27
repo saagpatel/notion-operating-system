@@ -757,7 +757,13 @@ test("a disappeared source still reserves its stored path against a dotted claim
 			},
 		];
 		for (const existing of ["", "Group/Atlas."]) {
-			for (const stored of ["Group/Atlas", "group/atlas", "./Group/Atlas/"]) {
+			for (const stored of [
+				"Group/Atlas",
+				"group/atlas",
+				"./Group/Atlas/",
+				"Group/./Atlas/",
+				"Group/Else/../Atlas/",
+			]) {
 				const withPath = (i: number, title: string, path: string) => ({
 					...rows[i]!,
 					title,

@@ -419,3 +419,25 @@ test("path reads preserve significant spaces when checking a competing fallback"
 	expect((await run()).withheldActivityTitles).toEqual(["Dotted", "Widget"]);
 	expect(update).not.toHaveBeenCalled();
 });
+test("stored historical paths veto empty claimants before any activity write", async () => {
+	data.builds = [];
+	data.events = [];
+	data.sources = [
+		source("Dotted", "Group/Atlas."),
+		source("Good", "Group/Good"),
+	];
+	for (const stored of ["Group/Atlas", "Group/./Atlas/", "Group/x/../Atlas/"]) {
+		const first = page(1, "Former", stored),
+			second = page(2, "Dotted", "");
+		for (const order of [
+			[first, second],
+			[second, first],
+		]) {
+			data.projects = [...order, page(3, "Good", "")];
+			expect((await run()).withheldActivityTitles).toEqual(
+				order.map((p) => p.title),
+			);
+			expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([id(3)]);
+		}
+	}
+});
