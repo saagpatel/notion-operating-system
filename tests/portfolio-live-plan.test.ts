@@ -114,6 +114,7 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 							inTrash: data.lifecycle === "archived" ? undefined : false,
 							parentType: "data_source_id",
 							parentDataSourceId: source,
+							rawParent: { type: "data_source_id", data_source_id: source },
 							properties: data.moved
 								? {
 										...row.properties,
