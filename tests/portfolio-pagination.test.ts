@@ -2199,6 +2199,30 @@ test("confirmation checks both hydrated content and visible preview", async () =
 	await expect(
 		confirmPage(client, replaced!, projectSchema.id, [field], properties),
 	).rejects.toThrow(DestinationConflict);
+	read.mockResolvedValueOnce({
+		...current,
+		properties: {
+			...properties,
+			[field]: { ...date, date: { start: "2025-12-01", end: null } },
+		},
+	});
+	const [populated] = await scan();
+	await expect(
+		confirmPage(client, populated!, projectSchema.id, [field], properties),
+	).rejects.toThrow(DestinationConflict);
+	const [replacement] = await fetchProjectInventory(
+		client,
+		projectSchema.id,
+		"Name",
+		{
+			...schema,
+			properties: { ...properties, [field]: { ...date, id: "previous" } },
+		},
+		true,
+	);
+	await expect(
+		confirmPage(client, replacement!, projectSchema.id, [field], properties),
+	).rejects.toThrow(DestinationConflict);
 	Reflect.deleteProperty(client, "retrievePageState");
 	const raw = { ...page, parent, url: "" };
 	const http = { requestJson: vi.fn().mockResolvedValue(raw) };
