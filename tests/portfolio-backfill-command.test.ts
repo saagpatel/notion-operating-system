@@ -399,6 +399,9 @@ test("a loose key cannot transfer data between symbol-qualified projects", async
 		for (const [projectName, title] of [
 			["Atlas (C++)", "Atlas (C#)"],
 			["Foo Bar", "Foobar"],
+			["Sensor (offset -1)", "Sensor (offset 1)"],
+			["Data_Set", "Data Set"],
+			["foo-bar", "foo bar"],
 			["One (+)", "One (*)"],
 		] as const) {
 			evidence.projects = [

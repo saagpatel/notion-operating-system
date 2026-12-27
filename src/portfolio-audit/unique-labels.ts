@@ -28,7 +28,7 @@ export function equivalentLabel(a: string, b: string) {
 			.toLowerCase()
 			.replace(/&/g, " and ")
 			.trim()
-			.replace(/[\s_-]+/gu, " ");
+			.replace(/\s+/gu, " ");
 	return canonical(a) === canonical(b);
 }
 
