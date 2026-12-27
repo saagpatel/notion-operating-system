@@ -159,6 +159,23 @@ into a decision posture.
 
 This is read-only by default. It groups stale `Active Build` projects by the most useful first repair reason and returns the next operator move before anyone changes project status.
 
+#### Inspect local project details
+
+From a checkout with development dependencies installed, run
+
+```bash
+node --import tsx src/portfolio-audit/report-details.ts
+```
+
+This read-only command prints one JSON snapshot of the local portfolio generation.
+It uses the shared generation reader and accepts truth schema 0.12.0.
+Set `PORTFOLIO_GENERATION_ROOT` to select a trusted local generation directory.
+Check the generation ID and timestamps for recency. No provider is contacted.
+Use project keys and exact relative paths for identity. Shared names are flagged.
+Missing or unusable activity dates stay null. An unreadable generation or unresolved
+identity fails the report without printing partial rows. The output contains local
+project names and paths, so keep it private. Maintenance commands are unchanged.
+
 ### 4. Review the decision queue and repo mappings
 
 ```bash
