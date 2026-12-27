@@ -2,6 +2,7 @@ import path from "node:path";
 
 import {
 	DestinationRegistrySchema,
+	SchemaSnapshotSchema,
 	PublishRequestSchema,
 	type DestinationConfig,
 	type DestinationRegistryConfig,
@@ -60,6 +61,9 @@ export class DestinationRegistry {
 		const nextDestination = {
 			...existing,
 			...patch,
+			...(patch.schemaSnapshot
+				? { schemaSnapshot: SchemaSnapshotSchema.parse(patch.schemaSnapshot) }
+				: {}),
 		};
 		const nextConfig: DestinationRegistryConfig = {
 			...this.config,

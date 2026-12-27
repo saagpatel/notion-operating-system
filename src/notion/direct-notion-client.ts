@@ -694,7 +694,10 @@ function mapPropertySchema(
 	shared: ReadonlySet<string>,
 ): PropertySchema {
 	// A descriptor cannot redirect another key or assert a different selection type.
+	const selection = selectionMetadata(name, property);
 	const conflicting =
+		shared.has(propertyKey(property.id) ?? "") ||
+		"unsupported" in selection ||
 		(property.name !== undefined && property.name !== name) ||
 		Object.keys(property).some(
 			(k) =>
@@ -721,9 +724,7 @@ function mapPropertySchema(
 		};
 	return {
 		...markers(property),
-		...(shared.has(propertyKey(property.id) ?? "")
-			? { unsupported: true }
-			: selectionMetadata(name, property)),
+		...selection,
 		...(property.type === "relation" && property.relation
 			? { relation: { data_source_id: property.relation.data_source_id } }
 			: {}),

@@ -751,8 +751,59 @@ test("live selection schemas retain exact option identities and reject gaps and 
 		});
 		const { properties } = await client.retrieveDataSource("5".repeat(32));
 		for (const key of ["State", "Priority"]) {
-			expect(properties[key]).toMatchObject({ unsupported: true });
+			expect(properties[key]).toMatchObject({
+				unsupported: true,
+				writable: false,
+			});
 			expect(properties[key]?.selectionOptions).toBeUndefined();
+		}
+		expect(properties["Other"]?.writable).toBe(true);
+		const { DestinationRegistry } =
+			await import("../src/config/destination-registry.js");
+		const { DestinationRegistrySchema } = await import("../src/types.js");
+		const { mkdtemp, rm, readFile } = await import("node:fs/promises");
+		const { tmpdir } = await import("node:os");
+		const { join } = await import("node:path");
+		const dir = await mkdtemp(join(tmpdir(), "registry-"));
+		try {
+			const file = join(dir, "registry.json");
+			const registry = new DestinationRegistry(
+				file,
+				DestinationRegistrySchema.parse({
+					version: 1,
+					destinations: [
+						{
+							alias: "fixture",
+							sourceUrl: "https://example.invalid/",
+							destinationType: "data_source",
+							mode: "create_new_page",
+						},
+					],
+				}),
+			);
+			await registry.patchDestination("fixture", {
+				schemaSnapshot: {
+					title: "Fixture",
+					titlePropertyName: "Name",
+					properties,
+				},
+			});
+			const expected = {
+				name: "Other",
+				type: "select",
+				id: "other",
+				writable: true,
+			};
+			expect(
+				JSON.parse(await readFile(file, "utf8")).destinations[0].schemaSnapshot
+					.properties.Other,
+			).toEqual(expected);
+			expect(
+				(await DestinationRegistry.load(file)).getDestination("fixture")
+					.schemaSnapshot?.properties["Other"],
+			).toEqual(expected);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
 		}
 		expect(properties["Other"]?.selectionOptions).toEqual([
 			{ id: "one", name: "Other" },
@@ -804,12 +855,12 @@ test("live selection schemas retain exact option identities and reject gaps and 
 				],
 			]) {
 				const result = await read({ status: { options: good, groups } });
-				expect(result).toMatchObject({ unsupported: true });
+				expect(result).toMatchObject({ unsupported: true, writable: false });
 				expect(result?.selectionOptions).toBeUndefined();
 			}
 			expect(
 				await read({ status: { options: [], groups: [one] } }),
-			).toMatchObject({ unsupported: true });
+			).toMatchObject({ unsupported: true, writable: false });
 		}
 		for (const invalid of [
 			{ name: "Priority", [type]: { options: good } },
@@ -841,7 +892,7 @@ test("live selection schemas retain exact option identities and reject gaps and 
 			].map((value) => ({ [type]: value })),
 		]) {
 			const state = await read(invalid);
-			expect(state).toMatchObject({ unsupported: true });
+			expect(state).toMatchObject({ unsupported: true, writable: false });
 			expect(state?.selectionOptions).toBeUndefined();
 		}
 	}
