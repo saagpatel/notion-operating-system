@@ -137,3 +137,33 @@ test("registry keeps literal brackets, Unicode qualifiers and ampersand words", 
 	)(inventory);
 	expect(stale(inventory[0]!)).toBeUndefined();
 });
+
+test("competing rows cannot disappear behind bracket splits or escaped pipes", () => {
+	const table = (lines: string[]) =>
+		parseRegistry(
+			[
+				"| Project | Status | Tool | Notes |",
+				"|---|---|---|---|",
+				...lines,
+			].join("\n"),
+		);
+	for (const [name, competing] of [
+		["App [v2] CLI", "App [v2] CLI [old/path] | active | other | note"],
+		["App", "App [old [name]] | active | other | note"],
+		["One", "One | active | other | build \\| deploy"],
+		["One", "One | active | other | broken | width"],
+	] as const) {
+		const entry = { projectName: name, relativePath: "current" };
+		const rows = [
+			"| " + name + " | active | codex | a |",
+			"| " + competing + " |",
+		];
+		for (const order of [rows, [...rows].reverse()]) {
+			expect(table(order)([entry])(entry)).toBeUndefined();
+		}
+	}
+	const entry = { projectName: "One", relativePath: "current" };
+	expect(
+		table(["| One | active | codex | build \\| deploy |"])([entry])(entry),
+	).toMatchObject({ tool: "codex", notes: "build | deploy" });
+});

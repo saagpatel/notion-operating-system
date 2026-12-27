@@ -1165,20 +1165,21 @@ export function parseRegistry(registryText: string) {
 		}
 
 		const cells = line
-			.split("|")
-			.slice(1, -1)
-			.map((cell) => cell.trim());
-		if (cells.every((cell) => /^-+$/.test(cell))) {
+			.trim()
+			.slice(1)
+			.replace(/\|$/, "")
+			.split(/(?<!\\)\|/)
+			.map((cell) => cell.trim().replace(/\\\|/g, "|"));
+		if (cells.every((cell) => /^:?-+:?$/.test(cell))) continue;
+		if (!header) {
+			if (cells[0] === "Project" && cells[1] === "Status") header = cells;
 			continue;
 		}
-		if (cells.includes("Project") && cells.includes("Status")) {
-			header = cells;
+		if (cells.length !== header.length) {
+			// An unreadable row must still veto another row claiming this label.
+			if (cells[0]) entries.push({ label: cells[0] });
 			continue;
 		}
-		if (!header || cells.length !== header.length) {
-			continue;
-		}
-
 		const row = Object.fromEntries(
 			header.map((column, index) => [column, cells[index] ?? ""]),
 		);
@@ -1196,20 +1197,32 @@ export function parseRegistry(registryText: string) {
 
 	// A qualified label can only authorize its exact name and path.
 	const exact = uniqueLabels(entries, (row) => row.label);
-	const qualifier = / \[.*\]$/;
-	const aliases = uniqueLabels(entries, (row) =>
-		projectLabel(row.label.replace(qualifier, "")),
-	);
+	// Reserve every possible prefix. A path or a display name can itself contain brackets.
+	const reserved = new Set<string>();
+	const bare = entries.filter(({ label }) => {
+		if (!label.endsWith("]") || !label.includes(" [")) return true;
+		for (const match of label.matchAll(/ \[/g)) {
+			reserved.add(projectLabel(label.slice(0, match.index)));
+		}
+		return false;
+	});
+	const aliases = uniqueLabels(bare, (row) => projectLabel(row.label));
 	type Project = Pick<InventoryProject, "projectName" | "relativePath">;
 	return (inventory: Project[]) => {
 		const owners = uniqueLabels(inventory, (p) => projectLabel(p.projectName));
 		return (project: Project): RegistryEntry | undefined => {
 			const qualified = project.projectName + " [" + project.relativePath + "]";
-			if (exact.has(qualified)) return exact.get(qualified) ?? undefined;
+			if (exact.has(qualified)) {
+				if (
+					qualified.indexOf(" [") !== qualified.lastIndexOf(" [") ||
+					owners.has(projectLabel(qualified))
+				)
+					return;
+				return exact.get(qualified) ?? undefined;
+			}
 			const key = projectLabel(project.projectName);
-			if (!owners.get(key)) return;
-			const entry = aliases.get(key);
-			if (entry && !qualifier.test(entry.label)) return entry;
+			if (!owners.get(key) || reserved.has(key)) return;
+			return aliases.get(key) ?? undefined;
 		};
 	};
 }
