@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -221,6 +222,48 @@ test("joins structured truth to the inventory by path, without a report or synth
 			evidenceConfidence: "Low",
 			needsReview: true,
 		});
+		const testsDir = join(root, "AB", "tests");
+		await mkdir(testsDir);
+		await writeFile(join(root, "AB", "Cargo.toml"), "[package]");
+		await writeFile(join(testsDir, "integration.rs"), "#[test] fn works() {}");
+		expect(
+			(await buildProjectIntelligenceDataset()).projects.find(
+				(p) => p.projectKey === "key-b",
+			)?.testPosture,
+		).toBe("Some");
+		for (const op of ["readdir", "lstat"] as const) {
+			const original = fs[op];
+			let blocked = false;
+			const spy = vi.spyOn(fs, op).mockImplementation(
+				new Proxy(original, {
+					apply(target, self, args) {
+						if (
+							args[0] ===
+							(op === "readdir" ? testsDir : join(testsDir, "integration.rs"))
+						) {
+							blocked = true;
+							return Promise.reject(new Error("unavailable"));
+						}
+						return Reflect.apply(target, self, args);
+					},
+				}),
+			);
+			try {
+				const result = await buildProjectIntelligenceDataset();
+				expect(blocked).toBe(true);
+				expect(
+					result.projects.find((p) => p.projectKey === "key-b")?.testPosture,
+				).toBe("Unknown");
+				expect(
+					result.projects.find((p) => p.projectKey === "key-a"),
+				).toMatchObject({
+					verifiedSummary: "Purpose key-a",
+					testPosture: "Some",
+				});
+			} finally {
+				spy.mockRestore();
+			}
+		}
 		await workbook(["Name", "Status"]);
 		await expect(buildProjectIntelligenceDataset()).rejects.toThrow(
 			/lacks Project Name/,

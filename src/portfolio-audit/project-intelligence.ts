@@ -1257,16 +1257,22 @@ async function inspectProjectSignals(
 		)
 			continue;
 		const dir = path.join(projectPath, entry.name);
-		for (const file of await fs.readdir(dir, { withFileTypes: true })) {
+		// Optional file evidence must never disable other projects.
+		for (const file of await safeReadDir(dir)) {
+			const cargo =
+				filenames.has("Cargo.toml") &&
+				entry.name === "tests" &&
+				/^[^.].*\.rs$/.test(file.name);
 			if (
 				!file.isFile() ||
-				!/^(?:.+\.(?:spec|test)\.[cm]?[jt]sx?|test_.+\.py|.+_test\.(?:py|go)|.+Tests?\.(?:swift|java|kt))$/i.test(
-					file.name,
-				)
+				(!cargo &&
+					!/^(?:.+\.(?:spec|test)\.[cm]?[jt]sx?|test_.+\.py|.+_test\.(?:py|go)|.+Tests?\.(?:swift|java|kt))$/i.test(
+						file.name,
+					))
 			)
 				continue;
-			const stat = await fs.lstat(path.join(dir, file.name));
-			if (stat.isFile() && stat.size > 0) {
+			const stat = await fs.lstat(path.join(dir, file.name)).catch(() => null);
+			if (stat?.isFile() && stat.size > 0) {
 				hasTests = true;
 				break;
 			}
