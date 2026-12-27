@@ -3,9 +3,9 @@ import {
 	eligibleSource,
 	completeBuildLinks,
 	readBuildSources,
-	completeRanking,
 } from "./build-source-reader.js";
 import {
+	verifiedRanking,
 	confirmLatest,
 	createdFallback,
 	confirmNewLinks,
@@ -388,7 +388,7 @@ export async function runActivityRefreshCommand(
 
 		const shouldAdvanceBuildDate =
 			completeBuildInventory &&
-			completeRanking(
+			verifiedRanking(
 				page.id,
 				buildPages,
 				eventPages,

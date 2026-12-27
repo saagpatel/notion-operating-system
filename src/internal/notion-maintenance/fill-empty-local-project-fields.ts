@@ -4,9 +4,9 @@ import {
 	eligibleSource,
 	completeBuildLinks,
 	readBuildSources,
-	completeRanking,
 } from "../../notion/build-source-reader.js";
 import {
+	verifiedRanking,
 	confirmLatest,
 	latestObservedDay,
 } from "../../notion/linked-build-evidence.js";
@@ -204,7 +204,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		live.lastActive = activityCell ?? "";
 		const buildProperties =
 			completeBuildInventory &&
-			completeRanking(page.id, buildPages, eventPages, at, null) &&
+			verifiedRanking(page.id, buildPages, eventPages, at, null) &&
 			destinationDate(
 				schema.properties,
 				"Last Build Session Date",

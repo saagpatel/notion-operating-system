@@ -108,6 +108,24 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 						rows[0].properties["Local Project"].relation = [];
 					if (repeat && data.advance && rows.length === 2)
 						rows[1].properties["Session Date"].date.start = "2024-01-05";
+					if (repeat && data.creation === "other" && !rows.length) {
+						vi.setSystemTime(new Date("2026-03-23T16:02:00Z"));
+						rows.push({
+							id: "88888888-8888-4888-8888-888888888888",
+							properties: {
+								"Local Project": {
+									type: "relation",
+									relation: [{ id: "33333333-3333-4333-8333-333333333333" }],
+								},
+								"Signal Type": {
+									id: "signal",
+									type: "select",
+									select: { id: "run", name: "Workflow Run" },
+								},
+								"Occurred At": { type: "date", date: { start: "2026-03-23" } },
+							},
+						});
+					}
 					for (const row of rows) {
 						for (const [key, id] of [
 							["Local Project", "relation"],
@@ -120,7 +138,10 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 						for (const key of ["Session Date", "Occurred At"])
 							if (row.properties[key]?.date)
 								row.properties[key].date.end ??= null;
-						row.lastEditedTime = "2024-02-04T01:00:00Z";
+						row.lastEditedTime =
+							data.creation === "other" && row.properties["Occurred At"]
+								? "2026-03-23T16:01:00Z"
+								: "2024-02-04T01:00:00Z";
 						data.sources.set(row.id, {
 							...row,
 							createdTime:
@@ -253,7 +274,10 @@ vi.mock(
 					id: "title",
 					title: [{ plain_text: row.title }],
 				};
-				row.lastEditedTime = "2024-02-03T01:00:00Z";
+				row.lastEditedTime =
+					data.creation === "other" && row.properties["Occurred At"]
+						? "2026-03-23T16:01:00Z"
+						: "2024-02-03T01:00:00Z";
 				data.pages.set(row.id, {
 					...row,
 					archived: data.lifecycle === "trash" ? undefined : false,
@@ -1224,6 +1248,76 @@ test("maintenance confirms the same historical cutoff as its dry run", async () 
 			else expect(update).not.toHaveBeenCalled();
 		}
 	} finally {
+		log.mockRestore();
+	}
+});
+
+test("a fresh event elsewhere preserves this date, conflicting session identities withhold it", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const id = "11111111-1111-4111-8111-111111111111",
+		other = "33333333-3333-4333-8333-333333333333";
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	vi.useFakeTimers({ toFake: ["Date"] });
+	try {
+		for (const refresh of [true, false])
+			for (const live of [true, false])
+				for (const mixed of [false, true]) {
+					vi.setSystemTime(new Date("2026-03-23T16:00:00Z"));
+					data.creation = mixed ? "match" : "other";
+					projects.mockReset().mockResolvedValue(
+						[id, other].map((key, i) => ({
+							id: key,
+							title: i ? "Beta" : "Alpha",
+							url: "",
+							properties: {
+								"Last Build Session Date": {
+									type: "date",
+									id: "when",
+									date: null,
+								},
+							},
+						})),
+					);
+					builds
+						.mockReset()
+						.mockResolvedValueOnce(
+							[
+								"22222222-2222-4222-8222-222222222222",
+								"66666666-6666-4666-8666-666666666666",
+							].map((key, i) => ({
+								id: key,
+								properties: {
+									"Session Date": {
+										id: mixed && i ? "replacement" : "session",
+										type: "date",
+										date: { start: "2024-01-01" },
+									},
+									"Local Project": { type: "relation", relation: [{ id }] },
+								},
+							})),
+						)
+						.mockResolvedValue([]);
+					update.mockClear();
+					if (refresh) await runActivityRefreshCommand({ live });
+					else await main(live ? ["--live"] : []);
+					const result = JSON.parse(log.mock.calls.at(-1)?.[0]);
+					expect(
+						refresh
+							? result.buildDateUpdates
+							: (result.fieldCounts["Last Build Session Date"] ?? 0),
+					).toBe(mixed ? 0 : 1);
+					expect(update.mock.calls.map(([arg]) => arg.pageId)).toEqual(
+						!mixed && live ? [id] : [],
+					);
+					if (!mixed && live)
+						expect(new Date().toISOString()).toBe("2026-03-23T16:02:00.000Z");
+				}
+	} finally {
+		data.creation = "match";
+		vi.useRealTimers();
 		log.mockRestore();
 	}
 });

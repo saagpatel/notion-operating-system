@@ -115,6 +115,14 @@ function identified(
 		});
 	});
 }
+export function verifiedRanking(...args: Parameters<typeof completeRanking>) {
+	const [project, builds, events] = args;
+	return (
+		completeRanking(...args) &&
+		identified(project, builds, true) &&
+		identified(project, events, false)
+	);
+}
 // A missing tied witness is tolerable. A changed one invalidates ranking. Never
 // substitute an older date if the winning observation has disappeared.
 export async function confirmBuildDate(
@@ -133,9 +141,7 @@ export async function confirmBuildDate(
 		((events.length > 0 || eventId !== undefined) &&
 			!normalizedReferenceId(eventId)) ||
 		!activityDate(day, undefined, [at]) ||
-		!identified(project, builds, true) ||
-		!identified(project, events, false) ||
-		!completeRanking(
+		!verifiedRanking(
 			project,
 			builds,
 			events,
@@ -257,13 +263,11 @@ export async function confirmLatest(
 	)
 		return false;
 	if (
-		!identified(project, sessions, true) ||
-		!identified(project, runs, false) ||
-		!completeRanking(
+		!verifiedRanking(
 			project,
 			sessions,
 			runs,
-			at,
+			new Date().toISOString(),
 			columns ? (row) => !!createdFallback(row, columns, at) : null,
 		)
 	)
