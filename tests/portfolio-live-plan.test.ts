@@ -4,6 +4,8 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 	data: {
 		row: {},
 		driftTitle: false,
+		advance: false,
+		creation: "match",
 		changedWorkbook: false,
 		missingDoc: false,
 		unavailable: false,
@@ -79,61 +81,76 @@ vi.mock("../src/config/workspace-ids.js", () => ({
 	WorkspaceIds: { load: async () => ({ getDataSource: () => data.sourceId }) },
 }));
 vi.mock("../src/notion/notion-sdk.js", () => ({
-	createNotionSdkClient: () => ({
-		request: async ({ path, method }: { path: string; method: string }) => {
-			if (method === "post") {
-				const source = path.split("/")[1]!;
-				const rows = await builds();
-				for (const row of rows) {
-					if (row.properties["Local Project"])
-						row.properties["Local Project"].has_more ??= false;
-					for (const key of ["Session Date", "Occurred At"])
-						if (row.properties[key]?.date)
-							row.properties[key].date.end ??= null;
-					row.lastEditedTime = "2024-02-04T01:00:00Z";
-					data.sources.set(row.id, {
-						...row,
-						archived: data.lifecycle === "trash" ? undefined : false,
-						inTrash: data.lifecycle === "archived" ? undefined : false,
-						parentType: "data_source_id",
-						parentDataSourceId: source,
-						properties: data.moved
-							? {
-									...row.properties,
-									"Local Project": { type: "relation", relation: [] },
-								}
-							: row.properties,
-					});
-				}
+	createNotionSdkClient: () => {
+		const cache = new Map<string, Awaited<ReturnType<typeof builds>>>();
+		return {
+			request: async ({ path, method }: { path: string; method: string }) => {
+				if (method === "post") {
+					const source = path.split("/")[1]!;
+					const repeat = cache.has(source);
+					const rows = repeat
+						? structuredClone(cache.get(source))
+						: await builds();
+					cache.set(source, rows);
+					if (repeat && data.advance && rows.length === 2)
+						rows[1].properties["Session Date"].date.start = "2024-01-05";
+					for (const row of rows) {
+						if (row.properties["Local Project"])
+							row.properties["Local Project"].has_more ??= false;
+						for (const key of ["Session Date", "Occurred At"])
+							if (row.properties[key]?.date)
+								row.properties[key].date.end ??= null;
+						row.lastEditedTime = "2024-02-04T01:00:00Z";
+						data.sources.set(row.id, {
+							...row,
+							createdTime:
+								data.creation === "missing"
+									? undefined
+									: data.creation === "different"
+										? "2024-01-02T12:00:00Z"
+										: row.createdTime,
+							archived: data.lifecycle === "trash" ? undefined : false,
+							inTrash: data.lifecycle === "archived" ? undefined : false,
+							parentType: "data_source_id",
+							parentDataSourceId: source,
+							properties: data.moved
+								? {
+										...row.properties,
+										"Local Project": { type: "relation", relation: [] },
+									}
+								: row.properties,
+						});
+					}
 
-				return {
-					object: "list",
-					type: "page_or_data_source",
-					page_or_data_source: {},
-					has_more: false,
-					next_cursor: null,
-					results: rows.map((row: Record<string, unknown>) => ({
-						...row,
-						object: "page",
-						created_time: row.createdTime,
-						last_edited_time: row.lastEditedTime,
-						archived: data.lifecycle === "trash" ? undefined : false,
-						in_trash: data.lifecycle === "archived" ? undefined : false,
-						parent: { type: "data_source_id", data_source_id: source },
-					})),
-					...data.envelope,
-				};
-			}
-			const properties = structuredClone(data.columns);
-			if (data.rename && projects.mock.calls.length > 0)
-				properties.Status.select.options[0]!.name = "Parked";
-			if (data.renamedTitle) {
-				const { Name, ...rest } = properties;
-				return { id: data.sourceId, properties: { ...rest, Project: Name } };
-			}
-			return { id: data.sourceId, properties };
-		},
-	}),
+					return {
+						object: "list",
+						type: "page_or_data_source",
+						page_or_data_source: {},
+						has_more: false,
+						next_cursor: null,
+						results: rows.map((row: Record<string, unknown>) => ({
+							...row,
+							object: "page",
+							created_time: row.createdTime,
+							last_edited_time: row.lastEditedTime,
+							archived: data.lifecycle === "trash" ? undefined : false,
+							in_trash: data.lifecycle === "archived" ? undefined : false,
+							parent: { type: "data_source_id", data_source_id: source },
+						})),
+						...data.envelope,
+					};
+				}
+				const properties = structuredClone(data.columns);
+				if (data.rename && projects.mock.calls.length > 0)
+					properties.Status.select.options[0]!.name = "Parked";
+				if (data.renamedTitle) {
+					const { Name, ...rest } = properties;
+					return { id: data.sourceId, properties: { ...rest, Project: Name } };
+				}
+				return { id: data.sourceId, properties };
+			},
+		};
+	},
 }));
 vi.mock("../src/notion/direct-notion-client.js", () => ({
 	PageIdentityReader: class {
@@ -621,7 +638,19 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
 		projects.mockReset().mockResolvedValue([row]);
-		for (const key of ["Renamed", "Session Date", "replaced"]) {
+		for (const mode of [
+			"Renamed",
+			"Session Date",
+			"replaced",
+			"missing",
+			"different",
+			"advance",
+		]) {
+			data.creation = mode;
+			data.advance = mode === "advance";
+			const key = ["missing", "different", "advance"].includes(mode)
+				? "Session Date"
+				: mode;
 			builds
 				.mockReset()
 				.mockResolvedValueOnce([
@@ -638,7 +667,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 							"Local Project": { type: "relation", relation: [{ id }] },
 						},
 					},
-					...(key === "replaced"
+					...(key === "replaced" || data.advance
 						? [
 								{
 									id: "88888888-8888-4888-8888-888888888888",
@@ -660,9 +689,11 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			const patch = update.mock.calls[0]?.[0].properties;
 			expect(patch["Build Sessions"].relation).toContainEqual({ id: session });
 			expect(patch["Last Build Session Date"]).toEqual(
-				key === "Session Date" ? { date: { start: "2024-01-03" } } : undefined,
+				mode === "Session Date" ? { date: { start: "2024-01-03" } } : undefined,
 			);
 		}
+		data.advance = false;
+		data.creation = "match";
 		for (const moved of [false, true]) {
 			data.moved = moved;
 			projects.mockResolvedValue([
@@ -1184,13 +1215,21 @@ test("hydrated destinations recheck the full title before writing", async () => 
 				const run = refresh
 					? runActivityRefreshCommand({ live: true })
 					: main(["--live"]);
-				if (drift)
-					await run.catch((e: Error) =>
-						expect(e.message).toMatch(/changed|fail/i),
-					);
-				else await run;
+				const prev = process.exitCode;
+				try {
+					await run;
+					if (drift) {
+						expect(process.exitCode).toBe(1);
+						if (refresh)
+							expect(JSON.parse(log.mock.calls.at(-1)?.[0]).conflicts).toEqual([
+								id,
+							]);
+					}
+				} finally {
+					process.exitCode = prev;
+				}
 				expect(update.mock.calls.map(([arg]) => arg.pageId)).toEqual(
-					drift ? (refresh ? [] : [other]) : [id, other],
+					drift ? [other] : [id, other],
 				);
 			}
 	} finally {

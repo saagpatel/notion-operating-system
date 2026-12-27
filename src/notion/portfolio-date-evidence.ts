@@ -69,6 +69,7 @@ export function sourceDay(cell: NotionPageProperty | undefined, at: string) {
 }
 
 // Notion offers no conditional page update. Narrow the race and surface conflicts.
+export class DestinationConflict extends Error {}
 export async function confirmPage(
 	api: DirectNotionClient,
 	page: DataSourcePageRef,
@@ -195,7 +196,7 @@ export async function confirmPage(
 			(name) => !isDeepStrictEqual(page.properties[name], now.properties[name]),
 		)
 	)
-		throw new Error(
+		throw new DestinationConflict(
 			"Project changed or could not be verified before update. Refresh the inventory.",
 		);
 }

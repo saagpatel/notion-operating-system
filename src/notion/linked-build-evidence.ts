@@ -1,4 +1,9 @@
-import { linked, activeSource } from "./build-source-reader.js";
+import {
+	linked,
+	activeSource,
+	readBuildSources,
+	completeRanking,
+} from "./build-source-reader.js";
 import { AppError } from "../utils/errors.js";
 import { isDeepStrictEqual } from "node:util";
 import { normalizedReferenceId } from "./identity-fragment.js";
@@ -29,6 +34,7 @@ async function unchanged(
 	row: DataSourcePageRef,
 	source: string,
 	fields: string[],
+	checkCreation = false,
 ) {
 	if (
 		!normalizedReferenceId(row.id) ||
@@ -51,6 +57,7 @@ async function unchanged(
 			normalizedReferenceId(source) &&
 		normalizedReferenceId(current.id) === normalizedReferenceId(row.id) &&
 		current.lastEditedTime === row.lastEditedTime &&
+		(!checkCreation || current.createdTime === row.createdTime) &&
 		["Local Project", ...fields].every(
 			(k) =>
 				Object.hasOwn(current.properties, k) &&
@@ -88,7 +95,13 @@ export async function confirmBuildDate(
 			)
 				return false;
 		}
-		const result = await unchanged(api, row, buildId, ["Session Date"]);
+		const result = await unchanged(
+			api,
+			row,
+			buildId,
+			["Session Date"],
+			!!created,
+		);
 		if (result === false) return false;
 		if (result) witnessed = true;
 	}
@@ -133,4 +146,50 @@ export async function confirmNewLinks(
 			return false;
 	}
 	return true;
+}
+
+// Reread both configured lists, including non-winners and newly linked rows.
+// Refuse any change in project membership or evidence, even if the day ties.
+export async function confirmLatest(
+	sdk: Parameters<typeof readBuildSources>[0],
+	...args: Parameters<typeof confirmBuildDate>
+) {
+	const [, project, day, at, builds, buildId, events, eventId, columns] = args;
+	const [sessions, runs] = await Promise.all([
+		readBuildSources(sdk, buildId),
+		eventId ? readBuildSources(sdk, eventId) : Promise.resolve([]),
+	]);
+	if (
+		!completeRanking(
+			project,
+			sessions,
+			runs,
+			at,
+			columns ? (row) => !!createdFallback(row, columns, at) : null,
+		)
+	)
+		return false;
+	const members = (rows: DataSourcePageRef[]) =>
+		new Map(
+			rows.filter((row) => linked(row, project)).map((row) => [row.id, row]),
+		);
+	if (
+		!isDeepStrictEqual(members(sessions), members(builds)) ||
+		!isDeepStrictEqual(members(runs), members(events))
+	)
+		return false;
+	const days = [
+		...Array.from(
+			members(sessions).values(),
+			(row) =>
+				sourceDay(row.properties["Session Date"], at) ||
+				(columns ? createdFallback(row, columns, at) : ""),
+		),
+		...Array.from(members(runs).values(), (row) =>
+			row.properties["Signal Type"]?.select?.name === "Workflow Run"
+				? sourceDay(row.properties["Occurred At"], at)
+				: "",
+		),
+	];
+	return days.sort().at(-1) === day && confirmBuildDate(...args);
 }

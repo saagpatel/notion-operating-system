@@ -6,7 +6,7 @@ import {
 	completeRanking,
 } from "./build-source-reader.js";
 import {
-	confirmBuildDate,
+	confirmLatest,
 	createdFallback,
 	confirmNewLinks,
 } from "./linked-build-evidence.js";
@@ -14,6 +14,7 @@ import { isDeepStrictEqual } from "node:util";
 import { normalizedReferenceId } from "./identity-fragment.js";
 import {
 	confirmPage,
+	DestinationConflict,
 	verifiedColumn,
 	destinationDate,
 	sourceDay,
@@ -282,6 +283,7 @@ export async function runActivityRefreshCommand(
 			return map;
 		}, new Map());
 
+	const conflicts: string[] = [];
 	let withheldSources = 0;
 	let changedRows = 0,
 		withheldOwnership = 0,
@@ -457,7 +459,8 @@ export async function runActivityRefreshCommand(
 			}
 			if (
 				change.lastBuildSessionDate &&
-				!(await confirmBuildDate(
+				!(await confirmLatest(
+					sdk,
 					api,
 					page.id,
 					change.lastBuildSessionDate.to,
@@ -502,13 +505,22 @@ export async function runActivityRefreshCommand(
 				}
 			}
 			if (!Object.keys(updates).length) continue;
-			await confirmPage(
-				api,
-				page,
-				config.database.dataSourceId,
-				Object.keys(updates),
-				currentSchema.properties,
-			);
+			try {
+				await confirmPage(
+					api,
+					page,
+					config.database.dataSourceId,
+					Object.keys(updates),
+					currentSchema.properties,
+				);
+			} catch (error) {
+				if (!(error instanceof DestinationConflict)) throw error;
+				conflicts.push(page.id);
+				if (change.lastActive) lastActiveUpdates--;
+				if (change.buildSessionsLinked) buildRelationUpdates--;
+				if (change.lastBuildSessionDate) buildDateUpdates--;
+				continue;
+			}
 		}
 		changedRows += 1;
 		if (sampleChanges.length < limit) {
@@ -524,12 +536,13 @@ export async function runActivityRefreshCommand(
 	}
 
 	const unavailable = dataset.scope.sourceCoverage.source === "unavailable";
-	if (unavailable) process.exitCode = 1;
+	if (unavailable || conflicts.length) process.exitCode = 1;
 	const output = {
 		portfolioError: unavailable
 			? "Could not read portfolio dataset. Portfolio fields withheld."
 			: undefined,
-		ok: !unavailable,
+		ok: !unavailable && !conflicts.length,
+		conflicts,
 		withheldSources,
 		completeBuildInventory,
 		withheldSchema,

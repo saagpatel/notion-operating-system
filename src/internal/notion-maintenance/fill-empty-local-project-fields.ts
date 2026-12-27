@@ -6,7 +6,7 @@ import {
 	readBuildSources,
 	completeRanking,
 } from "../../notion/build-source-reader.js";
-import { confirmBuildDate } from "../../notion/linked-build-evidence.js";
+import { confirmLatest } from "../../notion/linked-build-evidence.js";
 import { normalizedReferenceId } from "../../notion/identity-fragment.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -331,7 +331,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			)?.date?.start;
 			if (
 				day &&
-				!(await confirmBuildDate(
+				!(await confirmLatest(
+					sdk,
 					api,
 					page.id,
 					day,
