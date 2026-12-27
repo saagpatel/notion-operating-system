@@ -232,7 +232,7 @@ test("generation plans leave missing context and run commands empty until a docu
 				"Last Active": {
 					type: "date",
 					id: "active",
-					date: { start: "2024-02-01" },
+					date: { start: "2024-02-01", end: null },
 				},
 				"Project Health Notes": { ...rich, id: "notes" },
 				"Primary Context Doc": { ...rich, id: "doc" },
@@ -297,7 +297,7 @@ test("linked maintenance only fills explicitly empty dates for both kinds of mat
 				{ ...empty, date: {} },
 				{ ...empty, incomplete: true },
 				{ ...empty, id: "other" },
-				{ ...empty, date: { start: "2020-02-03" } },
+				{ ...empty, date: { start: "2020-02-03", end: null } },
 			]) {
 				projects.mockResolvedValue([
 					{
@@ -347,10 +347,10 @@ test("incomplete and future live activity cannot authorize descriptions", async 
 		for (const activity of ["", "2026-03-01"]) {
 			data.activity = activity;
 			for (const cell of [
-				{ date: { start: "2026-03-23T17:00:00-07:00" } },
-				{ date: { start: "2026-02-22" }, incomplete: true },
+				{ date: { start: "2026-03-23T17:00:00-07:00", end: null } },
+				{ date: { start: "2026-02-22", end: null }, incomplete: true },
 				{ date: { start: "2026-02-22", end: "2026-03-22" } },
-				{ date: { start: "2026-03-22" } },
+				{ date: { start: "2026-03-22", end: null } },
 			]) {
 				projects.mockResolvedValue([
 					{
