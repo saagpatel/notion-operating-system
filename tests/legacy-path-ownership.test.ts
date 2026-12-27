@@ -103,3 +103,18 @@ test("malformed rendered source path vetoes the renamed holder and claimant", ()
 		).toEqual([null, null]);
 	}
 });
+test("normalized fallback alone vetoes both pages without an exact text collision", () => {
+	const alias = { ...holder, path: "./R&D." };
+	for (const pair of [
+		[alias, claimant],
+		[claimant, alias],
+	]) {
+		const find = matchProjectLabels(
+			[dotted, { projectName: "R&D", relativePath: "Group/R&D" }, other],
+			[...pair, safe],
+			(p) => p.path,
+		);
+		expect(pair.map(find)).toEqual([null, null]);
+		expect(find(safe)).toBe(other);
+	}
+});
