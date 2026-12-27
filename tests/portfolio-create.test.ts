@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, afterEach, expect, test, vi } from "vitest";
@@ -389,4 +389,67 @@ test("environment override wins over a generation with a different key for the s
 		request.mock.calls[1]![0].body.properties["Project Key"].rich_text[0].text
 			.content,
 	).toBe("explicit");
+});
+
+test("remember a selected pre-existing page across a later omission without growing the journal", async () => {
+	const file = join(home, "truth.json");
+	await writeFile(file, JSON.stringify({ projects: [row("a", "demo")] }));
+	const args = ["--live", "--truth-path", file, "--project-key", "a"];
+	const existing = {
+		id: "1".repeat(32),
+		title: "Alpha",
+		properties: {
+			Name: { type: "title", title: [{ plain_text: "Alpha" }] },
+			"Project Key": { type: "rich_text", rich_text: [{ plain_text: "a" }] },
+		},
+	};
+	inventory
+		.mockReset()
+		.mockResolvedValueOnce([existing])
+		.mockResolvedValueOnce([existing])
+		.mockResolvedValue([]);
+	request.mockReset().mockResolvedValue({
+		properties: { "Project Key": { type: "rich_text" } },
+	});
+	await main(args);
+	await main(args);
+	await expect(main(args)).rejects.toThrow(/acknowledged/);
+	expect(request.mock.calls.map(([op]) => op.method)).toEqual([
+		"get",
+		"get",
+		"get",
+	]);
+	const root = join(home, ".local/state/notion-os/creation-locks");
+	const journal = (await readdir(root)).find((name) =>
+		name.endsWith(".jsonl"),
+	)!;
+	expect(
+		(await readFile(join(root, journal), "utf8")).trim().split("\n"),
+	).toHaveLength(1);
+});
+test("persist the selected identity before the request and hold on lost acknowledgement", async () => {
+	const file = join(home, "truth.json");
+	await writeFile(file, JSON.stringify({ projects: [row("a", "demo")] }));
+	const args = ["--live", "--truth-path", file, "--project-key", "a"];
+	inventory.mockReset().mockResolvedValue([]);
+	let observed;
+	request
+		.mockReset()
+		.mockResolvedValueOnce({
+			properties: { "Project Key": { type: "rich_text" } },
+		})
+		.mockImplementationOnce(async () => {
+			const root = join(home, ".local/state/notion-os/creation-locks");
+			observed = JSON.parse(
+				await readFile(
+					join(root, (await readdir(root))[0]!, "pending.json"),
+					"utf8",
+				),
+			);
+			return { url: "accepted without ID" };
+		});
+	await expect(main(args)).rejects.toThrow(/Reconcile.*demo/);
+	expect(observed).toEqual({ key: "a", path: "demo" });
+	await expect(main(args)).rejects.toThrow(/Reconcile.*demo/);
+	expect(request.mock.calls.map(([op]) => op.method)).toEqual(["get", "post"]);
 });

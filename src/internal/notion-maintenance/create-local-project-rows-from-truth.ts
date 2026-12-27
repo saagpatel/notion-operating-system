@@ -7,6 +7,8 @@ import {
 import { APIResponseError } from "@notionhq/client";
 import {
 	lstat,
+	unlink,
+	rename,
 	appendFile,
 	mkdir,
 	rmdir,
@@ -249,7 +251,8 @@ async function confirmAcknowledgements(
 		if (e.code !== "ENOENT") throw e;
 		return undefined;
 	});
-	if (raw === undefined) return;
+	const known = new Set<string>();
+	if (raw === undefined) return known;
 	for (const line of raw.trimEnd().split("\n")) {
 		const receipt = JSON.parse(line);
 		if (
@@ -260,6 +263,7 @@ async function confirmAcknowledgements(
 			normalizedReferenceId(receipt.id) !== receipt.id
 		)
 			throw new AppError("Invalid project acknowledgement: " + file);
+		known.add(JSON.stringify([receipt.id, receipt.key, receipt.path]));
 		for (const plan of plans) {
 			if (
 				!(receipt.key && receipt.key === plan.key) &&
@@ -278,6 +282,20 @@ async function confirmAcknowledgements(
 				);
 		}
 	}
+	return known;
+}
+async function recordPage(
+	file: string,
+	plan: ReturnType<typeof planTruthRows>[number],
+	pageId: string,
+) {
+	const id = normalizedReferenceId(pageId);
+	if (!id) throw new AppError("Missing page identity");
+	await appendFile(
+		file,
+		JSON.stringify({ id, key: plan.key, path: plan.path }) + "\n",
+		{ mode: 0o600, flush: true },
+	);
 }
 async function checkDryLock(id: string) {
 	const path = destinationLock(id);
@@ -307,7 +325,7 @@ async function lockInventory(id: string) {
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 			const pending = await readFile(
-				join(lock, "uncertain.json"),
+				join(lock, retry >= 300 ? "pending.json" : "uncertain.json"),
 				"utf8",
 			).catch((e: NodeJS.ErrnoException) => {
 				if (e.code !== "ENOENT") throw e;
@@ -416,7 +434,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			flags.live,
 		);
 
-		await confirmAcknowledgements(journal, plans);
+		const known = await confirmAcknowledgements(journal, plans);
 		if (!lock) await checkDryLock(config.database.dataSourceId);
 		const created: Array<{ title: string; id: string; url: string }> = [];
 		if (plans.some((plan) => !plan.existingId && plan.key)) {
@@ -425,7 +443,19 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					"Creation requires a rich-text Project Key property",
 				);
 		}
-		if (flags.live) {
+		if (lock) {
+			for (const plan of plans)
+				if (
+					plan.existingId &&
+					!known.has(
+						JSON.stringify([
+							normalizedReferenceId(plan.existingId),
+							plan.key,
+							plan.path,
+						]),
+					)
+				)
+					await recordPage(journal, plan, plan.existingId);
 			for (const plan of plans) {
 				if (plan.existingId) {
 					continue;
@@ -463,6 +493,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 						children: markdownToBlocks(buildMarkdown(project, flags.today)),
 					},
 				};
+				const pending = join(lock, "pending.json");
+				const selector = JSON.stringify({ key: plan.key, path: plan.path });
+				await writeFile(pending, selector, {
+					flag: "wx",
+					mode: 0o600,
+					flush: true,
+				});
 				let createdPage: { id: string; url: string };
 				try {
 					createdPage = (await sdk.request(payload)) as {
@@ -471,15 +508,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					};
 					if (!normalizedReferenceId(createdPage?.id))
 						throw new Error("Missing created page ID");
-					await appendFile(
-						journal,
-						JSON.stringify({
-							id: normalizedReferenceId(createdPage.id),
-							key: plan.key,
-							path: plan.path,
-						}) + "\n",
-						{ mode: 0o600, flush: true },
-					);
+					await recordPage(journal, plan, createdPage.id);
 				} catch (error) {
 					if (
 						error instanceof APIResponseError &&
@@ -495,20 +524,16 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 							(error.status === 403 && error.code === "restricted_resource") ||
 							(error.status === 404 && error.code === "object_not_found") ||
 							(error.status === 429 && error.code === "rate_limited"))
-					)
+					) {
+						await unlink(pending);
 						throw new AppError(
 							"Notion rejected project creation: " + error.code,
 						);
-
+					}
 					uncertain = true;
-					const selector = JSON.stringify({ key: plan.key, path: plan.path });
-					if (lock)
-						await writeFile(join(lock, "uncertain.json"), selector, {
-							flag: "wx",
-							mode: 0o600,
-						}).catch(() => {
-							/* The directory itself still blocks retries. */
-						});
+					await rename(pending, join(lock, "uncertain.json")).catch(() => {
+						/* pending still holds the destination */
+					});
 					throw new AppError(
 						"Reconcile uncertain project creation before retrying: " +
 							selector +
@@ -516,6 +541,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 							lock,
 					);
 				}
+				await unlink(pending);
 				created.push({
 					title: plan.title,
 					id: createdPage.id,
