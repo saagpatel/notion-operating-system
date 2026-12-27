@@ -118,3 +118,21 @@ test("bad identity, source or publication time blocks registry reads", async () 
 	read.mockRejectedValue(new Error("digest mismatch"));
 	await expect(loadRegistry(root)).rejects.toThrow("digest mismatch");
 });
+
+test("custom inventories require an explicit generation source", async () => {
+	vi.stubEnv("PORTFOLIO_GENERATION_ROOT", undefined);
+	read.mockClear();
+	try {
+		const other = join(homedir(), "Other");
+		await expect(loadRegistry(other)).rejects.toThrow(
+			"PORTFOLIO_GENERATION_ROOT",
+		);
+		expect(read).not.toHaveBeenCalled();
+		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", join(other, "published"));
+		read.mockResolvedValue(generation([row("one", "A")]));
+		const p = project("one", "A");
+		expect((await loadRegistry(other))([p])(p)?.tool).toBe("codex");
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});
