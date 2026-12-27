@@ -209,7 +209,10 @@ function collapseWhitespace(value: string | undefined): string {
 }
 
 function localPath(project: TruthProject): string {
-	return join(PROJECTS_ROOT, project.identity.path);
+	return join(
+		process.env["PROJECTS_ROOT"] ?? join(homedir(), "Projects"),
+		project.identity.path,
+	);
 }
 
 function buildMarkdown(project: TruthProject, today: string): string {
