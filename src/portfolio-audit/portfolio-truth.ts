@@ -173,7 +173,7 @@ function groupBy<T, K>(rows: T[], key: (row: T) => K): Map<K, T[]> {
 	return groups;
 }
 
-function validKey(key: unknown): key is string {
+export function validKey(key: unknown): key is string {
 	return (
 		typeof key === "string" &&
 		key.length > 0 &&
@@ -751,4 +751,26 @@ export function resolveTruthProject(
 	selector: Identity,
 ): Match<TruthProject> {
 	return index.lookup(selector);
+}
+
+// The producer qualifies duplicate display names with the exact path. Never
+// strip punctuation from the resulting label or resolve a duplicate bucket.
+
+export function indexLabels<T>(
+	rows: T[],
+	label: (row: T) => string,
+	blocked = new Set<string>(),
+) {
+	const groups = groupBy(rows, label);
+	const ambiguous = rows.filter(
+		(row) => blocked.has(label(row)) || groups.get(label(row))!.length !== 1,
+	).length;
+	return {
+		coverage: { rows: rows.length, unique: rows.length - ambiguous, ambiguous },
+		get(name: string) {
+			if (blocked.has(name)) return undefined;
+			const matches = groups.get(name);
+			return matches?.length === 1 ? matches[0] : undefined;
+		},
+	};
 }
