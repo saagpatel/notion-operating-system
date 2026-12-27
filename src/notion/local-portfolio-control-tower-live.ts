@@ -113,7 +113,7 @@ export async function ensureLocalPortfolioControlTowerSchema(
 	});
 }
 
-function projectParent(value: unknown, source: string) {
+export function projectParent(value: unknown, source: string) {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const parent = value as Record<string, unknown>;
 	return (

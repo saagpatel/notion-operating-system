@@ -1,5 +1,8 @@
 import { activeSource } from "./build-source-list.js";
-import { hydrationPreview } from "./local-portfolio-control-tower-live.js";
+import {
+	hydrationPreview,
+	projectParent,
+} from "./local-portfolio-control-tower-live.js";
 import { isDeepStrictEqual } from "node:util";
 import { snapshotRevision } from "./snapshot-revision.js";
 import { normalizedReferenceId, validReference } from "./identity-fragment.js";
@@ -208,6 +211,7 @@ export async function confirmPage(
 		normalizedReferenceId(now.parentDataSourceId) !==
 			normalizedReferenceId(source) ||
 		now.parentType !== "data_source_id" ||
+		(now.rawParent !== undefined && !projectParent(now.rawParent, source)) ||
 		!activeSource(now.archived, now.inTrash) ||
 		!normalizedReferenceId(page.id) ||
 		normalizedReferenceId(now.id) !== normalizedReferenceId(page.id) ||
