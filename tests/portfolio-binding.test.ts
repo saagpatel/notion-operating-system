@@ -46,6 +46,24 @@ test("an intermediate option rename affects later dependent owners only", async 
 			properties,
 		}),
 	} as unknown as Parameters<typeof bindingReader>[0];
+	const direct = { id: events, properties: structuredClone(properties) };
+	const withDirect = bindingReader(
+		sdk,
+		project,
+		build,
+		events,
+		false,
+		[],
+		direct,
+	);
+	const first = await withDirect();
+	expect(first.dates(b, [], [row])).toBe(true);
+	direct.properties["Signal Type"].id = "changed";
+	const pending = withDirect();
+	direct.properties["Signal Type"].id = "kind";
+	expect((await pending).dates(b, [], [row])).toBe(false);
+	expect((await withDirect()).dates(b, [], [row])).toBe(false);
+	expect(first.dates(b, [], [row])).toBe(false);
 	const read = bindingReader(sdk, project, build, events, false, []);
 	const initial = await read();
 	expect(initial.dates(b, [], [row])).toBe(true);

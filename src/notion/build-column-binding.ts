@@ -113,6 +113,9 @@ async function buildBindings(
 	},
 	directBuild?: import("../types.js").DataSourceSchemaSnapshot,
 ) {
+	// Snapshot both direct readers before starting any asynchronous SDK work.
+	directEvents = structuredClone(directEvents);
+	directBuild = structuredClone(directBuild);
 	const [build, event, project] = await Promise.all(
 		[
 			columns(sdk, buildId),
