@@ -200,11 +200,13 @@ test("dataset preserves generation Stack separately from contradictory workbook 
 		vi.stubEnv("PROJECTS_ROOT", workspace);
 		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", join(workspace, ".published"));
 		await mkdir(join(workspace, "Alpha"));
+		await mkdir(join(workspace, "Beta"));
 		await writeFile(join(workspace, "PORTFOLIO-AUDIT-REPORT.md"), "");
 		const workbook = createWorkbook();
 		const sheet = workbook.addWorksheet("Projects");
 		sheet.addRow(["Project Name", "Stack"]);
 		sheet.addRow(["Alpha", "Legacy"]);
+		sheet.addRow(["Beta", "Workbook only"]);
 		await writeWorkbookFile(
 			workbook,
 			join(workspace, "PORTFOLIO-AUDIT-REPORT.xlsx"),
@@ -218,7 +220,12 @@ test("dataset preserves generation Stack separately from contradictory workbook 
 		const { buildProjectIntelligenceDataset } =
 			await import("../src/portfolio-audit/project-intelligence.js");
 		const { projects } = await buildProjectIntelligenceDataset();
-		expect(projects).toHaveLength(1);
+		expect(projects).toHaveLength(2);
+		expect(projects[1]).toMatchObject({
+			projectName: "Beta",
+			stack: "Workbook only",
+		});
+		expect(projects[1]?.verifiedStack).toBeUndefined();
 		expect(projects[0]).toMatchObject({
 			stack: "Legacy",
 			verifiedStack: ["Swift", "Rust"],

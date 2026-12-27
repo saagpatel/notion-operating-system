@@ -1,3 +1,4 @@
+import { conflictingTextPayload } from "../../notion/property-evidence.js";
 import { matchProjectLabels } from "../../portfolio-audit/unique-labels.js";
 import { normalizedReferenceId } from "../../notion/identity-fragment.js";
 import { activityDate } from "../../portfolio-audit/portfolio-truth.js";
@@ -383,6 +384,36 @@ export function healthProperties(
 		},
 	};
 }
+// Only structured evidence may reach Stack. Never truncate a list.
+function stackForEmptyCell(page: DataSourcePageRef, items?: readonly string[]) {
+	const cell = page.properties.Stack;
+	if (
+		!cell ||
+		cell.type !== "rich_text" ||
+		conflictingTextPayload(cell) ||
+		(cell.has_more !== undefined && cell.has_more !== false) ||
+		!Array.isArray(cell.rich_text) ||
+		cell.rich_text.length !== 0 ||
+		!Array.isArray(items) ||
+		!items.length
+	)
+		return;
+	if (
+		items.some(
+			(item) =>
+				typeof item !== "string" ||
+				!item.trim() ||
+				item !== item.trim() ||
+				/^(?:unknown|n\/a|none|null|not specified|not available|unspecified|tbd|[-?]+)$/iu.test(
+					item,
+				) ||
+				/[\p{Cc}\p{Cs}]/u.test(item),
+		)
+	)
+		return;
+	const value = items.join(", ");
+	return value.length <= 2000 ? value : undefined;
+}
 function buildFieldPlan(
 	page: DataSourcePageRef,
 	live: LiveProjectSnapshot,
@@ -473,6 +504,11 @@ function buildFieldPlan(
 		live.auditNotes,
 		deriveAuditNotes(live, intelligence),
 	);
+	const verified = stackForEmptyCell(page, intelligence?.verifiedStack);
+	if (verified) {
+		properties.Stack = richTextValue(verified);
+		updatedFields.push("Stack");
+	}
 	if (!live.localPath && intelligence?.relativePath) {
 		properties["Local Path"] = richTextValue(intelligence.relativePath);
 		updatedFields.push("Local Path");
