@@ -5,6 +5,7 @@ test("source identity requires a usable, unambiguous property ID", () => {
 		sourceCell({ Date: { id, type: "date", date: null } }, "Date");
 	for (const id of [null, undefined, 123, "", "%20", "%09a", "x ", "%00"])
 		expect(value(id)).toBeUndefined();
+	expect(value("x:y")).toBeDefined();
 	expect(value("x:y")).toEqual(value("x%3ay"));
 	expect(value("x:y")).not.toEqual(value("other"));
 	expect(
