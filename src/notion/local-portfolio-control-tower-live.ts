@@ -308,7 +308,13 @@ export async function fetchAllPages(
 			)
 				blocked.add(expected);
 			if (expected && cell && name !== titlePropertyName) {
-				const payload = { ...cell, id: propertyKey(cell.id) };
+				const payload =
+					name === "Project Key" || name === "Local Path"
+						? selectorEvidence(
+								{ properties: cells as DataSourcePageRef["properties"] },
+								name,
+							)
+						: { ...cell, id: propertyKey(cell.id) };
 				if (
 					observed.has(name) &&
 					!isDeepStrictEqual(observed.get(name), payload)
@@ -478,6 +484,8 @@ export async function fetchAllPages(
 				let verified: unknown;
 				let hydratedCell = false;
 				const originalTitle = title;
+				if (options.exactProjectIdentity) trackIds(page.id, page.properties);
+
 				if (options.exactProjectIdentity) trackIds(page.id, page.properties);
 
 				if (
@@ -981,7 +989,7 @@ function linkTarget(item: NonNullable<NotionPageProperty["title"]>[number]) {
 	return item.href ?? null;
 }
 
-function selectorEvidence(
+export function selectorEvidence(
 	page: Pick<DataSourcePageRef, "properties">,
 	name: "Project Key" | "Local Path",
 ) {
