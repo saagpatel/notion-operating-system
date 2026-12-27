@@ -23,6 +23,7 @@ export function createdFallback(
 	columns: Columns,
 	at: string,
 ) {
+	if (!sourceCell(columns, "Session Date")) return "";
 	return destinationDate(
 		columns,
 		"Session Date",
@@ -141,10 +142,14 @@ export async function confirmBuildDate(
 		if (created && !checkedSchema) {
 			checkedSchema = true;
 			const schema = await api.retrieveDataSource(buildId);
+			const original =
+				fallbackColumns && sourceCell(fallbackColumns, "Session Date");
 			if (
+				!original ||
+				normalizedReferenceId(schema.id) !== normalizedReferenceId(buildId) ||
 				!isDeepStrictEqual(
-					schema.properties["Session Date"],
-					fallbackColumns?.["Session Date"],
+					sourceCell(schema.properties, "Session Date"),
+					original,
 				)
 			)
 				return false;
