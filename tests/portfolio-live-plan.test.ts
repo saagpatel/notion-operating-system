@@ -3,6 +3,8 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 	update: vi.fn(),
 	data: {
 		row: {},
+		sources: new Map<string, unknown>(),
+		moved: false,
 		rename: false,
 		sourceId: "33333333-3333-4333-8333-333333333333",
 		buildId: "44444444-4444-4444-8444-444444444444",
@@ -11,6 +13,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		doc: "",
 		activity: "2024-02-02",
 		columns: {
+			"Session Date": { id: "session", type: "date" },
 			Name: { type: "title", id: "title" },
 			"Project Health Notes": { type: "rich_text", id: "notes" },
 			Status: {
@@ -80,7 +83,8 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			titlePropertyName: "Name",
 			properties: data.columns,
 		});
-		retrievePageState = async (id: string) => data.pages.get(id);
+		retrievePageState = async (id: string) =>
+			data.pages.get(id) ?? data.sources.get(id);
 		updatePageProperties = update;
 	},
 }));
@@ -136,7 +140,26 @@ vi.mock(
 			}
 			return rows;
 		},
-		fetchAllPages: builds,
+		fetchAllPages: async (_sdk: unknown, source: string) => {
+			const rows = await builds();
+			for (const row of rows) {
+				row.lastEditedTime = "2024-02-04T01:00:00Z";
+				data.sources.set(row.id, {
+					...row,
+					archived: false,
+					inTrash: false,
+					parentType: "data_source_id",
+					parentDataSourceId: source,
+					properties: data.moved
+						? {
+								...row.properties,
+								"Local Project": { type: "relation", relation: [] },
+							}
+						: row.properties,
+				});
+			}
+			return rows;
+		},
 	}),
 );
 test("legacy matches cannot authorize patches and oversized relations do not suppress dates or later pages", async () => {
@@ -446,6 +469,96 @@ test("live writes withhold renamed select options and disputed owners while pres
 		data.rename = false;
 		data.source = "legacy";
 		data.doc = "";
+		log.mockRestore();
+	}
+});
+
+test("renamed session dates keep links and only explicitly empty dates use creation time", async () => {
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const session = "22222222-2222-4222-8222-222222222222";
+	const row = {
+		id,
+		title: "Alpha",
+		url: "",
+		properties: {
+			"Last Build Session Date": { id: "when", type: "date", date: null },
+			"Build Sessions": {
+				id: "links",
+				type: "relation",
+				relation: [],
+				has_more: false,
+			},
+		},
+	};
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		projects.mockReset().mockResolvedValue([row]);
+		for (const key of ["Renamed", "Session Date"]) {
+			builds
+				.mockReset()
+				.mockResolvedValueOnce([
+					{
+						id: session,
+						title: "Build",
+						createdTime: "2024-01-03T12:00:00Z",
+						properties: {
+							[key]: { type: "date", id: "session", date: null },
+							"Local Project": { type: "relation", relation: [{ id }] },
+						},
+					},
+				])
+				.mockResolvedValue([]);
+			update.mockClear();
+			await runActivityRefreshCommand({ live: true });
+			const patch = update.mock.calls[0]?.[0].properties;
+			expect(patch["Build Sessions"]).toEqual({ relation: [{ id: session }] });
+			expect(patch["Last Build Session Date"]).toEqual(
+				key === "Session Date" ? { date: { start: "2024-01-03" } } : undefined,
+			);
+		}
+		for (const moved of [false, true]) {
+			data.moved = moved;
+			projects.mockResolvedValue([
+				{
+					...row,
+					id: "55555555-5555-4555-8555-555555555555",
+					properties: {
+						"Last Build Session Date": {
+							type: "date",
+							id: "when",
+							date: { start: 123 },
+						},
+					},
+				},
+				row,
+			]);
+			builds
+				.mockReset()
+				.mockResolvedValueOnce([
+					{
+						id: session,
+						title: "Build",
+						properties: {
+							"Session Date": {
+								id: "session",
+								type: "date",
+								date: { start: "2024-01-02" },
+							},
+							"Local Project": { type: "relation", relation: [{ id }] },
+						},
+					},
+				])
+				.mockResolvedValue([]);
+			update.mockClear();
+			await main(["--live"]);
+			expect(update).toHaveBeenCalledTimes(moved ? 0 : 1);
+		}
+	} finally {
+		data.moved = false;
 		log.mockRestore();
 	}
 });

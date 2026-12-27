@@ -1,3 +1,4 @@
+import { confirmBuildDate } from "../../notion/linked-build-evidence.js";
 import { normalizedReferenceId } from "../../notion/identity-fragment.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -34,6 +35,7 @@ import {
 } from "../../notion/local-portfolio-control-tower.js";
 import {
 	type DataSourcePageRef,
+	dateValue,
 	datePropertyValue,
 	fetchAllPages,
 	fetchProjectInventory,
@@ -270,6 +272,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const buildSessionsByProjectId = groupBuildSessionsByProjectId(buildSessions);
 	const workflowRunsByProjectId = groupWorkflowRunsByProjectId(events);
 
+	let withheldSources = 0;
 	let withheldOwnership = 0,
 		withheldSchema = 0;
 	const plans: FieldPlan[] = [];
@@ -447,6 +450,25 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			}
 			// Re-read the exact schema after potentially slow inventory checks. Require
 			// the same destination descriptor including the selected name and option ID.
+			const day = (
+				plan.properties[buildField] as { date?: { start?: string } } | undefined
+			)?.date?.start;
+			if (
+				day &&
+				!(await confirmBuildDate(
+					api,
+					page.id,
+					day,
+					at,
+					buildPages,
+					config.relatedDataSources.buildLogId,
+					eventPages,
+					config.phase5ExternalSignals?.events.dataSourceId,
+				))
+			) {
+				delete plan.properties[buildField];
+				withheldSources++;
+			}
 			const current = await readSchema();
 			for (const name of Object.keys(plan.properties)) {
 				if (
@@ -512,6 +534,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		ambiguousProjects: matches.filter((match) => match.state === "ambiguous")
 			.length,
 		projectsNeedingUpdates: plans.length,
+		withheldSources,
 		withheldOwnership,
 		withheldSchema,
 		fieldCounts: Object.fromEntries(
@@ -929,33 +952,29 @@ export function readLiveProjectSnapshot(
 		integrationTags: (page.properties["Integration Tags"]?.multi_select ?? [])
 			.map((entry) => entry.name ?? "")
 			.filter(Boolean),
-		lastBuildSessionDate:
-			page.properties["Last Build Session Date"]?.date?.start?.slice(0, 10) ??
-			"",
+		lastBuildSessionDate: dateValue(page.properties["Last Build Session Date"]),
 		externalSignalCoverage: selectValue(
 			page.properties["External Signal Coverage"],
 		),
-		latestExternalActivity:
-			page.properties["Latest External Activity"]?.date?.start?.slice(0, 10) ??
-			"",
+		latestExternalActivity: dateValue(
+			page.properties["Latest External Activity"],
+		),
 		latestDeploymentStatus: selectValue(
 			page.properties["Latest Deployment Status"],
 		),
 		openPrCount: page.properties["Open PR Count"]?.number ?? null,
 		recentFailedWorkflowRuns:
 			page.properties["Recent Failed Workflow Runs"]?.number ?? null,
-		externalSignalUpdated:
-			page.properties["External Signal Updated"]?.date?.start?.slice(0, 10) ??
-			"",
+		externalSignalUpdated: dateValue(
+			page.properties["External Signal Updated"],
+		),
 		recommendationLane: selectValue(page.properties["Recommendation Lane"]),
 		recommendationScore:
 			page.properties["Recommendation Score"]?.number ?? null,
 		recommendationConfidence: selectValue(
 			page.properties["Recommendation Confidence"],
 		),
-		recommendationUpdated:
-			page.properties["Recommendation Updated"]?.date?.start?.slice(0, 10) ??
-			"",
+		recommendationUpdated: dateValue(page.properties["Recommendation Updated"]),
 	};
 }
 

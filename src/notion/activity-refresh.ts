@@ -1,3 +1,8 @@
+import {
+	confirmBuildDate,
+	createdFallback,
+	confirmNewLinks,
+} from "./linked-build-evidence.js";
 import { isDeepStrictEqual } from "node:util";
 import { normalizedReferenceId } from "./identity-fragment.js";
 import {
@@ -245,7 +250,7 @@ export async function runActivityRefreshCommand(
 	const buildPagesByProjectId = buildPages.reduce<
 		Map<string, BuildSessionEvidence[]>
 	>((map, page) => {
-		const evidence = toBuildSessionEvidence(page, at);
+		const evidence = toBuildSessionEvidence(page, at, buildSchema.properties);
 		for (const projectId of relationIds(page.properties["Local Project"])) {
 			const bucket = map.get(projectId) ?? [];
 			bucket.push(evidence);
@@ -269,6 +274,7 @@ export async function runActivityRefreshCommand(
 			return map;
 		}, new Map());
 
+	let withheldSources = 0;
 	let changedRows = 0,
 		withheldOwnership = 0,
 		withheldSchema = 0;
@@ -413,6 +419,44 @@ export async function runActivityRefreshCommand(
 				}
 			}
 			if (!Object.keys(updates).length) continue;
+			if (
+				change.buildSessionsLinked &&
+				nextBuildSessionIds &&
+				!(await confirmNewLinks(
+					api,
+					page.id,
+					nextBuildSessionIds.filter(
+						(id) => !currentBuildSessionIds.includes(id),
+					),
+					buildPages,
+					config.relatedDataSources.buildLogId,
+				))
+			) {
+				delete updates["Build Sessions"];
+				delete change.buildSessionsLinked;
+				buildRelationUpdates--;
+				withheldSources++;
+			}
+			if (
+				change.lastBuildSessionDate &&
+				!(await confirmBuildDate(
+					api,
+					page.id,
+					change.lastBuildSessionDate.to,
+					at,
+					buildPages,
+					config.relatedDataSources.buildLogId,
+					eventPages,
+					config.phase5ExternalSignals?.events.dataSourceId,
+					buildSchema.properties,
+				))
+			) {
+				delete updates["Last Build Session Date"];
+				delete change.lastBuildSessionDate;
+				buildDateUpdates--;
+				withheldSources++;
+			}
+			if (!Object.keys(updates).length) continue;
 			const currentSchema = await api.retrieveDataSource(
 				config.database.dataSourceId,
 			);
@@ -463,6 +507,7 @@ export async function runActivityRefreshCommand(
 
 	const output = {
 		ok: true,
+		withheldSources,
 		withheldSchema,
 		withheldOwnership,
 		live,
@@ -487,18 +532,13 @@ export async function runActivityRefreshCommand(
 function toBuildSessionEvidence(
 	page: DataSourcePageRef,
 	at: string,
+	columns: Parameters<typeof createdFallback>[1],
 ): BuildSessionEvidence {
 	return {
 		id: page.id,
 		title: page.title,
 		sessionDate: sourceDay(page.properties["Session Date"], at),
-		createdDate:
-			page.properties["Session Date"] === undefined ||
-			(page.properties["Session Date"]?.type === "date" &&
-				page.properties["Session Date"]?.date === null &&
-				!markedPayload(page.properties["Session Date"]))
-				? (page.createdTime ?? "")
-				: "",
+		createdDate: createdFallback(page, columns, at),
 	};
 }
 

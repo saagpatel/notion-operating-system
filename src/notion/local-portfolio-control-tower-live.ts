@@ -765,7 +765,8 @@ export function checkboxValue(property?: NotionPageProperty): boolean {
 }
 
 export function dateValue(property?: NotionPageProperty): string {
-	return property?.date?.start?.slice(0, 10) ?? "";
+	const start = property?.date?.start;
+	return typeof start === "string" ? start.slice(0, 10) : "";
 }
 
 export function numberValue(property?: NotionPageProperty): number {
