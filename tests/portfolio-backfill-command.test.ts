@@ -579,3 +579,33 @@ test("all legacy owners trim before punctuation, including unselected sources", 
 		evidence.projects = [];
 	}
 });
+test("an empty source path reserves its old title fallback only as a veto", async () => {
+	const page = {
+		...rows[0]!,
+		title: "Dotted",
+		properties: { "Local Path": { rich_text: [{ plain_text: "Atlas." }] } },
+	};
+	try {
+		for (const relativePath of ["", "   "]) {
+			const sources = [
+				{ projectName: "Atlas", relativePath, primaryTool: "codex" },
+				{ projectName: "Dotted", relativePath: "Atlas.", primaryTool: "gpt" },
+			];
+			for (const order of [sources, [...sources].reverse()]) {
+				evidence.projects = order;
+				pages.mockReturnValue([page, { ...rows[1]!, title: "Atlas" }]);
+				update
+					.mockReset()
+					.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+				expect((await run(true)).result.withheldTitles).toEqual(
+					relativePath ? ["Atlas"] : ["Dotted", "Atlas"],
+				);
+				expect(update.mock.calls.map(([x]) => x.pageId)).toEqual(
+					relativePath ? [page.id] : [],
+				);
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});

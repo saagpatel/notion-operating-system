@@ -53,7 +53,12 @@ export function matchProjectLabels<
 		if (!trimmed) return "";
 		return /[.!?]$/.test(trimmed) ? trimmed : trimmed + ".";
 	};
-	const prior = uniqueLabels(projects, (p) => legacy(p.relativePath));
+	// The old fallback ran before trimming. An empty path used the title,
+	// while an all-space path produced no write. This index can only veto
+	// another claimant. An empty exact path still fails the check below.
+	const prior = uniqueLabels(projects, (p) =>
+		legacy(p.relativePath || p.projectName),
+	);
 	return (page: P) => {
 		const name = key(page.title);
 		if (!destinations.get(name) || !ids.get(id(page))) return null;
