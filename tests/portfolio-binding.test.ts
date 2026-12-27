@@ -36,6 +36,7 @@ test("an intermediate option rename affects later dependent owners only", async 
 			"Occurred At": {
 				id: "date",
 				type: "date",
+				has_more: false,
 				date: { start: "2024-01-03", end: null },
 			},
 		},
@@ -94,6 +95,29 @@ test("an intermediate option rename affects later dependent owners only", async 
 	Reflect.deleteProperty(direct, "has_more");
 	expect(prior.dates(b, [], [row])).toBe(false);
 	expect((await envelope()).dates(b, [], [row])).toBe(false);
+	for (const container of [
+		direct.properties["Signal Type"].select,
+		properties["Signal Type"].select,
+	]) {
+		for (const partial of [{ has_more: true }, { next_cursor: "later" }]) {
+			const readPartial = bindingReader(
+				sdk,
+				project,
+				build,
+				events,
+				[],
+				direct,
+			);
+			const first = await readPartial();
+			expect(first.dates(b, [], [row])).toBe(true);
+			Object.assign(container, partial);
+			expect((await readPartial()).dates(a, [], [row])).toBe(true);
+			for (const k of Object.keys(partial))
+				Reflect.deleteProperty(container, k);
+			expect(first.dates(b, [], [row])).toBe(false);
+			expect((await readPartial()).dates(b, [], [row])).toBe(false);
+		}
+	}
 	const readOptions = bindingReader(sdk, project, build, events, [], direct);
 	const original = await readOptions();
 	expect(original.dates(b, [], [row])).toBe(true);
@@ -178,6 +202,7 @@ test("restoring the direct session ID cannot erase an earlier change", async () 
 			"Session Date": {
 				type: "date",
 				id: "session",
+				has_more: false,
 				date: { start: "2024-01-02", end: null },
 			},
 		},

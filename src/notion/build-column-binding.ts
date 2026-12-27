@@ -26,6 +26,24 @@ function validId(id: unknown) {
 		return false;
 	}
 }
+function verifiedSourceDate(
+	...[columns, name, cell, type]: Parameters<typeof verifiedColumn>
+) {
+	if (!cell || cell.has_more !== false)
+		return verifiedColumn(columns, name, cell, type);
+	const copy = { ...cell };
+	Reflect.deleteProperty(copy, "has_more");
+	return verifiedColumn(columns, name, copy, type);
+}
+function completeDescriptor(value: unknown): boolean {
+	if (!value || typeof value !== "object") return true;
+	if (
+		("has_more" in value && value.has_more !== false) ||
+		("next_cursor" in value && value.next_cursor !== null)
+	)
+		return false;
+	return Object.values(value).every(completeDescriptor);
+}
 function completeSchema(schema: unknown) {
 	if (!schema || typeof schema !== "object" || Array.isArray(schema))
 		return false;
@@ -77,6 +95,7 @@ async function columns(sdk: Client, id: string) {
 						"request_status",
 					].includes(k),
 			) ||
+			!completeDescriptor(c) ||
 			markedPayload(c) ||
 			(c.name !== undefined && c.name !== name) ||
 			Object.values(properties).filter(
@@ -135,6 +154,7 @@ async function buildBindings(
 			Object.values(directEvents.properties).filter(
 				(other) => propertyKey(other?.id) === propertyKey(column.id),
 			).length === 1 &&
+			completeDescriptor(direct) &&
 			!markedPayload(direct) &&
 			(direct.name === undefined || direct.name === name) &&
 			direct.type === column.type &&
@@ -155,6 +175,7 @@ async function buildBindings(
 				(other) => propertyKey(other?.id) === propertyKey(directLocal.id),
 			).length === 1 &&
 			!!buildProject &&
+			completeDescriptor(directLocal) &&
 			!markedPayload(directLocal) &&
 			normalizedReferenceId(directBuild.id) ===
 				normalizedReferenceId(buildId) &&
@@ -200,13 +221,14 @@ async function buildBindings(
 							(Object.values(directBuild.properties).filter(
 								(other) => propertyKey(other?.id) === propertyKey(session.id),
 							).length === 1 &&
-								verifiedColumn(
+								completeDescriptor(directBuild.properties["Session Date"]) &&
+								verifiedSourceDate(
 									directBuild.properties,
 									"Session Date",
 									row.properties["Session Date"],
 									"date",
 								))) &&
-						verifiedColumn(
+						verifiedSourceDate(
 							{ "Session Date": session },
 							"Session Date",
 							row.properties["Session Date"],
@@ -234,7 +256,7 @@ async function buildBindings(
 					lists.every((list) => {
 						if (
 							!Array.isArray(list) ||
-							list.some(
+							Array.from(list).some(
 								(o) =>
 									!validId(o?.id) ||
 									typeof o?.name !== "string" ||
@@ -259,7 +281,7 @@ async function buildBindings(
 					(found.name !== "Workflow Run" ||
 						(!!occurred &&
 							agrees("Occurred At", occurred) &&
-							verifiedColumn(
+							verifiedSourceDate(
 								{ "Occurred At": occurred },
 								"Occurred At",
 								row.properties["Occurred At"],
