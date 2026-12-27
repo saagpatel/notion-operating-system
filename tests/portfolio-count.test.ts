@@ -747,11 +747,12 @@ test("live selection schemas retain exact option identities and reject gaps and 
 				State: option("state:priority", "select", "Active"),
 				Priority: option(right, "status", "High"),
 				Other: option("other", "select", "Other"),
+				Missing: null,
 				Bad: option("\ud800", "status", "Bad"),
 			},
 		});
 		const { properties } = await client.retrieveDataSource("5".repeat(32));
-		for (const key of ["State", "Priority", "Bad"]) {
+		for (const key of ["State", "Priority", "Bad", "Missing"]) {
 			expect(properties[key]).toMatchObject({
 				unsupported: true,
 				writable: false,
