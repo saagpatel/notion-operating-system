@@ -46,6 +46,18 @@ test("workbook keys require one literal owner across plain and formatted text", 
 				["formula", "missing"].includes(mode) ? undefined : "Paused",
 			);
 			expect(result.get("Gamma", "k-1")).toBeUndefined();
+			if (mode === "duplicate")
+				expect(result.coverage).toMatchObject({
+					unique: 1,
+					ambiguous: 2,
+					missingKey: 0,
+				});
+			if (mode === "missing")
+				expect(result.coverage).toMatchObject({
+					unique: 0,
+					ambiguous: 0,
+					missingKey: 3,
+				});
 		}
 	} finally {
 		await rm(dir, { recursive: true, force: true });
@@ -88,6 +100,34 @@ test("native scores and dates survive without interpreting formulas as facts", a
 			Score: "0",
 			"Max Score": "",
 		});
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("exclude cached array followers and invalid identity spellings", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "array-"));
+	try {
+		const file = join(dir, "array.xlsx");
+		for (const column of ["C", "D"]) {
+			const book = createWorkbook();
+			const sheet = book.addWorksheet("Projects");
+			sheet.addRows([
+				["Project Name", "Project Key", "Score", "Other"],
+				["A", "a", 8, "x"],
+				["B", "b", 9, "x"],
+				["C", " ", 0],
+				["D", " d", 1],
+			]);
+			if (column === "C") sheet.fillFormula("C2:C3", "ROW()", [8, 9], "array");
+			else sheet.fillFormula("A2:B2", '"x"', ["A", "a"], "array");
+			await writeWorkbookFile(book, file);
+			const result = await loadWorkbookRows(file);
+			expect(result.get("C", " ")).toBeUndefined();
+			expect(result.get("D", " d")).toBeUndefined();
+			if (column === "C") expect(result.get("B", "b")?.Score).toBe("");
+			else expect(result.get("A", "a")).toBeUndefined();
+		}
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}

@@ -1,6 +1,6 @@
 import type ExcelJS from "exceljs";
 import { readWorkbook } from "../workbooks/file-workbook.js";
-import { indexLabels } from "./portfolio-truth.js";
+import { validKey, indexLabels } from "./portfolio-truth.js";
 const CANONICAL_COLUMNS = [
 	"Project Name",
 	"Project Key",
@@ -32,13 +32,65 @@ function literal(cell: ExcelJS.Cell): string | undefined {
 		? cell.text
 		: undefined;
 }
+// Array formula followers can be indistinguishable from literal cached cells.
+// Inspect the master's reference without materializing unbounded rectangles.
+function formulaRanges(sheet: ExcelJS.Worksheet) {
+	const ranges: { left: number; right: number; top: number; bottom: number }[] =
+		[];
+	function point(ref: string) {
+		const m = /^\$?([A-Z]{1,3})\$?([1-9]\d{0,6})$/i.exec(ref);
+		if (!m) throw new Error("Invalid workbook formula reference");
+		const col = Array.from(m[1]!.toUpperCase()).reduce(
+				(n, c) => 26 * n + c.charCodeAt(0) - 64,
+				0,
+			),
+			row = Number(m[2]);
+		if (col > 16384 || row > 1048576)
+			throw new Error("Invalid workbook formula extent");
+		return { col, row };
+	}
+	sheet.eachRow((row, r) =>
+		row.eachCell((cell, c) => {
+			const value = cell.value;
+			if (
+				!value ||
+				typeof value !== "object" ||
+				!("shareType" in value) ||
+				value.shareType !== "array" ||
+				(cell.isMerged && cell.master !== cell)
+			)
+				return;
+			if (!("ref" in value) || typeof value.ref !== "string")
+				throw new Error("Missing workbook formula extent");
+			const refs = value.ref.split(":");
+			const a = point(refs[0]!),
+				b = point(refs[1] ?? refs[0]!);
+			if (
+				refs.length > 2 ||
+				a.col !== c ||
+				a.row !== r ||
+				a.col > b.col ||
+				a.row > b.row
+			)
+				throw new Error("Invalid workbook array range");
+			ranges.push({ left: c, right: b.col, top: r, bottom: b.row });
+		}),
+	);
+	return (row: number, col: number) =>
+		ranges.some(
+			(r) => r.left <= col && r.right >= col && r.top <= row && r.bottom >= row,
+		);
+}
 export async function loadWorkbookRows(file: string) {
 	const workbook = await readWorkbook(file);
 	const worksheet = workbook.getWorksheet("Projects");
 	if (!worksheet)
 		throw new Error("Portfolio workbook lacks the Projects sheet");
+	const covered = formulaRanges(worksheet);
 	const headerIndex = new Map<string, number>();
 	worksheet.getRow(1).eachCell((cell: ExcelJS.Cell, index: number) => {
+		if (covered(1, index))
+			throw new Error("Unsupported portfolio workbook header");
 		if (cell.isMerged) throw new Error("Merged portfolio workbook header");
 		const name = cell.text;
 		const value = cell.value;
@@ -65,13 +117,19 @@ export async function loadWorkbookRows(file: string) {
 		const row = worksheet.getRow(rowIndex);
 		if (keyColumn) {
 			const key = row.getCell(keyColumn);
-			const text = literal(key);
+			if (covered(rowIndex, keyColumn)) unresolved = true;
+			const text = covered(rowIndex, keyColumn) ? undefined : literal(key);
 			if (text === undefined && (key.isMerged || key.value != null))
 				unresolved = true;
 			if (text) {
 				if (keys.has(text)) duplicateKeys.add(text);
 				keys.add(text);
 			}
+		}
+		if (covered(rowIndex, identityColumn)) {
+			unresolved = true;
+			malformed++;
+			continue;
 		}
 		const cell = row.getCell(identityColumn);
 		// ExcelJS can expose an obsolete cached result through text, even
@@ -108,7 +166,7 @@ export async function loadWorkbookRows(file: string) {
 		const record = Object.fromEntries(
 			CANONICAL_COLUMNS.map((column) => {
 				const index = headerIndex.get(column);
-				if (!index) return [column, ""];
+				if (!index || covered(rowIndex, index)) return [column, ""];
 				const field = row.getCell(index);
 				if (field.isMerged) return [column, ""];
 				if (
@@ -131,15 +189,32 @@ export async function loadWorkbookRows(file: string) {
 	}
 	if (unresolved) for (const row of rows) blocked.add(row["Project Name"]);
 	const index = indexLabels(rows, (row) => row["Project Name"], blocked);
+	function get(name: string, key: string) {
+		// Current inventory uniqueness cannot establish ownership of a legacy row.
+		const row = index.get(name);
+		return validKey(key) &&
+			row?.["Project Key"] === key &&
+			!duplicateKeys.has(key)
+			? row
+			: undefined;
+	}
+	const unique = rows.filter(
+		(row) => get(row["Project Name"], row["Project Key"]) === row,
+	).length;
+	const ambiguous = rows.filter(
+		(row) =>
+			!index.get(row["Project Name"]) || duplicateKeys.has(row["Project Key"]),
+	).length;
 	return {
+		get,
+
 		evidence: [rows, [...blocked], malformed, unresolved, [...duplicateKeys]],
-		get(name: string, key: string) {
-			// Current inventory uniqueness cannot establish ownership of a legacy row.
-			const row = index.get(name);
-			return key && row?.["Project Key"] === key && !duplicateKeys.has(key)
-				? row
-				: undefined;
+		coverage: {
+			rows: rows.length + malformed,
+			malformed,
+			unique,
+			ambiguous,
+			missingKey: rows.length - unique - ambiguous,
 		},
-		coverage: { ...index.coverage, rows: rows.length + malformed, malformed },
 	};
 }
