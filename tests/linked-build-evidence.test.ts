@@ -814,8 +814,9 @@ test("a delayed event query cannot validate a future session revision", async ()
 	});
 	vi.useFakeTimers({ toFake: ["Date"] });
 	try {
-		for (const future of [false, true]) {
-			vi.setSystemTime(new Date(at));
+		for (const mode of ["absent", "early", "visible"]) {
+			const future = mode !== "absent";
+			vi.setSystemTime(new Date(mode === "visible" ? later : at));
 			const unrelated = row(true);
 			unrelated.properties["Local Project"].relation = [];
 			const sdk = {
@@ -862,11 +863,11 @@ test("a delayed event query cannot validate a future session revision", async ()
 					[],
 					data.sourceId,
 				),
-			).toBe(!future);
+			).toBe(mode !== "early");
 			expect(new Date().toISOString()).toBe(later);
 			expect(
-				await confirmNewLinks(api, project, [rows[0]!.id], rows, source, at),
-			).toBe(!future);
+				await confirmNewLinks(api, project, [rows[0]!.id], rows, source, later),
+			).toBe(mode !== "early");
 		}
 	} finally {
 		vi.useRealTimers();
