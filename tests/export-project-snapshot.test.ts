@@ -628,8 +628,15 @@ test("snapshot command preserves prior output on column or inventory drift", asy
 			id: key.repeat(32),
 			url: "https://notion.so/example",
 			in_trash: false,
+			last_edited_time:
+				key === "a" ? "2026-08-27T08:45:00.000Z" : "2026-08-27T08:30:00.000Z",
 			parent: { type: "data_source_id", data_source_id: id },
 			properties: {
+				"Biggest Blocker": {
+					id: "blocker",
+					type: "rich_text",
+					rich_text: [{ plain_text: "Blocker " + key }],
+				},
 				Name: { id: column, type: "title", title: [{ plain_text: title }] },
 			},
 		});
@@ -641,7 +648,14 @@ test("snapshot command preserves prior output on column or inventory drift", asy
 			if (url.endsWith("/data_sources/" + id))
 				return Response.json({
 					id,
-					properties: { Name: { type: "title", id: "title", name: "Name" } },
+					properties: {
+						"Biggest Blocker": {
+							type: "rich_text",
+							id: "blocker",
+							name: "Biggest Blocker",
+						},
+						Name: { type: "title", id: "title", name: "Name" },
+					},
 				});
 			if (
 				!url.endsWith("/data_sources/" + id + "/query") ||
@@ -661,9 +675,23 @@ test("snapshot command preserves prior output on column or inventory drift", asy
 		await run();
 		expect(cursors).toEqual([undefined, "more", undefined, "more"]);
 		const prior = await readFile(output, "utf8");
-		expect(JSON.parse(prior).projects).toMatchObject([
-			{ title: "B", attention_authority: { state: "parked" } },
-			{ title: "A", attention_authority: { state: "active-product" } },
+		const snapshot = JSON.parse(prior);
+		expect(snapshot.source.watermark).toBe("2026-08-27T08:45:00.000Z");
+		expect(snapshot.projects).toMatchObject([
+			{
+				title: "B",
+				page_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+				biggest_blocker: "Blocker b",
+				source_last_edited_at: "2026-08-27T08:30:00.000Z",
+				attention_authority: { state: "parked" },
+			},
+			{
+				title: "A",
+				page_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+				biggest_blocker: "Blocker a",
+				source_last_edited_at: "2026-08-27T08:45:00.000Z",
+				attention_authority: { state: "active-product" },
+			},
 		]);
 		queue.push(page("a", "A", "replacement"));
 		await expect(run()).rejects.toThrow(/title schema mismatch/);
