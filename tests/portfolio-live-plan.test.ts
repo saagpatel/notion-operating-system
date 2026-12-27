@@ -272,7 +272,9 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 										synced_property_id:
 											data.mismatch === "reverseNumeric"
 												? 42
-												: data.mismatch === "reverse"
+												: ["reverse", "conflictingReaders"].includes(
+															data.mismatch,
+													  )
 													? "other"
 													: "links",
 									},
