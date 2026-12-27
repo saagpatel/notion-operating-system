@@ -11,6 +11,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		doc: "",
 		activity: "2024-02-02",
 		columns: {
+			Name: { type: "title", id: "title" },
 			"Project Health Notes": { type: "rich_text", id: "notes" },
 			Status: {
 				id: "status",
@@ -121,6 +122,7 @@ vi.mock(
 			for (const row of rows) {
 				row.properties.Name ??= {
 					type: "title",
+					id: "title",
 					title: [{ plain_text: row.title }],
 				};
 				row.lastEditedTime = "2024-02-03T01:00:00Z";
@@ -225,9 +227,8 @@ test("generation plans leave missing context and run commands empty until a docu
 			title: "Alpha",
 			url: "",
 			properties: {
-				Name: { type: "title", title: [{ plain_text: "Alpha" }] },
-				"Project Key": rich,
-				"Local Path": rich,
+				Name: { type: "title", id: "title", title: [{ plain_text: "Alpha" }] },
+
 				"Last Active": {
 					type: "date",
 					id: "active",

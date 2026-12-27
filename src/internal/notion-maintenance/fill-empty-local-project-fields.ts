@@ -476,7 +476,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			plan.updatedFields = Object.keys(plan.properties);
 			if (!plan.updatedFields.length) continue;
 			plans.push(plan);
-			await confirmPage(api, page, source, plan.updatedFields);
+			await confirmPage(
+				api,
+				page,
+				source,
+				plan.updatedFields,
+				current.properties,
+			);
 			await api.updatePageProperties({
 				pageId: page.id,
 				properties: plan.properties,

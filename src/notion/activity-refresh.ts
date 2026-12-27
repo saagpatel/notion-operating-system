@@ -440,6 +440,13 @@ export async function runActivityRefreshCommand(
 				}
 			}
 			if (!Object.keys(updates).length) continue;
+			await confirmPage(
+				api,
+				page,
+				config.database.dataSourceId,
+				Object.keys(updates),
+				currentSchema.properties,
+			);
 		}
 		changedRows += 1;
 		if (sampleChanges.length < limit) {
@@ -447,12 +454,6 @@ export async function runActivityRefreshCommand(
 		}
 
 		if (live) {
-			await confirmPage(
-				api,
-				page,
-				config.database.dataSourceId,
-				Object.keys(updates),
-			);
 			await api.updatePageProperties({
 				pageId: page.id,
 				properties: updates,
