@@ -44,6 +44,39 @@ function completeDescriptor(value: unknown): boolean {
 		return false;
 	return Object.values(value).every(completeDescriptor);
 }
+function projected(column: unknown, type: string) {
+	if (
+		!column ||
+		typeof column !== "object" ||
+		Array.isArray(column) ||
+		!completeDescriptor(column) ||
+		markedPayload(column)
+	)
+		return false;
+	const fields = column as Record<string, unknown>;
+	return (
+		fields.type === type &&
+		(!("writable" in fields) || typeof fields.writable === "boolean") &&
+		(!(type in fields) ||
+			(!!fields[type] &&
+				typeof fields[type] === "object" &&
+				!Array.isArray(fields[type]))) &&
+		Object.keys(fields).every(
+			(k) =>
+				k === type ||
+				(type === "select" && k === "selectionOptions") ||
+				[
+					"id",
+					"type",
+					"name",
+					"description",
+					"object",
+					"request_status",
+					"writable",
+				].includes(k),
+		)
+	);
+}
 function completeSchema(schema: unknown) {
 	if (!schema || typeof schema !== "object" || Array.isArray(schema))
 		return false;
@@ -53,6 +86,15 @@ function completeSchema(schema: unknown) {
 		typeof properties === "object" &&
 		!Array.isArray(properties) &&
 		Object.getPrototypeOf(properties) === Object.prototype &&
+		Object.values(properties).every(
+			(c) =>
+				c &&
+				typeof c === "object" &&
+				!Array.isArray(c) &&
+				validId(c.id) &&
+				typeof c.type === "string" &&
+				!!c.type.trim(),
+		) &&
 		!markedPayload(envelope) &&
 		(!("has_more" in envelope) || envelope.has_more === false) &&
 		envelope.next_cursor == null &&
@@ -61,6 +103,7 @@ function completeSchema(schema: unknown) {
 	);
 }
 async function columns(sdk: Client, id: string) {
+	if (!normalizedReferenceId(id)) throw new Error("Invalid source identifier");
 	const schema = await sdk.request<{
 		id: string;
 		properties: Record<string, Column>;
@@ -95,7 +138,7 @@ async function columns(sdk: Client, id: string) {
 						"request_status",
 					].includes(k),
 			) ||
-			!completeDescriptor(c) ||
+			!projected(c, type) ||
 			markedPayload(c) ||
 			(c.name !== undefined && c.name !== name) ||
 			Object.values(properties).filter(
@@ -154,7 +197,7 @@ async function buildBindings(
 			Object.values(directEvents.properties).filter(
 				(other) => propertyKey(other?.id) === propertyKey(column.id),
 			).length === 1 &&
-			completeDescriptor(direct) &&
+			projected(direct, column.type) &&
 			!markedPayload(direct) &&
 			(direct.name === undefined || direct.name === name) &&
 			direct.type === column.type &&
@@ -175,7 +218,7 @@ async function buildBindings(
 				(other) => propertyKey(other?.id) === propertyKey(directLocal.id),
 			).length === 1 &&
 			!!buildProject &&
-			completeDescriptor(directLocal) &&
+			projected(directLocal, "relation") &&
 			!markedPayload(directLocal) &&
 			normalizedReferenceId(directBuild.id) ===
 				normalizedReferenceId(buildId) &&
@@ -221,7 +264,7 @@ async function buildBindings(
 							(Object.values(directBuild.properties).filter(
 								(other) => propertyKey(other?.id) === propertyKey(session.id),
 							).length === 1 &&
-								completeDescriptor(directBuild.properties["Session Date"]) &&
+								projected(directBuild.properties["Session Date"], "date") &&
 								verifiedSourceDate(
 									directBuild.properties,
 									"Session Date",

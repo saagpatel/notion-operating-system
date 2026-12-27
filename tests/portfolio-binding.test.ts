@@ -118,6 +118,25 @@ test("an intermediate option rename affects later dependent owners only", async 
 			expect((await readPartial()).dates(b, [], [row])).toBe(false);
 		}
 	}
+	for (const map of [direct.properties, properties]) {
+		const readMap = bindingReader(sdk, project, build, events, [], direct);
+		Object.assign(map, { has_more: { id: "real", type: "number" } });
+		const good = await readMap();
+		expect(good.dates(b, [], [row])).toBe(true);
+		Object.assign(map, { has_more: true });
+		await readMap();
+		Reflect.deleteProperty(map, "has_more");
+		expect((await readMap()).dates(b, [], [row])).toBe(false);
+		expect(good.dates(b, [], [row])).toBe(false);
+	}
+	const payload = bindingReader(sdk, project, build, events, [], direct);
+	const clean = await payload();
+	expect(clean.dates(b, [], [row])).toBe(true);
+	Object.assign(direct.properties["Occurred At"], { formula: {} });
+	await payload();
+	Reflect.deleteProperty(direct.properties["Occurred At"], "formula");
+	expect((await payload()).dates(b, [], [row])).toBe(false);
+	expect(clean.dates(b, [], [row])).toBe(false);
 	const readOptions = bindingReader(sdk, project, build, events, [], direct);
 	const original = await readOptions();
 	expect(original.dates(b, [], [row])).toBe(true);
@@ -243,4 +262,17 @@ test("restoring the direct session ID cannot erase an earlier change", async () 
 	properties["Session Date"].id = "session";
 	expect((await read()).dates(b, [row], [])).toBe(false);
 	expect(initial.dates(b, [row], [])).toBe(false);
+});
+
+test("an invalid session source never reaches the SDK", async () => {
+	let calls = 0;
+	const sdk = {
+		request: async () => {
+			calls++;
+			throw new Error("unexpected request");
+		},
+	} as unknown as Parameters<typeof bindingReader>[0];
+	const read = bindingReader(sdk, project, "invalid/id", undefined, []);
+	expect((await read()).dates(b, [], [])).toBe(false);
+	expect(calls).toBe(0);
 });
