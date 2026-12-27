@@ -670,14 +670,14 @@ function buildFieldPlan(
 		updatedFields,
 		"Primary Tool",
 		live.primaryTool,
-		intelligence?.primaryTool || "codex",
+		intelligence?.primaryTool ?? "",
 	);
 	fillSelect(
 		properties,
 		updatedFields,
 		"Context Quality",
 		live.contextQuality,
-		intelligence?.contextQuality || "standard",
+		intelligence?.contextQuality ?? "",
 	);
 	fillSelect(
 		properties,

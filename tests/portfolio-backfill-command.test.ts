@@ -7,6 +7,8 @@ const { update, summary, pages, evidence } = vi.hoisted(() => ({
 	pages: vi.fn(),
 	evidence: {
 		lastActive: "",
+		primaryTool: "",
+		contextQuality: "",
 		external: "",
 		sync: "",
 		sourceId: "",
@@ -33,7 +35,14 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 	buildProjectIntelligenceDataset: async () => ({
 		projects: evidence.lastActive
-			? [{ projectName: "Project 1", lastActive: evidence.lastActive }]
+			? [
+					{
+						projectName: "Project 1",
+						lastActive: evidence.lastActive,
+						primaryTool: evidence.primaryTool,
+						contextQuality: evidence.contextQuality,
+					},
+				]
 			: [],
 	}),
 }));
@@ -229,5 +238,42 @@ test("backfill never substitutes the run date or local activity for missing even
 		);
 	} finally {
 		evidence.lastActive = evidence.external = evidence.sync = "";
+	}
+});
+
+test("only fills empty registry selects with supplied values", async () => {
+	const tool = "Primary Tool",
+		quality = "Context Quality";
+	async function patch(properties = {}) {
+		pages.mockReturnValue([{ ...rows[0], properties }]);
+		update
+			.mockReset()
+			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+		const { result } = await run(true);
+		expect(result.ok).toBe(true);
+		const props = update.mock.calls[0]![0].properties;
+		for (const key of [tool, quality])
+			expect(result.fieldCounts[key]).toBe(key in props ? 1 : undefined);
+		return props;
+	}
+	try {
+		const absent = await patch();
+		expect(absent).not.toHaveProperty(tool);
+		expect(absent).not.toHaveProperty(quality);
+		evidence.lastActive = "2023-01-01";
+		evidence.primaryTool = "claude-code";
+		evidence.contextQuality = " ";
+		const partial = await patch();
+		expect(partial[tool]).toEqual({ select: { name: "claude-code" } });
+		expect(partial).not.toHaveProperty(quality);
+		evidence.contextQuality = "full";
+		const known = await patch({ [tool]: { select: { name: "codex" } } });
+		expect(known).not.toHaveProperty(tool);
+		expect(known[quality]).toEqual({ select: { name: "full" } });
+		expect(
+			await patch({ [quality]: { select: { name: "standard" } } }),
+		).not.toHaveProperty(quality);
+	} finally {
+		evidence.lastActive = evidence.primaryTool = evidence.contextQuality = "";
 	}
 });
