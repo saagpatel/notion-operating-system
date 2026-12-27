@@ -277,7 +277,9 @@ export async function confirmLatest(
 		bind?: () => ReturnType<
 			typeof import("./build-column-binding.js").buildBindings
 		>;
-		observeEvents?: (rows: DataSourcePageRef[]) => void;
+		observeEvents?: (
+			rows: Awaited<ReturnType<typeof readBuildSources>>,
+		) => void;
 		observeSessions?: (
 			rows: Awaited<ReturnType<typeof readBuildSources>>,
 		) => void;
