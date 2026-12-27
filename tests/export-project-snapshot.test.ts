@@ -145,7 +145,8 @@ describe("project snapshot provenance", () => {
 			expect(
 				(
 					await reader.readPortfolioTruth({
-						legacyPath: path.join(root, "unused.json"),
+						legacyPath,
+						generationRoot: root,
 					})
 				).generationCreatedAt,
 			).toBe("2026-08-27T09:00:00.000Z");
