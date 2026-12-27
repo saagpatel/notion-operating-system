@@ -112,18 +112,11 @@ function requireValue(argv: string[], index: number, flag: string): string {
 	return value;
 }
 
-function loadTruthProjects(path: string): Map<string, TruthProject> {
+function loadTruthProjects(path: string): TruthProject[] {
 	const payload = JSON.parse(readFileSync(path, "utf8")) as {
 		projects?: TruthProject[];
 	};
-	const byTitle = new Map<string, TruthProject>();
-	for (const project of payload.projects ?? []) {
-		const title = project.identity?.display_name?.trim();
-		if (title) {
-			byTitle.set(title, project);
-		}
-	}
-	return byTitle;
+	return payload.projects ?? [];
 }
 
 export function activityProperties(project: TruthProject, observed: string) {
@@ -212,16 +205,30 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		config.database.dataSourceId,
 		"Name",
 	);
-	const existingTitles = new Map(
-		existingPages.map((page) => [page.title, page]),
-	);
-
+	// Complete the whole batch preflight before the first create.
+	const requested = new Set<string>();
 	const plans = flags.projectTitles.map((title) => {
-		const project = truthProjects.get(title);
-		if (!project) {
-			throw new AppError(`Project title not found in truth snapshot: ${title}`);
-		}
-		const existing = existingTitles.get(title);
+		if (!title.trim() || title !== title.trim())
+			throw new AppError(
+				"Expected a nonblank project title without surrounding whitespace",
+			);
+		if (requested.has(title))
+			throw new AppError("Duplicate project request: " + title);
+		requested.add(title);
+		const matches = truthProjects.filter(
+			(project) => project.identity?.display_name?.trim() === title,
+		);
+		if (matches.length > 1)
+			throw new AppError("Ambiguous truth title: " + title);
+		const project = matches[0];
+		if (!project)
+			throw new AppError("Project title not found in truth snapshot: " + title);
+		const pages = existingPages.filter((page) => page.title.trim() === title);
+		if (pages.length > 1)
+			throw new AppError("Ambiguous existing title: " + title);
+		const existing = pages[0];
+		if (existing && !existing.id?.trim())
+			throw new AppError("Missing existing page ID: " + title);
 		return {
 			title,
 			action: existing

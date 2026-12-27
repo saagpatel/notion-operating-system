@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { main } from "../src/internal/notion-maintenance/create-local-project-rows-from-truth.js";
 import { activityDate } from "../src/portfolio-audit/portfolio-truth.js";
-const { request } = vi.hoisted(() => ({
+const { request, pages } = vi.hoisted(() => ({
 	request: vi.fn(),
+	pages: vi.fn(async (): Promise<{ id: string; title: string }[]> => []),
 }));
 vi.mock("../src/cli/context.js", () => ({
 	resolveRequiredNotionToken: () => "fixture",
@@ -22,7 +23,7 @@ vi.mock(
 		...(await importOriginal<
 			typeof import("../src/notion/local-portfolio-control-tower-live.js")
 		>()),
-		fetchAllPages: async () => [],
+		fetchAllPages: pages,
 	}),
 );
 test("uses Pacific dates across UTC midnight and respects date-only fields", () => {
@@ -76,6 +77,78 @@ test("omits unknown activity at creation even when the command has a run date", 
 		}
 	} finally {
 		vi.useRealTimers();
+		log.mockRestore();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("preflights all requested titles before creating any page", async () => {
+	const root = await mkdtemp(join(tmpdir(), "titles-"));
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	const file = join(root, "truth.json");
+	const run = async (
+		truth: string[],
+		existing: string[],
+		titles: string[],
+		live = true,
+	) => {
+		request.mockReset().mockResolvedValue({ id: "created", url: "" });
+		pages.mockResolvedValue(
+			existing.map((title, i) => ({ title, id: String(i + 1) })),
+		);
+		await writeFile(
+			file,
+			JSON.stringify({
+				projects: truth.map((display_name, i) => ({
+					identity: { display_name, path: "project-" + i },
+				})),
+			}),
+		);
+		await main([
+			...(live ? ["--live"] : []),
+			"--truth-path",
+			file,
+			...titles.flatMap((x) => ["--project-title", x]),
+		]);
+	};
+	try {
+		const pair = ["First", "Second"];
+		for (const live of [false, true]) {
+			for (const dup of [
+				["Second", " Second "],
+				[" Second ", "Second"],
+			]) {
+				await expect(run(["First", ...dup], [], pair, live)).rejects.toThrow(
+					"Ambiguous truth",
+				);
+				expect(request).not.toHaveBeenCalled();
+				await expect(run(pair, dup, pair, live)).rejects.toThrow(
+					"Ambiguous existing",
+				);
+				expect(request).not.toHaveBeenCalled();
+			}
+			await expect(run(pair, [], [...pair, "Second"], live)).rejects.toThrow(
+				"Duplicate project request",
+			);
+			expect(request).not.toHaveBeenCalled();
+			await expect(run(pair, [], ["First", " Second "], live)).rejects.toThrow(
+				"whitespace",
+			);
+			expect(request).not.toHaveBeenCalled();
+			await expect(run(["First"], [], pair, live)).rejects.toThrow("not found");
+			expect(request).not.toHaveBeenCalled();
+		}
+		await run([...pair, "Other", "Other"], ["Second", "Other", "Other"], pair);
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(
+			request.mock.calls[0]![0].body.properties.Name.title[0].text.content,
+		).toBe("First");
+		expect(JSON.parse(log.mock.calls.at(-1)![0]).plans[1]).toMatchObject({
+			action: "skip-existing",
+			existingId: "1",
+		});
+	} finally {
+		pages.mockReset();
 		log.mockRestore();
 		await rm(root, { recursive: true, force: true });
 	}
