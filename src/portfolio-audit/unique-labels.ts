@@ -19,6 +19,19 @@ export function projectLabel(value: string) {
 		.replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 }
 
+// A loose key may veto a match but cannot establish identity.
+// Keep symbols and word boundaries when corroborating the selected row.
+export function equivalentLabel(a: string, b: string) {
+	const canonical = (s: string) =>
+		s
+			.normalize("NFC")
+			.toLowerCase()
+			.replace(/&/g, " and ")
+			.trim()
+			.replace(/[\s_-]+/gu, " ");
+	return canonical(a) === canonical(b);
+}
+
 export function matchProjectLabels<
 	T extends { projectName: string; relativePath: string },
 	P extends { title: string; id: string },
@@ -44,6 +57,7 @@ export function matchProjectLabels<
 		)
 			return null;
 		if (project) {
+			if (!equivalentLabel(page.title, project.projectName)) return null;
 			const expected = project.relativePath;
 			if (
 				!expected ||

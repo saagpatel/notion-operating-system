@@ -393,3 +393,23 @@ test("ampersands and non-Latin qualifiers cannot redirect registry writes", asyn
 		evidence.projects = [];
 	}
 });
+
+test("a loose key cannot transfer data between symbol-qualified projects", async () => {
+	try {
+		for (const [projectName, title] of [
+			["Atlas (C++)", "Atlas (C#)"],
+			["Foo Bar", "Foobar"],
+			["One (+)", "One (*)"],
+		] as const) {
+			evidence.projects = [
+				{ projectName, relativePath: "other", primaryTool: "codex" },
+			];
+			pages.mockReturnValue([{ ...rows[0], title }]);
+			update.mockReset();
+			expect((await run(true)).result.withheldTitles).toEqual([title]);
+			expect(update).not.toHaveBeenCalled();
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
