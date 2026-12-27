@@ -1,3 +1,8 @@
+import {
+	sourceDay,
+	destinationDate,
+	verifiedColumn,
+} from "../../notion/portfolio-date-evidence.js";
 import "../../config/load-default-env.js";
 
 import {
@@ -229,12 +234,16 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			: Promise.resolve([]),
 	]);
 
+	const at = new Date().toISOString();
 	const matches = joinIntelligencePages(
 		pages,
 		intelligenceProjects,
 		lookupTruth,
 	);
-	const buildSessions = buildPages.map((page) => toBuildSessionRecord(page));
+	const buildSessions = buildPages.map((page) => ({
+		...toBuildSessionRecord(page),
+		sessionDate: sourceDay(page.properties["Session Date"], at),
+	}));
 	const research = researchPages.map((page) => toResearchLibraryRecord(page));
 	const skills = skillPages.map((page) => toSkillLibraryRecord(page));
 	const tools = toolPages.map((page) => toToolMatrixRecord(page));
@@ -242,7 +251,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const packets = packetPages.map((page) => toWorkPacketRecord(page));
 	const tasks = taskPages.map((page) => toExecutionTaskRecord(page));
 	const sources = sourcePages.map((page) => toExternalSignalSourceRecord(page));
-	const events = eventPages.map((page) => toExternalSignalEventRecord(page));
+	const events = eventPages.map((page) => ({
+		...toExternalSignalEventRecord(page),
+		occurredAt: sourceDay(page.properties["Occurred At"], at),
+	}));
 	const buildSessionsByProjectId = groupBuildSessionsByProjectId(buildSessions);
 	const workflowRunsByProjectId = groupWorkflowRunsByProjectId(events);
 
@@ -285,14 +297,23 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			}),
 			summary,
 		);
-		const buildProperties = buildDateProperties(
-			live.lastBuildSessionDate,
-			flags.today,
-			{
-				buildSessions: buildSessionsByProjectId.get(page.id) ?? [],
-				workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
-			},
-		);
+		const buildProperties =
+			destinationDate(
+				schema.properties,
+				"Last Build Session Date",
+				page.properties["Last Build Session Date"],
+				at,
+			) === null
+				? buildDateProperties(
+						live.lastBuildSessionDate,
+						flags.today,
+						{
+							buildSessions: buildSessionsByProjectId.get(page.id) ?? [],
+							workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
+						},
+						at,
+					)
+				: {};
 		const plan = intelligence
 			? buildFieldPlan(
 					page,
@@ -309,6 +330,24 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			continue;
 		}
 
+		for (const name of plan.updatedFields) {
+			const value = plan.properties[name] as Record<string, unknown>;
+			const cell = page.properties[name];
+			if (
+				"date" in value &&
+				destinationDate(schema.properties, name, cell, at) !== null
+			)
+				delete plan.properties[name];
+			if (
+				"rich_text" in value &&
+				name !== "Project Key" &&
+				name !== "Local Path" &&
+				!verifiedColumn(schema.properties, name, cell, "rich_text")
+			)
+				delete plan.properties[name];
+		}
+		plan.updatedFields = Object.keys(plan.properties);
+		if (!plan.updatedFields.length) continue;
 		plans.push(plan);
 
 		if (flags.live) {
@@ -409,16 +448,9 @@ export function backfillActivity(
 	const anchor = [activityDate(live.lastActive, observed) ?? "", lastActive]
 		.sort()
 		.at(-1);
-	const state = (
-		live.currentState ||
-		intelligence?.currentState ||
-		"Active Build"
-	).toLowerCase();
 	return {
 		lastActive,
-		lastMeaningfulWork: anchor
-			? `The latest meaningful work was captured around ${anchor}, and the project is currently in a ${state} posture.`
-			: "",
+		lastMeaningfulWork: anchor ? `Latest recorded activity: ${anchor}.` : "",
 	};
 }
 export function linkedBuildPlan(
@@ -543,6 +575,11 @@ function buildFieldPlan(
 				"Primary Context Doc",
 				live.primaryContextDoc,
 				intelligence.primaryContextDoc,
+			],
+			[
+				"Last Meaningful Work",
+				live.lastMeaningfulWork,
+				activity.lastMeaningfulWork,
 			],
 			["Summary", live.summary, intelligence.canonicalSummary],
 			["Stack", live.stack, intelligence.stack],
@@ -846,6 +883,7 @@ export function buildDateProperties(
 		buildSessions: Pick<ControlTowerBuildSessionRecord, "sessionDate">[];
 		workflowRuns: Pick<ExternalSignalEventRecord, "occurredAt">[];
 	},
+	at = new Date().toISOString(),
 ): Record<string, unknown> {
 	const observed = today < TODAY ? today : TODAY;
 	const dates = [
@@ -853,7 +891,7 @@ export function buildDateProperties(
 		...input.workflowRuns.map((run) => run.occurredAt),
 	];
 	const latest = dates.reduce<string>((best, value) => {
-		const day = activityDate(value, observed);
+		const day = activityDate(value, observed, [at]);
 		return day && day > best ? day : best;
 	}, "");
 	return !current.trim() && latest

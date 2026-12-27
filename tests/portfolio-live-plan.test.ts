@@ -1,7 +1,16 @@
 import { test, expect, vi } from "vitest";
 const { update, projects, builds, data } = vi.hoisted(() => ({
 	update: vi.fn(),
-	data: { source: "legacy", doc: "" },
+	data: {
+		source: "legacy",
+		doc: "",
+		activity: "2024-02-02",
+		columns: {
+			"Last Build Session Date": { type: "date", id: "when" },
+			"Last Meaningful Work": { type: "rich_text", id: "work" },
+			"Primary Context Doc": { type: "rich_text", id: "doc" },
+		},
+	},
 	projects: vi.fn(),
 	builds: vi.fn(),
 }));
@@ -13,12 +22,15 @@ vi.mock("../src/config/workspace-ids.js", () => ({
 }));
 vi.mock("../src/notion/notion-sdk.js", () => ({
 	createNotionSdkClient: () => ({
-		request: async () => ({ id: "projects", properties: {} }),
+		request: async () => ({ id: "projects", properties: data.columns }),
 	}),
 }));
 vi.mock("../src/notion/direct-notion-client.js", () => ({
 	DirectNotionClient: class {
-		retrieveDataSource = async () => ({ titlePropertyName: "Name" });
+		retrieveDataSource = async () => ({
+			titlePropertyName: "Name",
+			properties: data.columns,
+		});
 		updatePageProperties = update;
 	},
 }));
@@ -33,7 +45,7 @@ vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 			row: {
 				primaryContextDoc: data.doc,
 				relativePath: "alpha",
-				lastActive: "2024-02-02",
+				lastActive: data.activity,
 				projectKey: "stale",
 			},
 		})),
@@ -63,6 +75,7 @@ test("legacy matches cannot authorize patches and oversized relations do not sup
 			title: "Example",
 			url: "",
 			properties: {
+				"Last Build Session Date": { id: "when", type: "date", date: null },
 				"Build Sessions": { type: "relation", relation: [], has_more: false },
 			},
 		})),
@@ -117,7 +130,8 @@ test("generation plans leave missing context and run commands empty until a docu
 				Name: { type: "title", title: [{ plain_text: "Alpha" }] },
 				"Project Key": rich,
 				"Local Path": rich,
-				"Primary Context Doc": rich,
+				"Primary Context Doc": { ...rich, id: "doc" },
+				"Last Meaningful Work": { ...rich, id: "work" },
 				"Primary Run Command": rich,
 			},
 		},
@@ -128,11 +142,17 @@ test("generation plans leave missing context and run commands empty until a docu
 		data.source = "generation";
 		for (const doc of ["", "AGENTS.md"]) {
 			data.doc = doc;
+			data.activity = doc ? "2024-02-02" : "";
 			update.mockClear();
 			await main(["--live"]);
 			const properties = update.mock.calls[0]?.[0].properties;
 			expect(properties).toBeDefined();
 			expect(properties).not.toHaveProperty("Primary Run Command");
+			if (doc)
+				expect(
+					properties["Last Meaningful Work"].rich_text[0].text.content,
+				).toBe("Latest recorded activity: 2024-02-02.");
+			else expect(properties).not.toHaveProperty("Last Meaningful Work");
 			if (doc)
 				expect(
 					properties["Primary Context Doc"].rich_text[0].text.content,
@@ -143,5 +163,58 @@ test("generation plans leave missing context and run commands empty until a docu
 		log.mockRestore();
 		data.source = "legacy";
 		data.doc = "";
+	}
+});
+
+test("linked maintenance only fills explicitly empty dates for both kinds of match", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const empty = { type: "date", id: "when", date: null };
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		for (const source of ["generation", "legacy"]) {
+			data.source = source;
+			for (const cell of [
+				empty,
+				undefined,
+				{ ...empty, date: {} },
+				{ ...empty, incomplete: true },
+				{ ...empty, id: "other" },
+				{ ...empty, date: { start: "2020-02-03" } },
+			]) {
+				projects.mockResolvedValue([
+					{
+						id,
+						title: "Example",
+						url: "",
+						properties: cell ? { "Last Build Session Date": cell } : {},
+					},
+				]);
+				builds
+					.mockReset()
+					.mockResolvedValueOnce([
+						{
+							id: "22222222-2222-4222-8222-222222222222",
+							title: "Build",
+							properties: {
+								"Session Date": { type: "date", date: { start: "2024-01-02" } },
+								"Local Project": { type: "relation", relation: [{ id }] },
+							},
+						},
+					])
+					.mockResolvedValue([]);
+				update.mockClear();
+				await main(["--live"]);
+				expect(
+					update.mock.calls[0]?.[0].properties["Last Build Session Date"],
+				).toEqual(
+					cell === empty ? { date: { start: "2024-01-02" } } : undefined,
+				);
+			}
+		}
+	} finally {
+		log.mockRestore();
+		data.source = "legacy";
 	}
 });

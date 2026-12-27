@@ -1,3 +1,4 @@
+import { destinationDate, sourceDay } from "./portfolio-date-evidence.js";
 import { markedPayload } from "./property-evidence.js";
 import { activityDate } from "../portfolio-audit/portfolio-truth.js";
 import { losAngelesToday } from "../utils/date.js";
@@ -18,7 +19,6 @@ import {
 } from "./local-portfolio-control-tower.js";
 import {
 	type DataSourcePageRef,
-	dateValue,
 	fetchAllPages,
 	fetchProjectInventory,
 	relationIds,
@@ -90,6 +90,7 @@ export function selectLatestBuildEvidence(
 		workflowRuns: WorkflowRunEvidence[];
 	},
 	observed = losAngelesToday(),
+	at = new Date().toISOString(),
 ): SelectedBuildEvidence {
 	const buildSessionIds = uniqueIds(
 		input.buildSessions.map((session) => session.id),
@@ -99,8 +100,9 @@ export function selectLatestBuildEvidence(
 		.map((session) => ({
 			...session,
 			effectiveDate:
-				activityDate(session.sessionDate || session.createdDate, observed) ??
-				"",
+				activityDate(session.sessionDate || session.createdDate, observed, [
+					at,
+				]) ?? "",
 		}))
 		.filter((session) => session.effectiveDate)
 		.sort((left, right) =>
@@ -109,7 +111,7 @@ export function selectLatestBuildEvidence(
 
 	const latestWorkflowRun = input.workflowRuns
 		.map((run) => ({
-			occurredAt: activityDate(run.occurredAt, observed) ?? "",
+			occurredAt: activityDate(run.occurredAt, observed, [at]) ?? "",
 		}))
 		.filter((run) => run.occurredAt)
 		.sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))[0];
@@ -227,6 +229,7 @@ export async function runActivityRefreshCommand(
 				)
 			: [];
 
+	const at = new Date().toISOString();
 	const matches = joinIntelligencePages(
 		projectPages,
 		dataset.projects,
@@ -235,7 +238,7 @@ export async function runActivityRefreshCommand(
 	const buildPagesByProjectId = buildPages.reduce<
 		Map<string, BuildSessionEvidence[]>
 	>((map, page) => {
-		const evidence = toBuildSessionEvidence(page);
+		const evidence = toBuildSessionEvidence(page, at);
 		for (const projectId of relationIds(page.properties["Local Project"])) {
 			const bucket = map.get(projectId) ?? [];
 			bucket.push(evidence);
@@ -245,7 +248,10 @@ export async function runActivityRefreshCommand(
 	}, new Map());
 
 	const workflowRunsByProjectId = eventPages
-		.map((page) => toExternalSignalEventRecord(page))
+		.map((page) => ({
+			...toExternalSignalEventRecord(page),
+			occurredAt: sourceDay(page.properties["Occurred At"], at),
+		}))
 		.filter((event) => event.signalType === "Workflow Run" && event.occurredAt)
 		.reduce<Map<string, WorkflowRunEvidence[]>>((map, event) => {
 			for (const projectId of event.localProjectIds) {
@@ -271,15 +277,24 @@ export async function runActivityRefreshCommand(
 				: undefined;
 		// Never carry evidence across two pages that share a path. Direct
 		// page relations are independent of the portfolio truth join.
-		const buildEvidence = selectLatestBuildEvidence({
-			buildSessions: buildPagesByProjectId.get(page.id) ?? [],
-			workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
-		});
-
-		const currentLastActive = dateValue(page.properties["Last Active"]);
-		const currentLastBuildDate = dateValue(
-			page.properties["Last Build Session Date"],
+		const buildEvidence = selectLatestBuildEvidence(
+			{
+				buildSessions: buildPagesByProjectId.get(page.id) ?? [],
+				workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
+			},
+			undefined,
+			at,
 		);
+
+		const current = (name: string) =>
+			destinationDate(
+				projectSchema.properties,
+				name,
+				page.properties[name],
+				at,
+			);
+		const currentLastActive = current("Last Active");
+		const currentLastBuildDate = current("Last Build Session Date");
 		const links = page.properties["Build Sessions"];
 		let oversized = false;
 		const nextBuildSessionIds = mergedBuildLinks(
@@ -304,10 +319,14 @@ export async function runActivityRefreshCommand(
 
 		if (
 			project?.lastActive &&
-			(currentLastActive === "" || project.lastActive > currentLastActive)
+			currentLastActive !== undefined &&
+			(currentLastActive === null || project.lastActive > currentLastActive)
 		) {
 			updates["Last Active"] = { date: { start: project.lastActive } };
-			change.lastActive = { from: currentLastActive, to: project.lastActive };
+			change.lastActive = {
+				from: currentLastActive ?? "",
+				to: project.lastActive,
+			};
 			lastActiveUpdates += 1;
 		}
 
@@ -326,7 +345,8 @@ export async function runActivityRefreshCommand(
 
 		const shouldAdvanceBuildDate =
 			buildEvidence.latest.date !== "" &&
-			(currentLastBuildDate === "" ||
+			currentLastBuildDate !== undefined &&
+			(currentLastBuildDate === null ||
 				buildEvidence.latest.date > currentLastBuildDate);
 
 		if (shouldAdvanceBuildDate) {
@@ -334,7 +354,7 @@ export async function runActivityRefreshCommand(
 				date: { start: buildEvidence.latest.date },
 			};
 			change.lastBuildSessionDate = {
-				from: currentLastBuildDate,
+				from: currentLastBuildDate ?? "",
 				to: buildEvidence.latest.date,
 				source: buildEvidence.latest.source,
 			};
@@ -379,12 +399,21 @@ export async function runActivityRefreshCommand(
 	console.log(JSON.stringify(output, null, 2));
 }
 
-function toBuildSessionEvidence(page: DataSourcePageRef): BuildSessionEvidence {
+function toBuildSessionEvidence(
+	page: DataSourcePageRef,
+	at: string,
+): BuildSessionEvidence {
 	return {
 		id: page.id,
 		title: page.title,
-		sessionDate: dateValue(page.properties["Session Date"]),
-		createdDate: page.createdTime ?? "",
+		sessionDate: sourceDay(page.properties["Session Date"], at),
+		createdDate:
+			page.properties["Session Date"] === undefined ||
+			(page.properties["Session Date"]?.type === "date" &&
+				page.properties["Session Date"]?.date === null &&
+				!markedPayload(page.properties["Session Date"]))
+				? (page.createdTime ?? "")
+				: "",
 	};
 }
 

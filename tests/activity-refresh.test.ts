@@ -114,3 +114,18 @@ test("allow 100 unique links, withhold 101", () => {
 	expect(mergedBuildLinks(links, [...ids, "1"])).toHaveLength(100);
 	expect(mergedBuildLinks(links, [...ids, "extra"])).toBeUndefined();
 });
+
+test("limits both build and workflow instants within a Pacific day", () => {
+	const future = "2026-03-23T17:00:00-07:00";
+	const result = selectLatestBuildEvidence(
+		{
+			buildSessions: [
+				{ id: "b", title: "Build", sessionDate: future, createdDate: "" },
+			],
+			workflowRuns: [{ occurredAt: future }, { occurredAt: "2026-03-22" }],
+		},
+		"2026-03-23",
+		"2026-03-23T09:00:00-07:00",
+	);
+	expect(result.latest.date).toBe("2026-03-22");
+});

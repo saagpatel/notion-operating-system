@@ -86,6 +86,30 @@ test("joins structured truth to the inventory by path, without a report or synth
 			join(root, "PORTFOLIO-AUDIT-REPORT.md"),
 			"### 54 A-B\n**Summary:** wrong numeric heading\n### A-B\n**Path**: AB\n**Summary:** wrong path",
 		);
+		await writeFile(
+			legacyPath,
+			JSON.stringify({
+				generated_at: "2024-02-28T12:00:00Z",
+				projects: [first],
+			}),
+		);
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			for (const day of ["2024-02-28", "2024-03-01"]) {
+				vi.setSystemTime(new Date(day + "T18:00:00Z"));
+				expect(
+					(await buildProjectIntelligenceDataset()).projects.find(
+						(row) => row.projectKey === "key-a",
+					)?.lastActive,
+				).toBe("");
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+		await writeFile(
+			legacyPath,
+			JSON.stringify({ projects: [first, second, third, null] }),
+		);
 		const { projects, scope, lookupTruth } =
 			await buildProjectIntelligenceDataset();
 		expect(scope.sourceCoverage).toMatchObject({

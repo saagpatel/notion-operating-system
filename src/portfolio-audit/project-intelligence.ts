@@ -952,7 +952,9 @@ async function loadParsedSources() {
 						readback.payload["generated_at"],
 						new Date().toISOString(),
 					]
-				: [],
+				: Object.hasOwn(readback.payload, "generated_at")
+					? [readback.payload["generated_at"], new Date().toISOString()]
+					: [new Date().toISOString()],
 			allowEmpty: true,
 		}),
 		workbookRows,
