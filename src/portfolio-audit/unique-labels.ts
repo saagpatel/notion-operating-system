@@ -1,3 +1,5 @@
+import { resolve, join } from "node:path";
+import { homedir } from "node:os";
 import { normalizedReferenceId } from "../notion/identity-fragment.js";
 import { projectPath } from "./portfolio-truth.js";
 
@@ -72,11 +74,44 @@ export function matchProjectLabels<
 	// Today's inventory cannot rule out a past fallback. Reserve every
 	// visible title and veto BOTH pages when a different page holds it.
 	const titles = uniqueLabels(pages, (p) => legacy(p.title));
+	// A different spelling may still refer to the same Mac directory.
+	// Compare lexical aliases only as a veto. Never authorize by folded path.
+	const root = process.env.PROJECTS_ROOT ?? join(homedir(), "Projects");
+	const alias = (value: string) =>
+		value
+			? resolve(root, value)
+					.normalize("NFD")
+					.toLowerCase()
+					.toUpperCase()
+					.normalize("NFD")
+			: "";
+	const holders = uniqueLabels(pages, (p) => alias(pathOf(p)));
+	const oldTitles = uniqueLabels(pages, (p) => alias(sentence(p.title)));
+	const directories = uniqueLabels(projects, (p) => alias(p.relativePath));
+	const oldPaths = uniqueLabels(projects, (p) =>
+		alias(sentence(p.relativePath || p.projectName)),
+	);
+	function conflicts<X>(
+		index: Map<string, X | null>,
+		label: string,
+		owner: X | undefined,
+	) {
+		return index.has(label) && index.get(label) !== owner;
+	}
 	return (page: P) => {
 		const name = key(page.title);
 		if (!destinations.get(name) || !ids.get(id(page))) return null;
 		const project = sources.get(name);
 		const raw = pathOf(page);
+		const claimed = alias(raw);
+		if (
+			conflicts(holders, claimed, page) ||
+			conflicts(oldTitles, claimed, page) ||
+			conflicts(holders, alias(sentence(page.title)), page) ||
+			conflicts(directories, claimed, project) ||
+			conflicts(oldPaths, claimed, project)
+		)
+			return null;
 		if (rawConflict(page, raw)) return null;
 		const path = projectPath(raw);
 		const fallback = legacy(page.title);
@@ -97,6 +132,12 @@ export function matchProjectLabels<
 			if (!equivalentLabel(page.title, project.projectName)) return null;
 			const expected = project.relativePath;
 			const historical = sentence(expected);
+			if (
+				conflicts(directories, alias(expected), project) ||
+				conflicts(holders, alias(expected), page) ||
+				conflicts(holders, alias(historical), page)
+			)
+				return null;
 			if (stored.has(historical) && stored.get(historical) !== page)
 				return null;
 			if (

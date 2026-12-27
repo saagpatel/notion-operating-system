@@ -712,3 +712,38 @@ test("read back significant path spaces without creating a false title dispute",
 		evidence.projects = [];
 	}
 });
+test("case and canonical path aliases veto both claims without affecting an unrelated page", async () => {
+	try {
+		for (const [relativePath, stored] of [
+			["Group/Atlas", "group/atlas"],
+			["Group/Café", "group/Cafe\u0301"],
+			["Group/Atlas", "GROUP/./Atlas/"],
+			["Group/Atlas", "group/atlas."],
+		] as const) {
+			evidence.projects = [
+				{ projectName: "Atlas", relativePath, primaryTool: "codex" },
+			];
+			const claimant = { ...rows[0]!, title: "Atlas" };
+			const holder = {
+				...rows[1]!,
+				title: "Former",
+				properties: { "Local Path": { rich_text: [{ plain_text: stored }] } },
+			};
+			for (const order of [
+				[claimant, holder],
+				[holder, claimant],
+			]) {
+				pages.mockReturnValue([...order, rows[2]]);
+				update
+					.mockReset()
+					.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+				expect((await run(true)).result.withheldTitles).toEqual(
+					order.map((p) => p.title),
+				);
+				expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([rows[2]!.id]);
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
