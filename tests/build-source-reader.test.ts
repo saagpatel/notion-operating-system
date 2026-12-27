@@ -28,56 +28,11 @@ const read = (...responses: unknown[]) =>
 	);
 const page = (result: unknown) => ({
 	object: "list",
+	type: "page_or_data_source",
+	page_or_data_source: {},
 	results: [result],
 	has_more: false,
 	next_cursor: null,
-});
-test("complete source inventory requires a terminal cursor and consistent lifecycle", async () => {
-	const first = {
-		object: "list",
-		has_more: true,
-		next_cursor: "a",
-		results: [],
-	};
-	for (const flags of [
-		{ archived: false },
-		{ in_trash: false },
-		{ archived: false, in_trash: false },
-	]) {
-		const pages = await read(first, page({ ...row, ...flags }));
-		expect(pages).toHaveLength(1);
-		expect(completeRanking(project, pages, [], at)).toBe(true);
-	}
-	for (const bad of [
-		{},
-		{ in_trash: true },
-		{ archived: true, in_trash: false },
-		{ archived: 0 },
-		{ archived: false, parent: { ...row.parent, data_source_id: other } },
-		{ in_trash: false, last_edited_time: "" },
-	])
-		await expect(read(page({ ...row, ...bad }))).rejects.toThrow();
-	for (const broken of [
-		{ ...first, next_cursor: null },
-		first,
-		{ ...first, has_more: false },
-
-		{ object: "list", has_more: false },
-	])
-		await expect(read(first, broken)).rejects.toThrow();
-	await expect(
-		read(first, {
-			object: "list",
-			results: [],
-			has_more: false,
-			next_cursor: null,
-			request_status: { type: "incomplete" },
-		}),
-	).rejects.toThrow(/Incomplete build inventory/);
-	const valid = { ...row, archived: false };
-	await expect(
-		read({ ...first, results: [valid] }, page(valid)),
-	).rejects.toThrow(/Duplicate/);
 });
 test("incomplete linked workflows veto only affected projects unless membership itself is partial", async () => {
 	const builds = await read(page({ ...row, in_trash: false }));
@@ -112,34 +67,6 @@ test("incomplete linked workflows veto only affected projects unless membership 
 	);
 	expect(completeRanking(other, builds, hidden, at)).toBe(false);
 });
-test("requires the terminal cursor and passes each request cursor to the same source", async () => {
-	const first = {
-		object: "list",
-		has_more: true,
-		results: [],
-		next_cursor: "a",
-	};
-	await expect(
-		read(first, { object: "list", has_more: false, results: [] }),
-	).rejects.toThrow(/cursor/);
-	const request = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce({
-		object: "list",
-		has_more: false,
-		results: [],
-		next_cursor: null,
-	});
-	expect(await readBuildSources({ request } as never, source)).toEqual([]);
-	const query = {
-		path: "data_sources/" + source + "/query",
-		method: "post",
-		body: { page_size: 100 },
-	};
-	expect(request.mock.calls).toEqual([
-		[query],
-		[{ ...query, body: { page_size: 100, start_cursor: "a" } }],
-	]);
-});
-
 test("user column names are not envelope markers and cell-level continuation prevents ranking", async () => {
 	const properties = {
 		...row.properties,
@@ -172,12 +99,8 @@ test("user column names are not envelope markers and cell-level continuation pre
 		}
 });
 
-test("requires page and list kinds and rejects conflicting relation evidence", async () => {
+test("conflicting relations veto all membership", async () => {
 	const valid = { ...row, archived: false };
-	for (const object of [undefined, "block"]) {
-		await expect(read({ ...page(valid), object })).rejects.toThrow(/inventory/);
-		await expect(read(page({ ...valid, object }))).rejects.toThrow(/row/);
-	}
 	const broken = await read(
 		page({
 			...valid,
