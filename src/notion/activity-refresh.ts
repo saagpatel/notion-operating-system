@@ -270,6 +270,7 @@ export async function runActivityRefreshCommand(
 			config.phase5ExternalSignals?.events.dataSourceId,
 			true,
 			inventoryFailures,
+			eventSchema,
 		);
 	const binding = await bind();
 	const completeBuildInventory =
@@ -486,6 +487,18 @@ export async function runActivityRefreshCommand(
 					ownershipReadFailures.push(page.id);
 					return [];
 				});
+				const refreshed = fresh.find((candidate) => candidate.id === page.id);
+				if (
+					refreshed &&
+					(refreshed.lastEditedTime !== page.lastEditedTime ||
+						!isDeepStrictEqual(refreshed.properties, page.properties))
+				) {
+					ownershipReadFailures.push(page.id);
+					if (change.lastActive) lastActiveUpdates--;
+					if (change.lastBuildSessionDate) buildDateUpdates--;
+					if (change.buildSessionsLinked) buildRelationUpdates--;
+					continue;
+				}
 				const joined = joinIntelligencePages(
 					fresh,
 					dataset.projects,

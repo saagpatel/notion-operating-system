@@ -384,6 +384,16 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					ownershipReadFailures.push(page.id);
 					return [];
 				});
+				const refreshed = fresh.find((candidate) => candidate.id === page.id);
+				if (
+					refreshed &&
+					(refreshed.lastEditedTime !== page.lastEditedTime ||
+						!isDeepStrictEqual(refreshed.properties, page.properties))
+				) {
+					ownershipReadFailures.push(page.id);
+
+					continue;
+				}
 				if (
 					!(await sourcesUnchanged(
 						plan.updatedFields.includes("Primary Context Doc")

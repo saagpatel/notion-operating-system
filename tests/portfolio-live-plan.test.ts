@@ -3,6 +3,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 	update: vi.fn(),
 	data: {
 		row: {},
+		stale: false,
 		driftTitle: false as boolean | string,
 		advance: false,
 		sourceReads: 0,
@@ -388,7 +389,24 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 			return {
 				id,
 				titlePropertyName: "Name",
-				properties: data.columns,
+				properties:
+					id === data.sourceId
+						? data.columns
+						: {
+								...data.columns,
+								"Signal Type": { id: "signal", type: "select" },
+								"Occurred At": { id: "occurred", type: "date" },
+								"Local Project": {
+									id: "relation",
+									type: "relation",
+									relation: {
+										data_source_id:
+											data.mismatch === "wrongEvent" && id !== data.buildId
+												? data.buildId
+												: data.sourceId,
+									},
+								},
+							},
 			};
 		};
 		retrievePageState = async (id: string) => {
@@ -499,7 +517,7 @@ vi.mock(
 			partial: boolean,
 		) => {
 			const rows = await projects();
-			data.pages.clear();
+			if (!data.stale || projects.mock.calls.length === 1) data.pages.clear();
 			for (const row of rows) {
 				row.properties[name] ??= {
 					type: "title",
@@ -507,13 +525,14 @@ vi.mock(
 					title: [{ plain_text: row.title }],
 				};
 				row.lastEditedTime = "2024-02-03T01:00:00Z";
-				data.pages.set(row.id, {
-					...row,
-					archived: data.lifecycle === "trash" ? undefined : false,
-					inTrash: data.lifecycle === "archived" ? undefined : false,
-					parentType: "data_source_id",
-					parentDataSourceId: source,
-				});
+				if (!data.stale || projects.mock.calls.length === 1)
+					data.pages.set(row.id, {
+						...row,
+						archived: data.lifecycle === "trash" ? undefined : false,
+						inTrash: data.lifecycle === "archived" ? undefined : false,
+						parentType: "data_source_id",
+						parentDataSourceId: source,
+					});
 			}
 			{
 				const { fetchProjectInventory } =
@@ -1389,9 +1408,11 @@ test("incomplete workflow evidence blocks an older date in both commands without
 				"oneway",
 				"excluded",
 				"newExcluded",
+				"wrongEvent",
 				"incomplete",
 			])
 				for (const refresh of [false, true]) {
+					if (!refresh && mismatch === "wrongEvent") continue;
 					data.mismatch = mismatch;
 					existing.length = 0;
 					if (mismatch === "conflictingReaders" || mismatch === "disputed")
@@ -2015,6 +2036,56 @@ test("initial source outages preserve independent updates and report failure", a
 		data.initial = "";
 		process.exitCode = prev;
 		data.source = "legacy";
+		log.mockRestore();
+	}
+});
+
+test("a newer inventory edit vetoes a stale direct read", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const log = vi.spyOn(console, "log").mockImplementation(() => {}),
+		prev = process.exitCode;
+	try {
+		data.source = "generation";
+		for (const refresh of [true, false]) {
+			const row = {
+				id,
+				title: "Example",
+				url: "",
+				properties: {
+					"Last Active": { type: "date", id: "active", date: null },
+				},
+			};
+			projects
+				.mockReset()
+				.mockResolvedValueOnce([row])
+				.mockResolvedValue([
+					{
+						...row,
+						properties: {
+							"Last Active": {
+								type: "date",
+								id: "active",
+								date: { start: "2025-02-02", end: null },
+							},
+						},
+					},
+				]);
+			builds.mockReset().mockResolvedValue([]);
+			update.mockClear();
+			data.stale = true;
+			if (refresh) await runActivityRefreshCommand({ live: true });
+			else await main(["--live"]);
+			expect(projects.mock.calls.length).toBeGreaterThan(1);
+			expect(update).not.toHaveBeenCalled();
+		}
+	} finally {
+		data.stale = false;
+		data.source = "legacy";
+		process.exitCode = prev;
 		log.mockRestore();
 	}
 });

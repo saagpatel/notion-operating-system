@@ -56,6 +56,18 @@ export async function buildBindings(
 	eventId: string | undefined,
 	links: boolean,
 	failures: string[],
+	directEvents?: {
+		id: string;
+		properties: Record<
+			string,
+			{
+				id?: string;
+				type: string;
+				name?: string;
+				relation?: { data_source_id?: string };
+			}
+		>;
+	},
 ) {
 	const [build, event, project] = await Promise.all(
 		[
@@ -80,6 +92,21 @@ export async function buildBindings(
 		target = project?.("Build Sessions", "relation"),
 		relation = target?.relation;
 	const options = signal?.select?.options;
+	function agrees(name: string, column: Column | undefined) {
+		if (!directEvents) return true;
+		const direct = directEvents.properties[name];
+		return (
+			!!column &&
+			!!direct &&
+			!markedPayload(direct) &&
+			(direct.name === undefined || direct.name === name) &&
+			direct.type === column.type &&
+			propertyKey(direct.id) === propertyKey(column.id) &&
+			(name !== "Local Project" ||
+				normalizedReferenceId(direct.relation?.data_source_id) ===
+					normalizedReferenceId(projectId))
+		);
+	}
 	const buildProject = build?.("Local Project", "relation"),
 		eventProject = event?.("Local Project", "relation");
 	function local(column: Column | undefined, row: DataSourcePageRef) {
@@ -99,6 +126,10 @@ export async function buildBindings(
 		return (
 			!!build &&
 			(!eventId || !!event) &&
+			(!directEvents ||
+				normalizedReferenceId(directEvents.id) ===
+					normalizedReferenceId(eventId)) &&
+			(!events.length || agrees("Local Project", eventProject)) &&
 			sessions.every((row) => local(buildProject, row)) &&
 			events.every((row) => local(eventProject, row)) &&
 			sessions.every(
@@ -117,6 +148,7 @@ export async function buildBindings(
 				const found = classification(row.properties["Signal Type"]);
 				if (
 					!found ||
+					!agrees("Signal Type", signal) ||
 					!signal ||
 					propertyKey(signal.id) !== found.id ||
 					!Array.isArray(options) ||
@@ -140,6 +172,7 @@ export async function buildBindings(
 					propertyKey(matches[0].id) === found.option &&
 					(found.name !== "Workflow Run" ||
 						(!!occurred &&
+							agrees("Occurred At", occurred) &&
 							verifiedColumn(
 								{ "Occurred At": occurred },
 								"Occurred At",

@@ -1069,6 +1069,11 @@ async function inspectProjectSignals(
 				if (
 					!file.isFile() ||
 					(!cargo &&
+						!(
+							entry.name === "__tests__" &&
+							!file.name.endsWith(".d.ts") &&
+							/\.[cm]?[jt]sx?$/i.test(file.name)
+						) &&
 						!/^(?:.+\.(?:spec|test)\.[cm]?[jt]sx?|test_.+\.py|.+_test\.(?:py|go)|.+Tests?\.(?:swift|java|kt))$/i.test(
 							file.name,
 						))
