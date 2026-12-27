@@ -751,6 +751,8 @@ test("live selection schemas retain exact option identities and reject gaps and 
 			expect(
 				(
 					await read({
+						description: null,
+						name: "State",
 						[type]: {
 							options: options.map((option) => ({ ...option, color: "green" })),
 						},
@@ -760,6 +762,18 @@ test("live selection schemas retain exact option identities and reject gaps and 
 		for (const invalid of [
 			{},
 			{ select: { options: good }, status: { options: good } },
+			...[
+				"multi_select",
+				"formula",
+				"relation",
+				"rollup",
+				"number",
+				"title",
+			].map((key) => ({
+				[type]: { options: good },
+				[key]: { options: [{ id: "other", name: "Other" }] },
+			})),
+			{ [type]: { options: good }, unsupported: true },
 			...[
 				null,
 				{},
