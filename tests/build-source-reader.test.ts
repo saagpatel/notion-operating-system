@@ -242,3 +242,29 @@ test("membership is observed before filtering and creation cannot follow the edi
 		expect(completeRanking(other, builds, [], at)).toBe(true);
 	}
 });
+test("named zones cannot override an explicit source instant", async () => {
+	for (const time_zone of [null, "America/Los_Angeles", "UTC", "", false]) {
+		const date = { start: "2026-02-01T08:00:00Z", end: null, time_zone };
+		const rows = await read(
+			page({
+				...row,
+				archived: false,
+				properties: {
+					...row.properties,
+					"Session Date": { type: "date", date },
+					"Signal Type": { type: "select", select: { name: "Workflow Run" } },
+					"Occurred At": { type: "date", date },
+				},
+			}),
+		);
+		for (const [builds, events] of [
+			[rows, []],
+			[[], rows],
+		] as const) {
+			expect(completeRanking(project, [...builds], [...events], at)).toBe(
+				time_zone === null,
+			);
+			expect(completeRanking(other, [...builds], [...events], at)).toBe(true);
+		}
+	}
+});
