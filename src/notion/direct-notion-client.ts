@@ -62,6 +62,7 @@ export interface DirectNotionPageState {
 	parent?: { page_id?: string; data_source_id?: string };
 	parentDataSourceId?: string;
 	lastEditedTime?: string;
+	createdTime?: string;
 	properties: Record<string, unknown>;
 }
 
@@ -1001,6 +1002,7 @@ export class PageIdentityReader {
 			id: string;
 			url: string;
 			last_edited_time?: string;
+			created_time?: string;
 			in_trash?: boolean;
 			archived?: boolean;
 			parent?: { type?: string; page_id?: string; data_source_id?: string };
@@ -1025,6 +1027,9 @@ export class PageIdentityReader {
 				? normalizeNotionId(response.parent.data_source_id)
 				: undefined,
 			lastEditedTime: response.last_edited_time,
+			...(response.created_time === undefined
+				? {}
+				: { createdTime: response.created_time }),
 			properties: response.properties ?? {},
 		};
 	}
@@ -1037,7 +1042,9 @@ export class PageIdentityReader {
 		if (
 			!isDeepStrictEqual(first, await this.readTitleItems(pageId, propertyId))
 		)
-			throw new Error("Project changed during title hydration");
+			throw new TitleHydrationConflict(
+				"Project changed during title hydration",
+			);
 		return first;
 	}
 	/** Plain text and reference identity for snapshot fields. Formatting is not exported. */
@@ -1219,3 +1226,4 @@ export class PageIdentityReader {
 		throw new Error("Incomplete project title");
 	}
 }
+export class TitleHydrationConflict extends Error {}

@@ -1,4 +1,7 @@
-import { DirectNotionClient } from "../src/notion/direct-notion-client.js";
+import {
+	DirectNotionClient,
+	TitleHydrationConflict,
+} from "../src/notion/direct-notion-client.js";
 import { expect, test, vi } from "vitest";
 test("reads every title fragment and rejects stalled property pagination", async () => {
 	const requestJson = vi.fn();
@@ -40,7 +43,7 @@ test("reads every title fragment and rejects stalled property pagination", async
 			has_more: false,
 		});
 	await expect(client.retrieveFullTitle("page", "title")).rejects.toThrow(
-		/changed during/,
+		TitleHydrationConflict,
 	);
 	requestJson.mockResolvedValueOnce({
 		property_item: { id: "title", type: "title" },
@@ -463,4 +466,27 @@ test("rich text reads verify the property, every cursor and the complete second 
 		);
 		expect(requestJson).toHaveBeenCalledTimes(1);
 	}
+});
+test("readback preserves creation evidence and propagates transport failures", async () => {
+	const requestJson = vi.fn();
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
+	for (const stamp of ["2026-01-02T00:00:00Z", undefined]) {
+		requestJson.mockResolvedValueOnce({
+			id: "11111111-1111-4111-8111-111111111111",
+			properties: {},
+			created_time: stamp,
+		});
+		expect(
+			(await client.retrievePageState("11111111-1111-4111-8111-111111111111"))
+				.createdTime,
+		).toBe(stamp);
+	}
+	const error = new Error("transport");
+	requestJson.mockRejectedValueOnce(error);
+	await expect(
+		client.retrieveFullTitle("11111111-1111-4111-8111-111111111111", "title"),
+	).rejects.toBe(error);
 });
