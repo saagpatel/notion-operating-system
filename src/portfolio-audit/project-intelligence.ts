@@ -1,3 +1,5 @@
+import { losAngelesToday } from "../utils/date.js";
+import { snapshotRevision } from "../notion/snapshot-revision.js";
 import { readWorkbook } from "../workbooks/file-workbook.js";
 import { readPortfolioTruth } from "../portfolio-generation-reader.js";
 import {
@@ -297,6 +299,17 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 	let registryMatches = 0;
 	let withStatus = 0;
 	let workbookMatches = 0;
+	const workbookOwners = new Map<string, Set<string>>();
+	for (const row of sources.truth.rows) {
+		const relative = row.identity.path;
+		if (!relative) continue;
+		const label = (
+			PATH_NAME_OVERRIDES.get(relative) ?? path.posix.basename(relative)
+		).trim();
+		const owners = workbookOwners.get(label) ?? new Set<string>();
+		owners.add(relative);
+		workbookOwners.set(label, owners);
+	}
 	const inventoryNames = indexLabels(inventory, (entry) => entry.projectName);
 	const projects = await Promise.all(
 		inventory.map(async (project) => {
@@ -308,6 +321,9 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 			const name = project.projectName;
 			const owners = sources.truth.byTitle.get(name);
 			const conflict =
+				Array.from(workbookOwners.get(name.trim()) ?? []).some(
+					(owner) => owner !== project.relativePath,
+				) ||
 				discoveredAll.some(
 					(p) =>
 						(p.projectName === name || p.projectName.trim() === name.trim()) &&
@@ -929,9 +945,23 @@ async function loadParsedSources() {
 
 		loadWorkbookRows(),
 	]);
+	let observed = losAngelesToday();
+	if (readback.authoritative) {
+		for (const timestamp of [
+			readback.generationCreatedAt,
+			readback.payload["generated_at"],
+		]) {
+			if (!snapshotRevision(timestamp)) {
+				observed = "";
+				break;
+			}
+			const day = losAngelesToday(new Date(timestamp));
+			if (day < observed) observed = day;
+		}
+	}
 	return {
 		authoritative: readback.authoritative,
-		truth: indexTruthProjects(readback.payload, undefined, {
+		truth: indexTruthProjects(readback.payload, observed, {
 			allowEmpty: true,
 		}),
 		workbookRows,
@@ -945,6 +975,7 @@ async function loadWorkbookRows() {
 		throw new Error("Portfolio workbook lacks the Projects sheet");
 	const headerIndex = new Map<string, number>();
 	worksheet.getRow(1).eachCell((cell: ExcelJS.Cell, index: number) => {
+		if (cell.isMerged) throw new Error("Merged portfolio workbook header");
 		const name = cell.text;
 		const value = cell.value;
 		if (
@@ -966,6 +997,11 @@ async function loadWorkbookRows() {
 	for (let rowIndex = 2; rowIndex <= worksheet.rowCount; rowIndex += 1) {
 		const row = worksheet.getRow(rowIndex);
 		const cell = row.getCell(identityColumn);
+		if (cell.isMerged) {
+			malformed++;
+			if (cell.text) blocked.add(cell.text);
+			continue;
+		}
 		const name = cell.text;
 		const value = cell.value;
 		if (
@@ -985,6 +1021,13 @@ async function loadWorkbookRows() {
 				const index = headerIndex.get(column);
 				if (!index) return [column, ""];
 				const field = row.getCell(index);
+				if (field.isMerged) return [column, ""];
+				if (
+					column === "Date Updated" &&
+					field.value instanceof Date &&
+					Number.isFinite(field.value.getTime())
+				)
+					return [column, field.value.toISOString().slice(0, 10)];
 				const value = field.value;
 				const literal =
 					typeof value === "string" ||

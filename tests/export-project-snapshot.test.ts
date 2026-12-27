@@ -50,7 +50,10 @@ async function writePortfolioGenerationFixture(
 					path: projectPath,
 					display_name: "Generated Project",
 				},
-				derived: { attention_state: "active-product" },
+				derived: {
+					attention_state: "active-product",
+					last_meaningful_activity_at: "2026-08-29",
+				},
 			},
 		],
 	};
@@ -538,6 +541,17 @@ test("intelligence uses the verified generation and never recovers a damaged one
 			book,
 			path.join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
 		);
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			for (const day of ["2026-08-27", "2026-09-03"]) {
+				vi.setSystemTime(new Date(day + "T18:00:00Z"));
+				expect(
+					(await buildProjectIntelligenceDataset()).projects[0]?.lastActive,
+				).toBe("");
+			}
+		} finally {
+			vi.useRealTimers();
+		}
 		const result = await buildProjectIntelligenceDataset();
 		expect(result.scope.sourceCoverage).toMatchObject({
 			source: "generation",

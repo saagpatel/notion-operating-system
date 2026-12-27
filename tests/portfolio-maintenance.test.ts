@@ -269,6 +269,31 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			["k-b", "demo", ""],
 			["k-c", "other", "safe"],
 		]);
+		for (const merge of ["A2:B2", "C2:D2"]) {
+			const merged = createWorkbook();
+			const sheet = merged.addWorksheet("Projects");
+			sheet.addRows([
+				["Alias", "Project Name", "Color", "Status", "Date Updated"],
+				[
+					"other",
+					"other",
+					"Running",
+					"Running",
+					new Date("2024-06-03T00:00:00Z"),
+				],
+			]);
+			sheet.mergeCells(merge);
+			await writeWorkbookFile(
+				merged,
+				join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+			);
+			const candidate = (await buildProjectIntelligenceDataset()).projects.find(
+				(p) => p.relativePath === "other",
+			)!;
+			expect(candidate.workbookSelections?.Status).toBeFalsy();
+			if (merge === "C2:D2")
+				expect(candidate.canonicalDateUpdated).toBe("2024-06-03");
+		}
 		const { verifiedSelections } =
 			await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
 		const target = {
@@ -320,6 +345,20 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 				status !== "Running" ? {} : { Status: { select: { id: "r" } } },
 			);
 		}
+		await writeFile(
+			file,
+			JSON.stringify({
+				projects: [
+					project("k-c", "other", "Gamma"),
+					project("k-d", "ITPRJsViaClaude/other", "Different"),
+				],
+			}),
+		);
+		const conflict = await buildProjectIntelligenceDataset();
+		expect(
+			conflict.projects.find((p) => p.relativePath === "other")
+				?.workbookSelections,
+		).toEqual({});
 	} finally {
 		vi.unstubAllEnvs();
 		vi.resetModules();
