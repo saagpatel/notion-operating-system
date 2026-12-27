@@ -78,7 +78,7 @@ test("checks target presence, ownership, revision and description dependencies s
 		const api = { retrievePageState: async () => after };
 		const { fetchProjectInventory } =
 			await import("../src/notion/local-portfolio-control-tower-live.js");
-		if (before.properties.Name === title) {
+		{
 			const raw = {
 				...before,
 				archived: false,
@@ -147,9 +147,9 @@ test("checks target presence, ownership, revision and description dependencies s
 	await expect(
 		check({ ...page, properties: partial }, { ...now, properties: partial }),
 	).rejects.toThrow(/changed/);
-	await expect(
-		check({ ...page, properties: props }, { ...now, properties: props }),
-	).rejects.toThrow(/changed/);
+	await expect(check(page, { ...now, properties: props })).rejects.toThrow(
+		/changed/,
+	);
 	for (const delta of [
 		{ parentDataSourceId: id },
 		{ parentType: "page_id" },
@@ -165,15 +165,15 @@ test("checks target presence, ownership, revision and description dependencies s
 		{ ...title, title: [{ plain_text: "Other" }] },
 	]) {
 		const properties = { ...props, Name: bad };
-		await expect(
-			check({ ...page, properties }, { ...now, properties }),
-		).rejects.toThrow(/changed/);
+		await expect(check(page, { ...now, properties })).rejects.toThrow(
+			/changed/,
+		);
 	}
 
 	await expect(
 		check(page, { ...now, lastEditedTime: "2024-02-03T01:00:01Z" }),
 	).rejects.toThrow(/changed/);
-	await expect(check({ ...page, properties: props }, now)).rejects.toThrow(
+	await expect(check(page, { ...now, properties: props })).rejects.toThrow(
 		/changed/,
 	);
 	await expect(check(page, now, ["Missing"])).rejects.toThrow(/changed/);
