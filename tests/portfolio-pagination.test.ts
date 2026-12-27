@@ -62,6 +62,23 @@ test("requires complete project enumeration and preserves exact names", async ()
 		next_cursor: null,
 	});
 	await expect(read()).rejects.toThrow(/inventory member/);
+	for (const patch of [
+		{ rich_text: [] },
+		{ request_status: { type: "incomplete" } },
+		{ title: [{ plain_text: "A", incomplete: true }] },
+	]) {
+		request.mockResolvedValueOnce({
+			results: [
+				{
+					...page,
+					properties: { Name: { ...page.properties.Name, ...patch } },
+				},
+			],
+			has_more: false,
+			next_cursor: null,
+		});
+		await expect(read()).rejects.toThrow(/inline project title/);
+	}
 	request.mockResolvedValueOnce({
 		results: [
 			page,
@@ -2145,6 +2162,11 @@ test("confirmation checks both hydrated content and visible preview", async () =
 		});
 		await expect(confirm()).rejects.toThrow(DestinationConflict);
 	}
+	read.mockResolvedValueOnce({
+		...current,
+		properties: { ...properties, Name: { ...properties.Name, rich_text: [] } },
+	});
+	await expect(confirm()).rejects.toThrow(DestinationConflict);
 	read.mockResolvedValueOnce({ ...current, incomplete: true });
 	await expect(confirm()).rejects.toThrow(DestinationConflict);
 
