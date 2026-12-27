@@ -17,12 +17,15 @@ export function createWorkbook(): ExcelJS.Workbook {
 	return new excel.Workbook();
 }
 
-export async function readWorkbook(path: string): Promise<ExcelJS.Workbook> {
+export async function readWorkbook(
+	path: string,
+	inspect?: (bytes: Buffer) => Promise<void>,
+): Promise<ExcelJS.Workbook> {
 	const workbook = createWorkbook();
+	const bytes = await readFile(path);
+	await inspect?.(bytes);
 	await workbook.xlsx.load(
-		(await readFile(path)) as unknown as Parameters<
-			typeof workbook.xlsx.load
-		>[0],
+		bytes as unknown as Parameters<typeof workbook.xlsx.load>[0],
 	);
 	return workbook;
 }
