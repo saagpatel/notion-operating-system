@@ -121,6 +121,16 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 						: await builds();
 					if (!repeat) cache.set(source, structuredClone(rows));
 					if (
+						repeat &&
+						source === data.buildId &&
+						["moveList", "dateList"].includes(data.mismatch) &&
+						++eventReads === 1
+					) {
+						if (data.mismatch === "moveList")
+							rows[1].properties["Local Project"].relation = [];
+						else rows[1].properties["Session Date"].date.start = "2024-01-06";
+					}
+					if (
 						data.mismatch === "otherFailure" &&
 						repeat &&
 						source === data.buildId &&
@@ -501,6 +511,18 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					date: { start: "2024-01-01", end: null },
 				};
 				return original;
+			}
+			if (data.mismatch === "moveDirect" && id.startsWith("55555555")) {
+				const row = structuredClone(data.sources.get(id)) as {
+					properties: Record<string, unknown>;
+				};
+				row.properties["Local Project"] = {
+					type: "relation",
+					id: "relation",
+					has_more: false,
+					relation: [{ id: "22222222-2222-4222-8222-222222222222" }],
+				};
+				return row;
 			}
 			if (data.creation === "existingMoved" && id.startsWith("22222222"))
 				return {
@@ -2314,6 +2336,73 @@ test("earlier confirmations retain later project conflicts and undated sessions 
 						},
 					});
 				} else expect(update).not.toHaveBeenCalled();
+			}
+	} finally {
+		data.mismatch = "";
+		log.mockRestore();
+	}
+});
+
+test("a transient session move vetoes stale owners while date changes leave membership intact", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const a = "11111111-1111-4111-8111-111111111111",
+		b = "22222222-2222-4222-8222-222222222222";
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		for (const refresh of [true, false])
+			for (const mode of ["moveList", "dateList", "moveDirect"]) {
+				data.mismatch = mode;
+				projects.mockReset().mockResolvedValue(
+					[a, b].map((id) => ({
+						id,
+						title: "A",
+						url: "",
+						properties: {
+							"Last Build Session Date": {
+								id: "when",
+								type: "date",
+								date: null,
+							},
+							"Build Sessions": {
+								id: "links",
+								type: "relation",
+								has_more: false,
+								relation: [],
+							},
+						},
+					})),
+				);
+				builds
+					.mockReset()
+					.mockResolvedValueOnce(
+						[a, b].map((id, i) => ({
+							id: i
+								? "66666666-6666-4666-8666-666666666666"
+								: "55555555-5555-4555-8555-555555555555",
+							properties: {
+								"Local Project": { type: "relation", relation: [{ id }] },
+								"Session Date": {
+									type: "date",
+									date: { start: i ? "2024-01-01" : "2024-01-05" },
+								},
+							},
+						})),
+					)
+					.mockResolvedValue([]);
+				update.mockClear();
+				if (refresh) await runActivityRefreshCommand({ live: true });
+				else await main(["--live"]);
+				const calls = update.mock.calls.map(([call]) => call);
+				expect(calls.some((call) => call.pageId === a)).toBe(
+					mode !== "moveDirect",
+				);
+				const patch = calls.find((call) => call.pageId === b)?.properties;
+				if (refresh && mode === "dateList")
+					expect(Object.keys(patch)).toEqual(["Build Sessions"]);
+				else expect(patch).toBeUndefined();
 			}
 	} finally {
 		data.mismatch = "";
