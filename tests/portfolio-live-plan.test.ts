@@ -9,6 +9,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		pathSchema: false,
 		truncate: false,
 		bound: false,
+		initial: "",
 		rejectEvent: false,
 		rejectSource: false,
 		changedWorkbook: false,
@@ -98,6 +99,11 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 				if (method === "post") {
 					const source = path.split("/")[1]!;
 					const repeat = cache.has(source);
+					if (
+						!repeat &&
+						data.initial === (source === data.buildId ? "sessions" : "events")
+					)
+						throw new Error("list unavailable");
 					if (repeat && data.rejectEvent && source !== data.buildId)
 						throw new Error("events unreadable");
 					const rows = repeat
@@ -248,11 +254,19 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				plain_text: data.driftTitle ? "B" : "A",
 			}));
 		};
-		retrieveDataSource = async (id: string) => ({
-			id,
-			titlePropertyName: "Name",
-			properties: data.columns,
-		});
+		retrieveDataSource = async (id: string) => {
+			if (
+				id !== data.sourceId &&
+				data.initial ===
+					(id === data.buildId ? "session schema" : "event schema")
+			)
+				throw new Error("schema unavailable");
+			return {
+				id,
+				titlePropertyName: "Name",
+				properties: data.columns,
+			};
+		};
 		retrievePageState = async (id: string) => {
 			if (data.driftTitle === "gone" && id.startsWith("11111111")) {
 				const { AppError } = await import("../src/utils/errors.js");
@@ -1068,9 +1082,16 @@ test("partial source inventories cannot advance a date in either command", async
 					)
 					.mockResolvedValue([]);
 				update.mockClear();
-				if (Object.keys(envelope).length)
-					await expect(command()).rejects.toThrow(/Incomplete build/);
-				else await command();
+				const prev = process.exitCode;
+				try {
+					await command();
+					if (Object.keys(envelope).length) {
+						expect(process.exitCode).toBe(1);
+						expect(JSON.parse(log.mock.calls.at(-1)?.[0]).ok).toBe(false);
+					}
+				} finally {
+					process.exitCode = prev;
+				}
 				expect(update).not.toHaveBeenCalled();
 			}
 	} finally {
@@ -1640,6 +1661,87 @@ test("only bound category and integrations populate empty fields", async () => {
 		}
 	} finally {
 		data.bound = false;
+		data.source = "legacy";
+		log.mockRestore();
+	}
+});
+
+test("initial source outages preserve independent updates and report failure", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const log = vi.spyOn(console, "log").mockImplementation(() => {}),
+		prev = process.exitCode;
+	const id = "11111111-1111-4111-8111-111111111111",
+		session = "22222222-2222-4222-8222-222222222222";
+	try {
+		data.source = "generation";
+		for (const refresh of [true, false])
+			for (const initial of refresh
+				? ["event schema", "events", "sessions", "session schema"]
+				: ["events", "sessions"]) {
+				data.initial = initial;
+				process.exitCode = 0;
+				projects.mockReset().mockResolvedValue([
+					{
+						id,
+						title: "Alpha",
+						url: "",
+						properties: {
+							"Last Active": { type: "date", id: "active", date: null },
+							"Build Sessions": {
+								type: "relation",
+								id: "links",
+								relation: [],
+								has_more: false,
+							},
+							"Last Build Session Date": {
+								id: "when",
+								type: "date",
+								date: null,
+							},
+						},
+					},
+				]);
+				builds
+					.mockReset()
+					.mockResolvedValueOnce(
+						initial === "sessions"
+							? []
+							: [
+									{
+										id: session,
+										properties: {
+											"Session Date": {
+												type: "date",
+												date: { start: "2024-01-02" },
+											},
+											"Local Project": { type: "relation", relation: [{ id }] },
+										},
+									},
+								],
+					)
+					.mockResolvedValue([]);
+				update.mockClear();
+				if (refresh) await runActivityRefreshCommand({ live: true });
+				else await main(["--live"]);
+				expect(update.mock.calls[0]?.[0].properties).toEqual({
+					"Last Active": { date: { start: "2024-02-02" } },
+					...(refresh && initial !== "sessions"
+						? { "Build Sessions": { relation: [{ id: session }] } }
+						: {}),
+				});
+				expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
+					inventoryFailures: [initial],
+					ok: false,
+					completeBuildInventory: false,
+				});
+				expect(process.exitCode).toBe(1);
+			}
+	} finally {
+		data.initial = "";
+		process.exitCode = prev;
 		data.source = "legacy";
 		log.mockRestore();
 	}

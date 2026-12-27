@@ -117,6 +117,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	);
 	const api = new DirectNotionClient(token);
 	const sdk = createNotionSdkClient(token);
+	const inventoryFailures: string[] = [];
 	const config = await loadLocalPortfolioControlTowerConfig();
 	const workspaceIds = await WorkspaceIds.load();
 	const source = workspaceIds.getDataSource("localProjects");
@@ -160,9 +161,18 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	] = await Promise.all([
 		maintenanceDataset(),
 		fetchProjectInventory(sdk, source, titleName, schema, true),
-		readBuildSources(sdk, config.relatedDataSources.buildLogId),
+		readBuildSources(sdk, config.relatedDataSources.buildLogId).catch(() => {
+			inventoryFailures.push("sessions");
+			return [];
+		}),
 		config.phase5ExternalSignals
-			? readBuildSources(sdk, config.phase5ExternalSignals.events.dataSourceId)
+			? readBuildSources(
+					sdk,
+					config.phase5ExternalSignals.events.dataSourceId,
+				).catch(() => {
+					inventoryFailures.push("events");
+					return [];
+				})
 			: Promise.resolve([]),
 	]);
 
@@ -170,7 +180,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const sourceReadFailures: string[] = [];
 	const ownershipReadFailures: string[] = [];
 	const completeBuildInventory =
-		completeBuildLinks(buildPages) && completeBuildLinks(eventPages);
+		!inventoryFailures.length &&
+		completeBuildLinks(buildPages) &&
+		completeBuildLinks(eventPages);
 	const at = new Date().toISOString();
 	const matches = joinIntelligencePages(
 		pages,
@@ -439,6 +451,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
 	const unavailable = scope.sourceCoverage.source === "unavailable";
 	if (
+		inventoryFailures.length ||
 		buildReadFailures.length ||
 		sourceReadFailures.length ||
 		ownershipReadFailures.length ||
@@ -452,7 +465,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		ownershipReadFailures,
 		sourceReadFailures,
 		buildReadFailures,
+		inventoryFailures,
 		ok:
+			!inventoryFailures.length &&
 			!buildReadFailures.length &&
 			!sourceReadFailures.length &&
 			!ownershipReadFailures.length &&

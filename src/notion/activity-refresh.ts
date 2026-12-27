@@ -213,18 +213,25 @@ export async function runActivityRefreshCommand(
 		options.config ?? DEFAULT_LOCAL_PORTFOLIO_CONTROL_TOWER_PATH,
 	);
 	const sdk = createNotionSdkClient(token);
+	const inventoryFailures: string[] = [];
 	const api = new DirectNotionClient(token);
 
 	const [dataset, projectSchema, buildSchema] = await Promise.all([
 		maintenanceDataset(),
 		api.retrieveDataSource(config.database.dataSourceId),
-		api.retrieveDataSource(config.relatedDataSources.buildLogId),
+		api.retrieveDataSource(config.relatedDataSources.buildLogId).catch(() => {
+			inventoryFailures.push("session schema");
+			return { properties: {} };
+		}),
 	]);
 
 	const eventSchema = config.phase5ExternalSignals
-		? await api.retrieveDataSource(
-				config.phase5ExternalSignals.events.dataSourceId,
-			)
+		? await api
+				.retrieveDataSource(config.phase5ExternalSignals.events.dataSourceId)
+				.catch(() => {
+					inventoryFailures.push("event schema");
+					return undefined;
+				})
 		: undefined;
 
 	const [projectPages, buildPages] = await Promise.all([
@@ -235,21 +242,29 @@ export async function runActivityRefreshCommand(
 			projectSchema,
 			true,
 		),
-		readBuildSources(sdk, config.relatedDataSources.buildLogId),
+		readBuildSources(sdk, config.relatedDataSources.buildLogId).catch(() => {
+			inventoryFailures.push("sessions");
+			return [];
+		}),
 	]);
 	const eventPages =
 		config.phase5ExternalSignals && eventSchema
 			? await readBuildSources(
 					sdk,
 					config.phase5ExternalSignals.events.dataSourceId,
-				)
+				).catch(() => {
+					inventoryFailures.push("events");
+					return [];
+				})
 			: [];
 
 	const buildReadFailures: string[] = [];
 	const sourceReadFailures: string[] = [];
 	const ownershipReadFailures: string[] = [];
 	const completeBuildInventory =
-		completeBuildLinks(buildPages) && completeBuildLinks(eventPages);
+		!inventoryFailures.length &&
+		completeBuildLinks(buildPages) &&
+		completeBuildLinks(eventPages);
 	const at = new Date().toISOString();
 	const observed = losAngelesToday();
 	const matches = joinIntelligencePages(
@@ -599,6 +614,7 @@ export async function runActivityRefreshCommand(
 
 	const unavailable = dataset.scope.sourceCoverage.source === "unavailable";
 	if (
+		inventoryFailures.length ||
 		buildReadFailures.length ||
 		sourceReadFailures.length ||
 		ownershipReadFailures.length ||
@@ -613,7 +629,9 @@ export async function runActivityRefreshCommand(
 		ownershipReadFailures,
 		sourceReadFailures,
 		buildReadFailures,
+		inventoryFailures,
 		ok:
+			!inventoryFailures.length &&
 			!buildReadFailures.length &&
 			!sourceReadFailures.length &&
 			!ownershipReadFailures.length &&

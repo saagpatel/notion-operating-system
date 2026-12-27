@@ -200,6 +200,18 @@ test("joins structured truth to the inventory by path, without a report or synth
 			join(root, "A-B", "package.json"),
 			JSON.stringify({ scripts: { start: "node app.js" } }),
 		);
+		for (const empty of [true, false]) {
+			if (!empty) await writeFile(join(root, "A-B", "test"), "regular file");
+			expect(
+				(await buildProjectIntelligenceDataset()).projects.find(
+					(p) => p.relativePath === "A-B",
+				)?.evidenceConfidence,
+			).toBe("Medium");
+		}
+		await writeFile(
+			join(root, "A-B", "tests", "example.test.ts"),
+			'test("one",()=>expect(1).toBe(1))',
+		);
 		const scores = (await buildProjectIntelligenceDataset()).projects;
 		expect(scores.find((p) => p.relativePath === "A-B")).toMatchObject({
 			evidenceConfidence: "High",

@@ -1249,12 +1249,30 @@ async function inspectProjectSignals(
 		Boolean(await safeStat(path.join(projectPath, "src-tauri", "Cargo.toml")));
 	const hasPyproject =
 		filenames.has("pyproject.toml") || filenames.has("requirements.txt");
-	const hasTests = Boolean(
-		(await safeStat(path.join(projectPath, "tests"))) ||
-		(await safeStat(path.join(projectPath, "test"))) ||
-		(await safeStat(path.join(projectPath, "__tests__"))),
-	);
-
+	let hasTests = false;
+	for (const entry of rootFiles) {
+		if (
+			!entry.isDirectory() ||
+			!["tests", "test", "__tests__"].includes(entry.name)
+		)
+			continue;
+		const dir = path.join(projectPath, entry.name);
+		for (const file of await fs.readdir(dir, { withFileTypes: true })) {
+			if (
+				!file.isFile() ||
+				!/^(?:.+\.(?:spec|test)\.[cm]?[jt]sx?|test_.+\.py|.+_test\.(?:py|go)|.+Tests?\.(?:swift|java|kt))$/i.test(
+					file.name,
+				)
+			)
+				continue;
+			const stat = await fs.lstat(path.join(dir, file.name));
+			if (stat.isFile() && stat.size > 0) {
+				hasTests = true;
+				break;
+			}
+		}
+		if (hasTests) break;
+	}
 	const contextNames = [
 		"CLAUDE.md",
 		"AGENTS.md",
