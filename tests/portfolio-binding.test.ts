@@ -47,6 +47,22 @@ test("an intermediate option rename affects later dependent owners only", async 
 		}),
 	} as unknown as Parameters<typeof bindingReader>[0];
 	const direct = { id: events, properties: structuredClone(properties) };
+	const readOptions = bindingReader(
+		sdk,
+		project,
+		build,
+		events,
+		false,
+		[],
+		direct,
+	);
+	const original = await readOptions();
+	expect(original.dates(b, [], [row])).toBe(true);
+	direct.properties["Signal Type"].select.options[0]!.name = "Deployment";
+	expect((await readOptions()).dates(a, [], [row])).toBe(true);
+	direct.properties["Signal Type"].select.options[0]!.name = "Workflow Run";
+	expect(original.dates(b, [], [row])).toBe(false);
+	expect((await readOptions()).dates(b, [], [row])).toBe(false);
 	const withDirect = bindingReader(
 		sdk,
 		project,
@@ -123,4 +139,77 @@ test("empty session results still require both valid relation targets and payloa
 			drift = false;
 			expect(await paired()).toBe(false);
 		}
+});
+
+test("restoring the direct session ID cannot erase an earlier change", async () => {
+	const properties = {
+		"Local Project": {
+			name: "Local Project",
+			type: "relation",
+			id: "owner",
+			writable: true,
+			relation: { data_source_id: project },
+		},
+		"Session Date": {
+			id: "session",
+			type: "date",
+			name: "Session Date",
+			writable: true,
+		},
+	};
+	const direct = {
+		id: build,
+		title: "",
+		titlePropertyName: "Name",
+		properties,
+	};
+	const sdk = {
+		request: async () => ({
+			id: build,
+			properties: {
+				"Local Project": {
+					id: "owner",
+					type: "relation",
+					relation: { data_source_id: project },
+				},
+				"Session Date": { id: "session", type: "date" },
+			},
+		}),
+	} as unknown as Parameters<typeof bindingReader>[0];
+	const row = {
+		id: "6".repeat(32),
+		title: "",
+		url: "",
+		lastEditedTime: "2024-01-10T12:00:00Z",
+		properties: {
+			"Local Project": {
+				type: "relation",
+				id: "owner",
+				relation: [{ id: b }],
+				has_more: false,
+			},
+			"Session Date": {
+				type: "date",
+				id: "session",
+				date: { start: "2024-01-02", end: null },
+			},
+		},
+	};
+	const read = bindingReader(
+		sdk,
+		project,
+		build,
+		undefined,
+		false,
+		[],
+		undefined,
+		direct,
+	);
+	const initial = await read();
+	expect(initial.dates(b, [row], [])).toBe(true);
+	properties["Session Date"].id = "other";
+	expect((await read()).dates(a, [row], [])).toBe(true);
+	properties["Session Date"].id = "session";
+	expect((await read()).dates(b, [row], [])).toBe(false);
+	expect(initial.dates(b, [row], [])).toBe(false);
 });

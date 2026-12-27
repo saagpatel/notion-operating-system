@@ -107,6 +107,8 @@ async function buildBindings(
 				id?: string;
 				type: string;
 				name?: string;
+				select?: Column["select"];
+				selectionOptions?: { id: string; name: string }[];
 				relation?: { data_source_id?: string };
 			}
 		>;
@@ -145,6 +147,9 @@ async function buildBindings(
 		return (
 			!!column &&
 			!!direct &&
+			Object.values(directEvents.properties).filter(
+				(other) => propertyKey(other?.id) === propertyKey(column.id),
+			).length === 1 &&
 			!markedPayload(direct) &&
 			(direct.name === undefined || direct.name === name) &&
 			direct.type === column.type &&
@@ -160,6 +165,9 @@ async function buildBindings(
 	const consistent =
 		!directBuild ||
 		(!!directLocal &&
+			Object.values(directBuild.properties).filter(
+				(other) => propertyKey(other?.id) === propertyKey(directLocal.id),
+			).length === 1 &&
 			!!buildProject &&
 			!markedPayload(directLocal) &&
 			normalizedReferenceId(directBuild.id) ===
@@ -186,6 +194,8 @@ async function buildBindings(
 	) {
 		return (
 			!!build &&
+			!!normalizedReferenceId(id) &&
+			!!normalizedReferenceId(projectId) &&
 			consistent &&
 			(!eventId || !!event) &&
 			(!directEvents ||
@@ -198,6 +208,16 @@ async function buildBindings(
 				(row) =>
 					!linked(row, id) ||
 					(!!session &&
+						(!directBuild ||
+							(Object.values(directBuild.properties).filter(
+								(other) => propertyKey(other?.id) === propertyKey(session.id),
+							).length === 1 &&
+								verifiedColumn(
+									directBuild.properties,
+									"Session Date",
+									row.properties["Session Date"],
+									"date",
+								))) &&
 						verifiedColumn(
 							{ "Session Date": session },
 							"Session Date",
@@ -212,26 +232,40 @@ async function buildBindings(
 					!found ||
 					!agrees("Signal Type", signal) ||
 					!signal ||
-					propertyKey(signal.id) !== found.id ||
-					!Array.isArray(options) ||
-					options.some(
-						(o) =>
-							typeof o?.id !== "string" ||
-							typeof o.name !== "string" ||
-							!o.id.trim() ||
-							!o.name.trim(),
-					)
+					propertyKey(signal.id) !== found.id
 				)
 					return false;
-				const matches = options.filter(
-					(o) =>
-						propertyKey(o.id) === found.option ||
-						o.name.toLowerCase() === found.name.toLowerCase(),
-				);
+				const direct = directEvents?.properties["Signal Type"];
+				const lists = [options];
+				if (direct && "select" in direct) lists.push(direct.select?.options);
+				if (direct && "selectionOptions" in direct)
+					lists.push(direct.selectionOptions);
 				return (
-					matches.length === 1 &&
-					matches[0]?.name === found.name &&
-					propertyKey(matches[0].id) === found.option &&
+					lists.every((list) => {
+						if (
+							!Array.isArray(list) ||
+							list.some(
+								(o) =>
+									!validId(o?.id) ||
+									typeof o?.name !== "string" ||
+									!o.name.trim() ||
+									o.name.trim() !== o.name,
+							)
+						)
+							return false;
+						const key = (v: string) =>
+							v.normalize("NFKC").toUpperCase().toLowerCase();
+						const matches = list.filter(
+							(o) =>
+								propertyKey(o.id) === found.option ||
+								key(o.name) === key(found.name),
+						);
+						return (
+							matches.length === 1 &&
+							matches[0]?.name === found.name &&
+							propertyKey(matches[0].id) === found.option
+						);
+					}) &&
 					(found.name !== "Workflow Run" ||
 						(!!occurred &&
 							agrees("Occurred At", occurred) &&
