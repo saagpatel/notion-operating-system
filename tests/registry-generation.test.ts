@@ -177,12 +177,10 @@ test("structured stacks follow exact owners across namesakes and never cross pat
 		project("two", "Same"),
 		project("three", "Other"),
 	];
-	const rows = owners
-		.slice(0, 2)
-		.map((p, i) => ({
-			...row(p.relativePath, p.projectName),
-			derived: { stack: [i ? "Rust" : "Swift"] },
-		}));
+	const rows = owners.slice(0, 2).map((p, i) => ({
+		...row(p.relativePath, p.projectName),
+		derived: { stack: [i ? "Rust" : "Swift"] },
+	}));
 	for (const order of [rows, [...rows].reverse()]) {
 		read.mockResolvedValue(generation(order));
 		const lookup = (await loadRegistry(root))(owners);
