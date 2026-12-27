@@ -191,8 +191,8 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				plain_text: data.driftTitle ? "B" : "A",
 			}));
 		};
-		retrieveDataSource = async () => ({
-			id: data.sourceId,
+		retrieveDataSource = async (id: string) => ({
+			id,
 			titlePropertyName: "Name",
 			properties: data.columns,
 		});
