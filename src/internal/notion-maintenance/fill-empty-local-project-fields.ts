@@ -221,6 +221,16 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const matchProject = matchProjectLabels(intelligenceProjects, pages, (page) =>
 		textValue(page.properties["Local Path"]),
 	);
+	// Preflight the batch as it would read back. A proposed exact path
+	// can also be a different project's old sentence-formatted path.
+	const replay = matchProjectLabels(
+		intelligenceProjects,
+		pages,
+		(page) =>
+			textValue(page.properties["Local Path"]) ||
+			matchProject(page)?.relativePath.trim() ||
+			"",
+	);
 	const withheldTitles: string[] = [];
 	const buildSessions = buildPages.map((page) => toBuildSessionRecord(page));
 	const research = researchPages.map((page) => toResearchLibraryRecord(page));
@@ -241,7 +251,12 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	for (const page of pages) {
 		const live = readLiveProjectSnapshot(page);
 		const intelligence = matchProject(page);
-		if (intelligence === null) {
+		if (
+			intelligence === null ||
+			replay(page) !== intelligence ||
+			(intelligence &&
+				intelligence.relativePath !== intelligence.relativePath.trim())
+		) {
 			withheldTitles.push(page.title);
 			continue;
 		}

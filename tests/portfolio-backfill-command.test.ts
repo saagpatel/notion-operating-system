@@ -503,3 +503,49 @@ test("symbol-only qualifiers stay distinct even with the same variation selector
 		evidence.projects = [];
 	}
 });
+test("preflight proposed paths against other legacy owners before any write", async () => {
+	try {
+		const names = ["++", "++.", "Safe"];
+		const batch = names.map((title, i) => ({ ...rows[i]!, title }));
+		for (const order of [batch, [...batch].reverse()]) {
+			evidence.projects = order.map(({ title }) => ({
+				projectName: title,
+				relativePath: "Group/" + title,
+				primaryTool: "codex",
+			}));
+			let current = order;
+			for (let pass = 0; pass < 2; pass++) {
+				pages.mockReturnValue(current);
+				update
+					.mockReset()
+					.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+				expect((await run(true)).result.withheldTitles).toEqual(
+					order.filter((p) => p.title !== "Safe").map((p) => p.title),
+				);
+				expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([
+					batch[2]!.id,
+				]);
+				const path = update.mock.calls[0]![0].properties["Local Path"];
+				if (pass === 0) {
+					expect(path.rich_text[0].text.content).toBe("Group/Safe");
+					current = order.map((p) =>
+						p.title === "Safe"
+							? {
+									...p,
+									properties: {
+										"Local Path": {
+											rich_text: [
+												{ plain_text: path.rich_text[0].text.content },
+											],
+										},
+									},
+								}
+							: p,
+					);
+				} else expect(path).toBeUndefined();
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
