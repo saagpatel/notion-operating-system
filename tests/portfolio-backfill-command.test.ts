@@ -11,6 +11,7 @@ const { update, summary, pages, evidence } = vi.hoisted(() => ({
 			projectName: string;
 			relativePath: string;
 			primaryTool: string;
+			canonicalCategory?: string;
 			stack?: string;
 		}[],
 		primaryTool: "",
@@ -883,6 +884,43 @@ test("omit unsupported Stack from plans and patches even with legacy hints", asy
 			expect(update).toHaveBeenCalledTimes(3);
 			for (const [patch] of update.mock.calls)
 				expect(patch.properties).not.toHaveProperty("Stack");
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("omit unsupported Category from plans and patches even with legacy hints", async () => {
+	try {
+		for (const hint of ["", "Unknown", "Dev Tool"]) {
+			evidence.projects = [
+				{
+					projectName: "Project 1",
+					relativePath: "One",
+					primaryTool: "codex",
+					canonicalCategory: hint,
+				},
+			];
+			pages.mockReturnValue([
+				rows[0],
+				{ ...rows[1], title: "da-scaffold" },
+				{
+					...rows[2],
+					properties: { Category: { select: { name: "Existing" } } },
+				},
+			]);
+			update
+				.mockReset()
+				.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+			expect((await run(false)).result.fieldCounts).not.toHaveProperty(
+				"Category",
+			);
+			expect(update).not.toHaveBeenCalled();
+			expect((await run(true)).result.fieldCounts).not.toHaveProperty(
+				"Category",
+			);
+			expect(update).toHaveBeenCalledTimes(3);
+			for (const [patch] of update.mock.calls)
+				expect(patch.properties).not.toHaveProperty("Category");
 		}
 	} finally {
 		evidence.projects = [];
