@@ -229,3 +229,20 @@ test("dataset preserves generation Stack separately from contradictory workbook 
 		await rm(workspace, { recursive: true, force: true });
 	}
 });
+test("a normalized or incomplete list cannot masquerade as original evidence", async () => {
+	const owner = project("Alpha", "Alpha");
+	for (const stack of [
+		["Swift", " Rust"],
+		["x".repeat(2000) + "\n"],
+		["Swift", null],
+		["Swift", ""],
+		"Swift",
+	]) {
+		read.mockResolvedValue(
+			generation([{ ...row("Alpha", "Alpha"), derived: { stack } }]),
+		);
+		expect((await loadRegistry(root))([owner])(owner)?.verifiedStack).toEqual(
+			[],
+		);
+	}
+});
