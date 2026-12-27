@@ -1,3 +1,4 @@
+import { uniqueLabels } from "./unique-labels.js";
 import { readWorkbook } from "../workbooks/file-workbook.js";
 import { execFileSync } from "node:child_process";
 import { type Dirent, type Stats, statSync } from "node:fs";
@@ -200,7 +201,7 @@ interface ParsedSources {
 	workbookRows: Map<string, WorkbookRow>;
 	detailEntries: Map<string, DetailEntry>;
 	detailEntriesByPath: Map<string, DetailEntry>;
-	registryEntries: Map<string, RegistryEntry>;
+	registryEntries: ReturnType<typeof parseRegistry>;
 }
 
 export async function buildProjectIntelligenceDataset(): Promise<{
@@ -217,6 +218,7 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 		inventory.map((item) => [normalizeKey(item.projectName), item] as const),
 	);
 	const detailByPath = sources.detailEntriesByPath;
+	const registryFor = sources.registryEntries(inventory);
 
 	const projects = await Promise.all(
 		inventory.map(async (project) => {
@@ -226,9 +228,7 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 			const detail =
 				detailByPath.get(normalizePathKey(project.relativePath)) ??
 				sources.detailEntries.get(normalizeKey(project.projectName));
-			const registry =
-				sources.registryEntries.get(normalizeKey(project.projectName)) ??
-				sources.registryEntries.get(normalizeKey(detail?.headingName ?? ""));
+			const registry = registryFor(project);
 			const projectPath = path.join(PROJECTS_ROOT, project.relativePath);
 			const signals = await inspectProjectSignals(projectPath, detail);
 
@@ -1153,8 +1153,8 @@ function parseDetailBlock(
 	};
 }
 
-function parseRegistry(registryText: string): Map<string, RegistryEntry> {
-	const entries = new Map<string, RegistryEntry>();
+export function parseRegistry(registryText: string) {
+	const entries: Array<RegistryEntry & { label: string }> = [];
 	const lines = registryText.split("\n");
 	let header: string[] | null = null;
 
@@ -1185,7 +1185,8 @@ function parseRegistry(registryText: string): Map<string, RegistryEntry> {
 		if (!row.Project) {
 			continue;
 		}
-		entries.set(normalizeKey(row.Project), {
+		entries.push({
+			label: row.Project,
 			status: row.Status,
 			tool: row.Tool,
 			contextQuality: row["Context Quality"],
@@ -1193,7 +1194,23 @@ function parseRegistry(registryText: string): Map<string, RegistryEntry> {
 		});
 	}
 
-	return entries;
+	// A qualified label can only authorize its exact name and path.
+	const exact = uniqueLabels(entries, (row) => row.label);
+	const aliases = uniqueLabels(entries, (row) =>
+		normalizeKey(row.label.replace(/ \[.*\]$/, "")),
+	);
+	type Project = Pick<InventoryProject, "projectName" | "relativePath">;
+	return (inventory: Project[]) => {
+		const owners = uniqueLabels(inventory, (p) => normalizeKey(p.projectName));
+		return (project: Project): RegistryEntry | undefined => {
+			const qualified = project.projectName + " [" + project.relativePath + "]";
+			if (exact.has(qualified)) return exact.get(qualified) ?? undefined;
+			const key = normalizeKey(project.projectName);
+			if (!owners.get(key)) return;
+			const entry = aliases.get(key);
+			if (entry && !entry.label.includes("[")) return entry;
+		};
+	};
 }
 
 async function inspectProjectSignals(

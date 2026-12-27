@@ -7,6 +7,7 @@ const { update, summary, pages, evidence } = vi.hoisted(() => ({
 	pages: vi.fn(),
 	evidence: {
 		lastActive: "",
+		projects: [] as { projectName: string; primaryTool: string }[],
 		primaryTool: "",
 		contextQuality: "",
 		external: "",
@@ -34,16 +35,18 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 }));
 vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 	buildProjectIntelligenceDataset: async () => ({
-		projects: evidence.lastActive
-			? [
-					{
-						projectName: "Project 1",
-						lastActive: evidence.lastActive,
-						primaryTool: evidence.primaryTool,
-						contextQuality: evidence.contextQuality,
-					},
-				]
-			: [],
+		projects: evidence.projects.length
+			? evidence.projects
+			: evidence.lastActive
+				? [
+						{
+							projectName: "Project 1",
+							lastActive: evidence.lastActive,
+							primaryTool: evidence.primaryTool,
+							contextQuality: evidence.contextQuality,
+						},
+					]
+				: [],
 	}),
 }));
 vi.mock(
@@ -275,5 +278,30 @@ test("only fills empty registry selects with supplied values", async () => {
 		).not.toHaveProperty(quality);
 	} finally {
 		evidence.lastActive = evidence.primaryTool = evidence.contextQuality = "";
+	}
+});
+
+test("ambiguous sources and destinations withhold the entire disputed patch", async () => {
+	const source = { projectName: "Project 1", primaryTool: "codex" };
+	const alias = { projectName: "Project-1", primaryTool: "claude-code" };
+	try {
+		for (const projects of [[source, alias], [alias, source], [source]]) {
+			evidence.projects = projects;
+			const disputed =
+				projects.length === 1
+					? [rows[0], { ...rows[2], title: "Project-1" }]
+					: [rows[0]];
+			pages.mockReturnValue([...disputed, rows[1]]);
+			update
+				.mockReset()
+				.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+			const { result } = await run(true);
+			expect(result.withheldTitles).toEqual(disputed.map((p) => p!.title));
+			expect(update.mock.calls.map(([arg]) => arg.pageId)).toEqual([
+				rows[1]!.id,
+			]);
+		}
+	} finally {
+		evidence.projects = [];
 	}
 });

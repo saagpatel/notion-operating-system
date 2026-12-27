@@ -55,3 +55,49 @@ describe("project intelligence helpers", () => {
 		).toBe("Strong");
 	});
 });
+
+import { parseRegistry } from "../src/portfolio-audit/project-intelligence.js";
+import { matchProjectLabels } from "../src/portfolio-audit/unique-labels.js";
+test("registry requires exact qualification or a unique unqualified alias on both sides", () => {
+	const first = { projectName: "One", relativePath: "a/one" };
+	const second = { projectName: "One", relativePath: "b/one" };
+	function resolve(rows: string[], inventory = [first]) {
+		return parseRegistry(
+			[
+				"| Project | Status | Tool | Context Quality |",
+				"|---|---|---|---|",
+				...rows.map((s, i) => "| " + s + " | active | tool" + i + " | full |"),
+			].join("\n"),
+		)(inventory);
+	}
+	expect(resolve(["O-ne"])(first)?.tool).toBe("tool0");
+	expect(resolve(["One"], [first, second])(first)).toBeUndefined();
+	expect(
+		resolve(["One [a/one]", "One [b/one]"], [first, second])(second)?.tool,
+	).toBe("tool1");
+	expect(resolve(["One [a-one]"])(first)).toBeUndefined();
+	for (const names of [
+		["One", "O.ne"],
+		["O.ne", "One"],
+		["One", "One", "One"],
+		["One [a/one]", "One [a/one]", "One"],
+		["One [elsewhere]", "One"],
+	]) {
+		expect(resolve(names)(first)).toBeUndefined();
+	}
+});
+test("backfill preserves qualifiers and rejects disputed owners", () => {
+	const project = { projectName: "Alpha", relativePath: "Alpha" };
+	const other = { projectName: "Alpha (staging)", relativePath: "other" };
+	const page = { title: "Alpha" };
+	const match = matchProjectLabels(
+		[project, other],
+		[page, { title: other.projectName }],
+	);
+	expect(match(page, "")).toBe(project);
+	expect(match({ title: other.projectName }, "other")).toBe(other);
+	expect(match(page, "other")).toBeNull();
+	expect(
+		matchProjectLabels([project], [page, { title: "Al-pha" }])(page, ""),
+	).toBeNull();
+});
