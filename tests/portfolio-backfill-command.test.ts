@@ -1,9 +1,17 @@
+import { loadLocalPortfolioControlTowerConfig } from "../src/notion/local-portfolio-control-tower.js";
 import { expect, test, vi } from "vitest";
 import { main } from "../src/internal/notion-maintenance/fill-empty-local-project-fields.js";
-const { update, summary, pages } = vi.hoisted(() => ({
+const { update, summary, pages, evidence } = vi.hoisted(() => ({
 	update: vi.fn(),
 	summary: vi.fn(),
 	pages: vi.fn(),
+	evidence: {
+		lastActive: "",
+		external: "",
+		sync: "",
+		sourceId: "",
+		eventId: "",
+	},
 }));
 vi.mock("../src/cli/context.js", () => ({
 	resolveRequiredNotionToken: () => "fixture",
@@ -23,7 +31,11 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 	},
 }));
 vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
-	buildProjectIntelligenceDataset: async () => ({ projects: [] }),
+	buildProjectIntelligenceDataset: async () => ({
+		projects: evidence.lastActive
+			? [{ projectName: "Project 1", lastActive: evidence.lastActive }]
+			: [],
+	}),
 }));
 vi.mock(
 	"../src/notion/local-portfolio-control-tower-live.js",
@@ -31,23 +43,43 @@ vi.mock(
 		...(await original<
 			typeof import("../src/notion/local-portfolio-control-tower-live.js")
 		>()),
-		fetchAllPages: async (_: unknown, id: string) =>
-			id === "projects" ? pages() : [],
+		fetchAllPages: async (_: unknown, id: string) => {
+			if (id === "projects") return pages();
+			const source = id === evidence.sourceId;
+			const start = source
+				? evidence.sync
+				: id === evidence.eventId
+					? evidence.external
+					: "";
+			if (!start) return [];
+			return [
+				{
+					id: (source ? "4" : "5").repeat(32),
+					url: "",
+					title: "Signal",
+					properties: {
+						"Local Project": { relation: [{ id: rows[0]!.id }] },
+						Status: { select: { name: "Active" } },
+						[source ? "Last Synced At" : "Occurred At"]: { date: { start } },
+					},
+				},
+			];
+		},
 	}),
 );
 const rows = ["1", "2", "3"].map((n) => ({
-	id: n.repeat(32),
+	id: "aaaaaaaa-aaaa-4aaa-8aaa-" + n.repeat(12),
 	title: "Project " + n,
 	url: "",
 	properties: {},
 }));
-async function run(live: boolean) {
+async function run(live: boolean, extra: string[] = []) {
 	const prior = process.exitCode;
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
 		process.exitCode = 0;
 		summary.mockClear();
-		await main(live ? ["--live"] : []);
+		await main(live ? ["--live", ...extra] : []);
 		const result = JSON.parse(log.mock.calls.at(-1)![0]);
 		expect(summary).toHaveBeenCalledExactlyOnceWith(result);
 		return { result, exit: process.exitCode };
@@ -70,6 +102,7 @@ test("partial failures are visible and later pages are still attempted", async (
 		live: true,
 		projectsNeedingUpdates: 3,
 		projectsUpdated: 1,
+		fieldCounts: { Status: 3 },
 		failureCount: 2,
 		failures: [{ title: "Project 1" }, { title: "Project 2" }],
 	});
@@ -111,4 +144,90 @@ test("dry runs, empty plans, acknowledged writes and total failure", async () =>
 		},
 	});
 	expect(update).not.toHaveBeenCalled();
+});
+
+test("backfill never substitutes the run date or local activity for missing events", async () => {
+	const config = await loadLocalPortfolioControlTowerConfig();
+	evidence.sourceId = config.phase5ExternalSignals!.sources.dataSourceId;
+	evidence.eventId = config.phase5ExternalSignals!.events.dataSourceId;
+	const fields = [
+		"Last Active",
+		"External Signal Updated",
+		"Latest External Activity",
+	];
+	async function patch(start?: string, extra: string[] = []) {
+		pages.mockReturnValue([
+			{
+				...rows[0],
+				properties: Object.fromEntries(
+					fields.map((name) => [
+						name,
+						{ type: "date", date: start ? { start } : null },
+					]),
+				),
+			},
+		]);
+		update
+			.mockReset()
+			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+		const { result } = await run(true, extra);
+		expect(result.ok).toBe(true);
+		const props = update.mock.calls[0]![0].properties;
+		expect(result.fieldCounts).toEqual(
+			Object.fromEntries(Object.keys(props).map((k) => [k, 1])),
+		);
+		return props;
+	}
+	try {
+		for (const value of ["", "invalid", "2999-01-01"]) {
+			evidence.lastActive = evidence.external = evidence.sync = value;
+			const props = await patch(undefined, ["--today", "2999-02-01"]);
+			for (const name of [...fields, "Last Meaningful Work"])
+				expect(props).not.toHaveProperty(name);
+			expect(props).toHaveProperty("Recommendation Updated");
+		}
+		evidence.lastActive = "2023-03-01";
+		evidence.external = evidence.sync = "";
+		const local = await patch(undefined, ["--today", "2023-03-02"]);
+		expect(local["Recommendation Updated"]).toEqual({
+			date: { start: "2023-03-02" },
+		});
+		expect(local["Last Active"]).toEqual({
+			date: { start: evidence.lastActive },
+		});
+		expect(JSON.stringify(local["Last Meaningful Work"])).toContain(
+			evidence.lastActive,
+		);
+		expect(local).not.toHaveProperty("Latest External Activity");
+		expect(local).not.toHaveProperty("External Signal Updated");
+		evidence.sync = "2023-02-02";
+		const synced = await patch();
+		expect(synced["External Signal Updated"]).toEqual({
+			date: { start: evidence.sync },
+		});
+		expect(synced).not.toHaveProperty("Latest External Activity");
+		// The existing summary uses event time first, and sync time only without an event.
+		evidence.external = "2023-02-01";
+		const events = await patch();
+		expect(events["Latest External Activity"]).toEqual({
+			date: { start: evidence.external },
+		});
+		expect(events["External Signal Updated"]).toEqual({
+			date: { start: evidence.external },
+		});
+		const midnight = await patch("2023-03-01T01:00:00Z");
+		expect(JSON.stringify(midnight["Last Meaningful Work"])).toContain(
+			"2023-02-28",
+		);
+		expect(await patch("2023-03-01garbage")).not.toHaveProperty(
+			"Last Meaningful Work",
+		);
+		const existing = await patch("2023-01-01");
+		for (const name of fields) expect(existing).not.toHaveProperty(name);
+		expect(JSON.stringify(existing["Last Meaningful Work"])).toContain(
+			"2023-01-01",
+		);
+	} finally {
+		evidence.lastActive = evidence.external = evidence.sync = "";
+	}
 });
