@@ -724,3 +724,57 @@ test("count results retain one source property across pages", async () => {
 		/Conflicting rollup source/,
 	);
 });
+
+test("live selection schemas retain exact option identities and reject gaps and conflicts", async () => {
+	const requestJson = vi.fn();
+	const client = Object.assign(Object.create(DirectNotionClient.prototype), {
+		http: { requestJson },
+	}) as DirectNotionClient;
+	const good = [
+		{ id: "one", name: "Active" },
+		{ id: "two", name: "Active " },
+	];
+	for (const type of ["select", "status"]) {
+		const read = async (extra: object) => {
+			requestJson.mockResolvedValueOnce({
+				id: "5".repeat(32),
+				properties: {
+					Name: { id: "title", type: "title" },
+					State: { id: "state", type, ...extra },
+				},
+			});
+			return (await client.retrieveDataSource("5".repeat(32))).properties[
+				"State"
+			];
+		};
+		for (const options of [[], good])
+			expect(
+				(
+					await read({
+						[type]: {
+							options: options.map((option) => ({ ...option, color: "green" })),
+						},
+					})
+				)?.selectionOptions,
+			).toEqual(options);
+		for (const invalid of [
+			{},
+			{ select: { options: good }, status: { options: good } },
+			...[
+				null,
+				{},
+				{ options: null },
+				{ options: [null] },
+				{ options: [{}] },
+				{ options: [good[0], { id: "one", name: "other" }] },
+				{ options: [good[0], { id: "three", name: "Active" }] },
+				{ options: [{ id: "", name: "X" }] },
+				{ options: [{ id: "X", name: " " }] },
+			].map((value) => ({ [type]: value })),
+		]) {
+			const state = await read(invalid);
+			expect(state).toMatchObject({ unsupported: true });
+			expect(state?.selectionOptions).toBeUndefined();
+		}
+	}
+});

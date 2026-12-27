@@ -214,6 +214,7 @@ export type WritablePropertyType =
 	| "files";
 
 export interface PropertySchema {
+	selectionOptions?: Array<{ id: string; name: string }>;
 	relation?: { data_source_id?: string };
 	rollup?: {
 		relation_property_id?: string;
