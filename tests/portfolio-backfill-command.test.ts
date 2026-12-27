@@ -1073,3 +1073,46 @@ test("raw Stack tokens must survive generation parsing unchanged before writing"
 		evidence.projects = [];
 	}
 });
+test("unreadable Stack in the middle fails visibly and leaves both neighboring plans intact", async () => {
+	try {
+		evidence.projects = rows.map(({ title }) => ({
+			projectName: title,
+			relativePath: title,
+			primaryTool: "codex",
+			verifiedStack: ["Rust"],
+		}));
+		for (const malformed of [{}, [null], ["bad"], [{ plain_text: {} }], null]) {
+			pages.mockReturnValue(
+				rows.map((p, i) => ({
+					...p,
+					properties: {
+						Stack: { type: "rich_text", rich_text: i === 1 ? malformed : [] },
+					},
+				})),
+			);
+			for (const live of [false, true]) {
+				update
+					.mockReset()
+					.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+				const { result, exit } = await run(live);
+				expect(exit).toBe(1);
+				expect(result).toMatchObject({
+					ok: false,
+					scannedProjects: 3,
+					projectsNeedingUpdates: 2,
+					projectsUpdated: live ? 2 : 0,
+					fieldCounts: { Stack: 2 },
+					failureCount: 1,
+					failures: [
+						{ title: rows[1]!.title, error: "Unreadable Stack rich text" },
+					],
+				});
+				expect(update.mock.calls.map(([call]) => call.pageId)).toEqual(
+					live ? [rows[0]!.id, rows[2]!.id] : [],
+				);
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});

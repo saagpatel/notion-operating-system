@@ -247,12 +247,29 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const failures: Array<{ title: string; error: string }> = [];
 
 	for (const page of pages) {
-		const live = readLiveProjectSnapshot(page);
 		const intelligence = matchProject(page);
 		if (intelligence === null || replay(page) !== intelligence) {
 			withheldTitles.push(page.title);
 			continue;
 		}
+		// The snapshot reader maps text fragments before the empty-cell
+		// check. A malformed preview must not abort the remaining batch.
+		const fragments = page.properties.Stack?.rich_text;
+		if (
+			fragments !== undefined &&
+			(!Array.isArray(fragments) ||
+				fragments.some(
+					(item) =>
+						!item ||
+						typeof item !== "object" ||
+						Array.isArray(item) ||
+						typeof item.plain_text !== "string",
+				))
+		) {
+			failures.push({ title: page.title, error: "Unreadable Stack rich text" });
+			continue;
+		}
+		const live = readLiveProjectSnapshot(page);
 		const project = toIntelligenceProjectRecord(page);
 		const summary = buildExternalSignalSummary({
 			project,
