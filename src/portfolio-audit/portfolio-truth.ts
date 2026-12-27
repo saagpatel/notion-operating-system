@@ -688,7 +688,7 @@ function parseProject(
 			purpose: text(fields.purpose),
 			criticality: text(fields.criticality),
 			notes: text(fields.notes),
-			category: text(fields.category),
+			category: exactTitle(fields.category),
 		},
 		derived: {
 			attention_state: KNOWN_ATTENTION.has(attention) ? attention : "",
@@ -697,9 +697,11 @@ function parseProject(
 				observed,
 				cutoffs,
 			),
-			stack: Array.isArray(signals.stack)
-				? signals.stack.map(text).filter(Boolean)
-				: [],
+			stack:
+				Array.isArray(signals.stack) &&
+				signals.stack.every((item) => !!text(item))
+					? signals.stack.map(text).filter(Boolean)
+					: [],
 		},
 	};
 }

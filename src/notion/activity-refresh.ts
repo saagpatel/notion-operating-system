@@ -411,6 +411,18 @@ export async function runActivityRefreshCommand(
 
 		const shouldAdvanceBuildDate =
 			completeBuildInventory &&
+			buildPages.every(
+				(row) =>
+					!relationIds(row.properties["Local Project"]).includes(page.id) ||
+					("id" in buildSchema &&
+						normalizedReferenceId(buildSchema.id) === target &&
+						verifiedColumn(
+							buildSchema.properties,
+							"Session Date",
+							row.properties["Session Date"],
+							"date",
+						)),
+			) &&
 			verifiedRanking(
 				page.id,
 				buildPages,

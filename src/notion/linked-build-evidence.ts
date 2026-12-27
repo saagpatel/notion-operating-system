@@ -14,7 +14,11 @@ import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js"
 import { compareInstants, snapshotRevision } from "./snapshot-revision.js";
 import { classification, sourceCell } from "./source-cell-evidence.js";
 import { markedPayload, propertyKey } from "./property-evidence.js";
-import { sourceDay, destinationDate } from "./portfolio-date-evidence.js";
+import {
+	verifiedColumn,
+	sourceDay,
+	destinationDate,
+} from "./portfolio-date-evidence.js";
 import { activityDate } from "../portfolio-audit/portfolio-truth.js";
 
 type Columns = Parameters<typeof destinationDate>[0];
@@ -156,8 +160,33 @@ export async function confirmBuildDate(
 		)
 	)
 		return false;
-	let witnessed = false,
-		checkedSchema = false;
+	let witnessed = false;
+	if (fallbackColumns && builds.some((row) => linked(row, project))) {
+		const original = sourceCell(fallbackColumns, "Session Date");
+		if (
+			!original ||
+			builds.some(
+				(row) =>
+					linked(row, project) &&
+					!verifiedColumn(
+						fallbackColumns,
+						"Session Date",
+						row.properties["Session Date"],
+						"date",
+					),
+			)
+		)
+			return false;
+		const schema = await api.retrieveDataSource(buildId);
+		if (
+			normalizedReferenceId(schema.id) !== normalizedReferenceId(buildId) ||
+			!isDeepStrictEqual(
+				sourceCell(schema.properties, "Session Date"),
+				original,
+			)
+		)
+			return false;
+	}
 	for (const row of builds) {
 		if (!linked(row, project)) continue;
 		const session = sourceDay(
@@ -168,21 +197,6 @@ export async function confirmBuildDate(
 		const created =
 			!session && fallbackColumns && createdFallback(row, fallbackColumns, at);
 		if ((session || created) !== day) continue;
-		if (created && !checkedSchema) {
-			checkedSchema = true;
-			const schema = await api.retrieveDataSource(buildId);
-			const original =
-				fallbackColumns && sourceCell(fallbackColumns, "Session Date");
-			if (
-				!original ||
-				normalizedReferenceId(schema.id) !== normalizedReferenceId(buildId) ||
-				!isDeepStrictEqual(
-					sourceCell(schema.properties, "Session Date"),
-					original,
-				)
-			)
-				return false;
-		}
 		const result = await unchanged(
 			api,
 			row,

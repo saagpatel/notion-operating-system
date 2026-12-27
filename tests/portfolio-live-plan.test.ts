@@ -799,6 +799,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			"late",
 			"scheduled",
 			"Session Date",
+			"old-dated",
 			"replaced",
 			"missing",
 			"different",
@@ -809,6 +810,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			data.creation = mode;
 			data.advance = mode === "advance";
 			const key = [
+				"old-dated",
 				"late",
 				"scheduled",
 				"missing",
@@ -829,8 +831,16 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 						properties: {
 							[key === "replaced" ? "Session Date" : key]: {
 								type: "date",
-								id: key === "replaced" ? "old" : "session",
-								date: mode === "scheduled" ? { start: "2099-01-01" } : null,
+								id:
+									key === "replaced" || mode === "old-dated"
+										? "old"
+										: "session",
+								date:
+									mode === "old-dated"
+										? { start: "2024-01-02" }
+										: mode === "scheduled"
+											? { start: "2099-01-01" }
+											: null,
 							},
 							"Local Project": { type: "relation", relation: [{ id }] },
 						},
