@@ -68,7 +68,7 @@ export async function buildBindings(
 			}
 		>;
 	},
-	directBuild?: { id: string; properties: Record<string, Column> },
+	directBuild?: import("../types.js").DataSourceSchemaSnapshot,
 ) {
 	const [build, event, project] = await Promise.all(
 		[
