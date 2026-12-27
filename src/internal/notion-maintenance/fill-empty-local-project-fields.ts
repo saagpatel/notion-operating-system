@@ -140,7 +140,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		throw new Error("Expected one project title");
 
 	const [
-		{ projects: intelligenceProjects, scope, lookupTruth },
+		{ projects: intelligenceProjects, scope, lookupTruth, sourcesUnchanged },
 		pages,
 		buildPages,
 		eventPages,
@@ -201,7 +201,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		live.lastActive = activityCell ?? "";
 		const buildProperties =
 			completeBuildInventory &&
-			completeRanking(page.id, buildPages, eventPages, at) &&
+			completeRanking(page.id, buildPages, eventPages, at, () => false) &&
 			destinationDate(
 				schema.properties,
 				"Last Build Session Date",
@@ -306,6 +306,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					true,
 				);
 				if (
+					!(await sourcesUnchanged()) ||
 					!stillOwnsIdentity(
 						page.id,
 						intelligence,

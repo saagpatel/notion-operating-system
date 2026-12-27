@@ -381,7 +381,13 @@ export async function runActivityRefreshCommand(
 
 		const shouldAdvanceBuildDate =
 			completeBuildInventory &&
-			completeRanking(page.id, buildPages, eventPages, at) &&
+			completeRanking(
+				page.id,
+				buildPages,
+				eventPages,
+				at,
+				(row) => !!createdFallback(row, buildSchema.properties, at),
+			) &&
 			buildEvidence.latest.date !== "" &&
 			currentLastBuildDate !== undefined &&
 			(currentLastBuildDate === null ||
@@ -421,6 +427,7 @@ export async function runActivityRefreshCommand(
 					candidate.id === page.id ? [joined[i]] : [],
 				);
 				if (
+					!(await dataset.sourcesUnchanged()) ||
 					owners.length !== 1 ||
 					owners[0]?.state !== "matched" ||
 					owners[0].row !== project

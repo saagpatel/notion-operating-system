@@ -127,6 +127,10 @@ function projectParent(value: unknown, source: string) {
 	);
 }
 
+const hydrationPreviews = new WeakMap<DataSourcePageRef, unknown>();
+export function hydrationPreview(page: DataSourcePageRef) {
+	return structuredClone(hydrationPreviews.get(page));
+}
 const pendingTitles = new WeakMap<
 	DataSourcePageRef,
 	{ kind: "inline" | "complete"; inventory: Readonly<{ size: number }> }
@@ -376,6 +380,7 @@ export async function fetchAllPages(
 					: undefined;
 				let verified: unknown;
 				let hydratedCell = false;
+				const originalTitle = title;
 
 				if (
 					options.exactProjectIdentity &&
@@ -509,8 +514,13 @@ export async function fetchAllPages(
 						NotionPageProperty
 					>,
 				});
-				if (options.exactProjectIdentity && title && hydratedCell)
+				if (options.exactProjectIdentity && title && hydratedCell) {
 					completed.set(pages.length - 1, title);
+					hydrationPreviews.set(
+						pages[pages.length - 1]!,
+						structuredClone(originalTitle),
+					);
+				}
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [
 						preview,

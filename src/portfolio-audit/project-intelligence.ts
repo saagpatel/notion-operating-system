@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readWorkbook } from "../workbooks/file-workbook.js";
 import { readPortfolioTruth } from "../portfolio-generation-reader.js";
 import {
@@ -277,6 +278,7 @@ export function joinIntelligencePages(
 
 export async function buildProjectIntelligenceDataset(): Promise<{
 	lookupTruth: TruthIndex["lookup"];
+	sourcesUnchanged: () => Promise<boolean>;
 	projects: ProjectIntelligenceRow[];
 	scope: ScopeReconciliation;
 }> {
@@ -397,6 +399,16 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 
 	return {
 		lookupTruth: sources.truth.withLocalOwners(discoveredAll),
+		sourcesUnchanged: async () => {
+			const [directories, latest] = await Promise.all([
+				discoverAllProjectDirectories(),
+				loadParsedSources(),
+			]);
+			return (
+				latest.revision === sources.revision &&
+				JSON.stringify(directories) === JSON.stringify(discoveredAll)
+			);
+		},
 		projects: projects.sort((left, right) =>
 			left.projectName.localeCompare(right.projectName),
 		),
@@ -949,6 +961,9 @@ async function loadParsedSources() {
 		loadWorkbookRows(),
 	]);
 	return {
+		revision: createHash("sha256")
+			.update(JSON.stringify([readback, workbookRows.evidence]))
+			.digest("hex"),
 		authoritative: readback.authoritative,
 		truth: indexTruthProjects(readback.payload, undefined, {
 			cutoffs: readback.authoritative
@@ -1039,6 +1054,7 @@ async function loadWorkbookRows() {
 	if (unresolved) for (const row of rows) blocked.add(row["Project Name"]);
 	const index = indexLabels(rows, (row) => row["Project Name"], blocked);
 	return {
+		evidence: [rows, [...blocked], malformed, unresolved],
 		get: index.get,
 		coverage: { ...index.coverage, rows: rows.length + malformed, malformed },
 	};

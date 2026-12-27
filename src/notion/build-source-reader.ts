@@ -57,6 +57,7 @@ export function completeRanking(
 	builds: DataSourcePageRef[],
 	events: DataSourcePageRef[],
 	at: string,
+	allowCreation: (row: DataSourcePageRef) => boolean = () => true,
 ) {
 	if (
 		!normalizedReferenceId(project) ||
@@ -76,6 +77,7 @@ export function completeRanking(
 		if (cell.date === null)
 			return (
 				name === "Session Date" &&
+				allowCreation(row) &&
 				snapshotRevision(row.createdTime) &&
 				!!activityDate(row.createdTime, undefined, [at, row.lastEditedTime])
 			);

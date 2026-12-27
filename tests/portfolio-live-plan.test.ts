@@ -3,6 +3,8 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 	update: vi.fn(),
 	data: {
 		row: {},
+		driftTitle: false,
+		changedWorkbook: false,
 		renamedTitle: false,
 		envelope: {} as Record<string, unknown>,
 		disjoint: false,
@@ -131,7 +133,16 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 	}),
 }));
 vi.mock("../src/notion/direct-notion-client.js", () => ({
+	PageIdentityReader: class {
+		retrieveFullTitle = async () =>
+			Array.from({ length: 25 }, () => ({ plain_text: "A" }));
+		retrievePageState = async (id: string) => data.pages.get(id);
+	},
 	DirectNotionClient: class {
+		retrieveFullTitle = async () =>
+			Array.from({ length: 25 }, () => ({
+				plain_text: data.driftTitle ? "B" : "A",
+			}));
 		retrieveDataSource = async () => ({
 			id: data.sourceId,
 			titlePropertyName: "Name",
@@ -145,6 +156,7 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 	buildProjectIntelligenceDataset: async () => ({
 		projects: [],
+		sourcesUnchanged: async () => !data.changedWorkbook,
 		scope: { sourceCoverage: { source: data.source } },
 	}),
 	joinIntelligencePages: (rows: unknown[]) =>
@@ -192,8 +204,8 @@ vi.mock(
 				row.lastEditedTime = "2024-02-03T01:00:00Z";
 				data.pages.set(row.id, {
 					...row,
-					archived: false,
-					inTrash: false,
+					archived: data.lifecycle === "trash" ? undefined : false,
+					inTrash: data.lifecycle === "archived" ? undefined : false,
 					parentType: "data_source_id",
 					parentDataSourceId: source,
 				});
@@ -497,16 +509,17 @@ test("live writes withhold renamed select options and disputed owners while pres
 		data.source = "generation";
 		data.doc = "AGENTS.md";
 		data.activity = "2024-02-02";
-		for (const dispute of [false, true])
+		for (const dispute of ["stable", "duplicate", "workbook"])
 			for (const command of [
 				() => main(["--live"]),
 				() => runActivityRefreshCommand({ live: true }),
 			]) {
-				data.rename = true;
+				data.changedWorkbook = dispute === "workbook";
+				data.rename = dispute !== "workbook";
 				projects
 					.mockReset()
 					.mockResolvedValueOnce([row])
-					.mockResolvedValue(dispute ? [row, other] : [row]);
+					.mockResolvedValue(dispute === "duplicate" ? [row, other] : [row]);
 				builds
 					.mockReset()
 					.mockResolvedValueOnce([
@@ -528,7 +541,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 				expect(props["Last Build Session Date"]).toEqual({
 					date: { start: "2024-01-02" },
 				});
-				if (dispute)
+				if (dispute !== "stable")
 					expect(Object.keys(props)).toEqual(["Last Build Session Date"]);
 				else
 					expect(props["Last Active"]).toEqual({
@@ -536,6 +549,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 					});
 			}
 	} finally {
+		data.changedWorkbook = false;
 		data.rename = false;
 		data.source = "legacy";
 		data.doc = "";
@@ -567,7 +581,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
 		projects.mockReset().mockResolvedValue([row]);
-		for (const key of ["Renamed", "Session Date"]) {
+		for (const key of ["Renamed", "Session Date", "replaced"]) {
 			builds
 				.mockReset()
 				.mockResolvedValueOnce([
@@ -576,16 +590,35 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 						title: "Build",
 						createdTime: "2024-01-03T12:00:00Z",
 						properties: {
-							[key]: { type: "date", id: "session", date: null },
+							[key === "replaced" ? "Session Date" : key]: {
+								type: "date",
+								id: key === "replaced" ? "old" : "session",
+								date: null,
+							},
 							"Local Project": { type: "relation", relation: [{ id }] },
 						},
 					},
+					...(key === "replaced"
+						? [
+								{
+									id: "88888888-8888-4888-8888-888888888888",
+									properties: {
+										"Session Date": {
+											id: "session",
+											type: "date",
+											date: { start: "2024-01-01" },
+										},
+										"Local Project": { type: "relation", relation: [{ id }] },
+									},
+								},
+							]
+						: []),
 				])
 				.mockResolvedValue([]);
 			update.mockClear();
 			await runActivityRefreshCommand({ live: true });
 			const patch = update.mock.calls[0]?.[0].properties;
-			expect(patch["Build Sessions"]).toEqual({ relation: [{ id: session }] });
+			expect(patch["Build Sessions"].relation).toContainEqual({ id: session });
 			expect(patch["Last Build Session Date"]).toEqual(
 				key === "Session Date" ? { date: { start: "2024-01-03" } } : undefined,
 			);
@@ -1023,6 +1056,78 @@ test("incomplete workflow evidence blocks an older date in both commands without
 	} finally {
 		data.lifecycle = "both";
 		data.real = false;
+		log.mockRestore();
+	}
+});
+test("hydrated destinations recheck the full title before writing", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const id = "11111111-1111-4111-8111-111111111111",
+		other = "33333333-3333-4333-8333-333333333333";
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		data.real = true;
+		for (const refresh of [true, false])
+			for (const drift of [false, true]) {
+				data.driftTitle = drift;
+				projects.mockReset().mockImplementation(async () =>
+					[id, other].map((key, i) => ({
+						id: key,
+						title: i ? "B" : "A".repeat(25),
+						url: "",
+						properties: {
+							Name: {
+								type: "title",
+								id: "title",
+								title: Array.from({ length: i ? 1 : 25 }, () => ({
+									plain_text: i ? "B" : "A",
+								})),
+							},
+							"Last Build Session Date": {
+								type: "date",
+								id: "when",
+								date: null,
+							},
+						},
+					})),
+				);
+				builds
+					.mockReset()
+					.mockResolvedValueOnce([
+						{
+							id: "22222222-2222-4222-8222-222222222222",
+							properties: {
+								"Session Date": {
+									type: "date",
+									id: "session",
+									date: { start: "2024-01-01" },
+								},
+								"Local Project": {
+									type: "relation",
+									relation: [{ id }, { id: other }],
+								},
+							},
+						},
+					])
+					.mockResolvedValue([]);
+				update.mockClear();
+				const run = refresh
+					? runActivityRefreshCommand({ live: true })
+					: main(["--live"]);
+				if (drift)
+					await run.catch((e: Error) =>
+						expect(e.message).toMatch(/changed|fail/i),
+					);
+				else await run;
+				expect(update.mock.calls.map(([arg]) => arg.pageId)).toEqual(
+					drift ? (refresh ? [] : [other]) : [id, other],
+				);
+			}
+	} finally {
+		data.real = false;
+		data.driftTitle = false;
 		log.mockRestore();
 	}
 });
