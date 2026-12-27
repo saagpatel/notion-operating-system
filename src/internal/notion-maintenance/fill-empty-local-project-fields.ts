@@ -818,7 +818,7 @@ function readLiveProjectSnapshot(page: DataSourcePageRef): LiveProjectSnapshot {
 			textValue(page.properties.Summary),
 		nextMove: textValue(page.properties["Next Move"]),
 		biggestBlocker: textValue(page.properties["Biggest Blocker"]),
-		lastActive: page.properties["Last Active"]?.date?.start?.slice(0, 10) ?? "",
+		lastActive: page.properties["Last Active"]?.date?.start ?? "",
 		stack: textValue(page.properties.Stack),
 		projectShape: (page.properties["Project Shape"]?.multi_select ?? [])
 			.map((entry) => entry.name ?? "")

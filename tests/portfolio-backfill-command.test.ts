@@ -46,13 +46,13 @@ const rows = ["1", "2", "3"].map((n) => ({
 	url: "",
 	properties: {},
 }));
-async function run(live: boolean) {
+async function run(live: boolean, extra: string[] = []) {
 	const prior = process.exitCode;
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
 		process.exitCode = 0;
 		summary.mockClear();
-		await main(live ? ["--live"] : []);
+		await main(live ? ["--live", ...extra] : []);
 		const result = JSON.parse(log.mock.calls.at(-1)![0]);
 		expect(summary).toHaveBeenCalledExactlyOnceWith(result);
 		return { result, exit: process.exitCode };
@@ -144,7 +144,7 @@ test("backfill never substitutes the run date or local activity for missing even
 		"External Signal Updated",
 		"Latest External Activity",
 	];
-	async function patch(start?: string) {
+	async function patch(start?: string, extra: string[] = []) {
 		pages.mockReturnValue([
 			{
 				...rows[0],
@@ -159,7 +159,7 @@ test("backfill never substitutes the run date or local activity for missing even
 		update
 			.mockReset()
 			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
-		const { result } = await run(true);
+		const { result } = await run(true, extra);
 		expect(result.ok).toBe(true);
 		const props = update.mock.calls[0]![0].properties;
 		expect(result.fieldCounts).toEqual(
@@ -170,7 +170,7 @@ test("backfill never substitutes the run date or local activity for missing even
 	try {
 		for (const value of ["", "invalid", "2999-01-01"]) {
 			evidence.lastActive = evidence.external = evidence.sync = value;
-			const props = await patch();
+			const props = await patch(undefined, ["--today", "2999-02-01"]);
 			for (const name of [...fields, "Last Meaningful Work"])
 				expect(props).not.toHaveProperty(name);
 			expect(props).toHaveProperty("Recommendation Updated");
@@ -195,6 +195,13 @@ test("backfill never substitutes the run date or local activity for missing even
 		expect(events["External Signal Updated"]).toEqual({
 			date: { start: evidence.sync },
 		});
+		const midnight = await patch("2023-03-01T01:00:00Z");
+		expect(JSON.stringify(midnight["Last Meaningful Work"])).toContain(
+			"2023-02-28",
+		);
+		expect(await patch("2023-03-01garbage")).not.toHaveProperty(
+			"Last Meaningful Work",
+		);
 		const existing = await patch("2023-01-01");
 		for (const name of fields) expect(existing).not.toHaveProperty(name);
 		expect(JSON.stringify(existing["Last Meaningful Work"])).toContain(
