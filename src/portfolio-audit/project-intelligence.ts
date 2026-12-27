@@ -1,4 +1,4 @@
-import { uniqueLabels } from "./unique-labels.js";
+import { uniqueLabels, projectLabel } from "./unique-labels.js";
 import { readWorkbook } from "../workbooks/file-workbook.js";
 import { execFileSync } from "node:child_process";
 import { type Dirent, type Stats, statSync } from "node:fs";
@@ -1196,19 +1196,20 @@ export function parseRegistry(registryText: string) {
 
 	// A qualified label can only authorize its exact name and path.
 	const exact = uniqueLabels(entries, (row) => row.label);
+	const qualifier = / \[.*\]$/;
 	const aliases = uniqueLabels(entries, (row) =>
-		normalizeKey(row.label.replace(/ \[.*\]$/, "")),
+		projectLabel(row.label.replace(qualifier, "")),
 	);
 	type Project = Pick<InventoryProject, "projectName" | "relativePath">;
 	return (inventory: Project[]) => {
-		const owners = uniqueLabels(inventory, (p) => normalizeKey(p.projectName));
+		const owners = uniqueLabels(inventory, (p) => projectLabel(p.projectName));
 		return (project: Project): RegistryEntry | undefined => {
 			const qualified = project.projectName + " [" + project.relativePath + "]";
 			if (exact.has(qualified)) return exact.get(qualified) ?? undefined;
-			const key = normalizeKey(project.projectName);
+			const key = projectLabel(project.projectName);
 			if (!owners.get(key)) return;
 			const entry = aliases.get(key);
-			if (entry && !entry.label.includes("[")) return entry;
+			if (entry && !qualifier.test(entry.label)) return entry;
 		};
 	};
 }

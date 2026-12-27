@@ -11,11 +11,19 @@ export function uniqueLabels<T>(rows: T[], label: (row: T) => string) {
 	return index;
 }
 
+export function projectLabel(value: string) {
+	return value
+		.normalize("NFC")
+		.toLowerCase()
+		.replace(/&/g, "and")
+		.replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+}
+
 export function matchProjectLabels<
 	T extends { projectName: string; relativePath: string },
 	P extends { title: string; id: string },
 >(projects: T[], pages: P[], pathOf: (page: P) => string) {
-	const key = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "");
+	const key = projectLabel;
 	const sources = uniqueLabels(projects, (p) => key(p.projectName));
 	const destinations = uniqueLabels(pages, (p) => key(p.title));
 	const id = (page: P) => normalizedReferenceId(page.id) ?? "";

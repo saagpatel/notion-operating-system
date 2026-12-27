@@ -362,3 +362,34 @@ test("exact path survives repeat backfill and competing ID or path claims block 
 		evidence.projects = [];
 	}
 });
+
+test("ampersands and non-Latin qualifiers cannot redirect registry writes", async () => {
+	try {
+		evidence.projects = [
+			{
+				projectName: "R and D",
+				relativePath: "Research",
+				primaryTool: "codex",
+			},
+			{ projectName: "RD", relativePath: "Other", primaryTool: "claude-code" },
+			{ projectName: "Alpha", relativePath: "Alpha", primaryTool: "gpt" },
+		];
+		pages.mockReturnValue([
+			{ ...rows[0], title: "R&D" },
+			{ ...rows[1], title: "Alpha (東京)" },
+		]);
+		update
+			.mockReset()
+			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+		expect((await run(true)).result.ok).toBe(true);
+		const [research, qualified] = update.mock.calls.map(
+			([call]) => call.properties,
+		);
+		expect(research["Local Path"].rich_text[0].text.content).toBe("Research");
+		expect(research["Primary Tool"].select.name).toBe("codex");
+		expect(qualified).not.toHaveProperty("Local Path");
+		expect(qualified).not.toHaveProperty("Primary Tool");
+	} finally {
+		evidence.projects = [];
+	}
+});

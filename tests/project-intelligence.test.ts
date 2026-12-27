@@ -105,3 +105,35 @@ test("backfill preserves qualifiers and rejects disputed owners", () => {
 		)(page),
 	).toBeNull();
 });
+
+test("registry keeps literal brackets, Unicode qualifiers and ampersand words", () => {
+	const inventory = [
+		"Tool[v2]",
+		"R&D",
+		"RD",
+		"Alpha (東京)",
+		"Alpha",
+		"Café",
+	].map((projectName) => ({ projectName, relativePath: projectName }));
+	const resolve = parseRegistry(
+		[
+			"| Project | Status | Tool |",
+			"|---|---|---|",
+			...["Tool[v2]", "R and D", "RD", "Alpha", "Cafe\u0301"].map(
+				(label, i) => "| " + label + " | active | t" + i + " |",
+			),
+		].join("\n"),
+	)(inventory);
+	expect(inventory.map((p) => resolve(p)?.tool)).toEqual([
+		"t0",
+		"t1",
+		"t2",
+		undefined,
+		"t3",
+		"t4",
+	]);
+	const stale = parseRegistry(
+		"| Project | Status | Tool |\n|---|---|---|\n| Tool[v2] [old/path] | active | bad |",
+	)(inventory);
+	expect(stale(inventory[0]!)).toBeUndefined();
+});
