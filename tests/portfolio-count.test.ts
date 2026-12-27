@@ -734,6 +734,20 @@ test("live selection schemas retain exact option identities and reject gaps and 
 		{ id: "one", name: "Active" },
 		{ id: "two", name: "Active " },
 	];
+	for (const properties of [
+		null,
+		42,
+		"schema",
+		[
+			{ id: "title", type: "title" },
+			{ id: "state", type: "select", select: { options: good } },
+		],
+	]) {
+		requestJson.mockResolvedValueOnce({ id: "5".repeat(32), properties });
+		await expect(client.retrieveDataSource("5".repeat(32))).rejects.toThrow(
+			"Invalid schema properties",
+		);
+	}
 	let nested: unknown = null;
 	for (let i = 0; i < 20000; i++) nested = { child: nested };
 	for (const [left, right] of [
@@ -876,6 +890,7 @@ test("live selection schemas retain exact option identities and reject gaps and 
 			expect(
 				(
 					await read({
+						object: "property",
 						description: null,
 						name: "State",
 						[type]: {
@@ -959,6 +974,7 @@ test("live selection schemas retain exact option identities and reject gaps and 
 		}
 		for (const invalid of [
 			{ name: "Priority", [type]: { options: good } },
+			{ object: "page", [type]: { options: good } },
 			{ description: 42, [type]: { options: good } },
 			{ [type]: { options: [good[0], { id: "two", name: "ACTIVE" }] } },
 			{ id: "%20", [type]: { options: good } },

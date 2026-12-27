@@ -288,6 +288,12 @@ export class DirectNotionClient implements NotionApi {
 
 		if (incompleteEnvelope(response))
 			throw new Error("Incomplete data source schema");
+		if (
+			!response.properties ||
+			typeof response.properties !== "object" ||
+			Array.isArray(response.properties)
+		)
+			throw new Error("Invalid schema properties");
 		const seen = new Set<string>(),
 			shared = new Set<string>();
 		const descriptors = Object.entries(response.properties).map(
@@ -652,20 +658,6 @@ function selectionMetadata(
 		typeof property.id !== "string"
 	)
 		return { unsupported: true };
-	if (
-		Object.keys(property).some(
-			(key) =>
-				![
-					"id",
-					"name",
-					"description",
-					"type",
-					"request_status",
-					property.type,
-				].includes(key),
-		)
-	)
-		return { unsupported: true };
 	const descriptor = property[property.type];
 
 	const options = descriptor?.options;
@@ -754,6 +746,7 @@ function mapPropertySchema(
 	// A descriptor cannot redirect another key or assert a different selection type.
 	const selection = selectionMetadata(name, property);
 	const conflicting =
+		("object" in property && property.object !== "property") ||
 		(key ? shared.has(key) : property.id !== undefined) ||
 		"unsupported" in selection ||
 		(property.name !== undefined && property.name !== name) ||
