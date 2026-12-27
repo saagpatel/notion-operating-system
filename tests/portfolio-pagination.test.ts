@@ -2189,3 +2189,22 @@ test("confirmation checks both hydrated content and visible preview", async () =
 	});
 	await expect(confirm()).rejects.toThrow(DestinationConflict);
 });
+test("marked schema cannot prove absent project selectors", async () => {
+	const request = vi.fn();
+	for (const status of [
+		{ incomplete: true },
+		{ unsupported: true },
+		{ request_status: { type: "incomplete" } },
+	]) {
+		const schema = { ...projectSchema, ...status };
+		await expect(
+			fetchAllPages(
+				{ request } as unknown as Parameters<typeof fetchAllPages>[0],
+				projectSchema.id,
+				"Name",
+				{ exactProjectIdentity: true, projectSchema: schema },
+			),
+		).rejects.toThrow(/schema/);
+	}
+	expect(request).not.toHaveBeenCalled();
+});

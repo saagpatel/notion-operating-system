@@ -180,6 +180,7 @@ export async function fetchAllPages(
 	if (
 		options.exactProjectIdentity &&
 		(!schema ||
+			incompleteEnvelope(schema) ||
 			!singleTitle(schema.properties, titlePropertyName) ||
 			normalizeNotionId(schema.id) !== normalizeNotionId(dataSourceId) ||
 			schema.properties?.[titlePropertyName]?.type !== "title" ||
