@@ -191,3 +191,41 @@ test("structured stacks follow exact owners across namesakes and never cross pat
 		]);
 	}
 });
+test("dataset preserves generation Stack separately from contradictory workbook text", async () => {
+	const { createWorkbook, writeWorkbookFile } =
+		await import("../src/workbooks/file-workbook.js");
+	const { writeFile } = await import("node:fs/promises");
+	const workspace = await mkdtemp(join(tmpdir(), "stack-dataset-"));
+	try {
+		vi.stubEnv("PROJECTS_ROOT", workspace);
+		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", join(workspace, ".published"));
+		await mkdir(join(workspace, "Alpha"));
+		await writeFile(join(workspace, "PORTFOLIO-AUDIT-REPORT.md"), "");
+		const workbook = createWorkbook();
+		const sheet = workbook.addWorksheet("Projects");
+		sheet.addRow(["Project Name", "Stack"]);
+		sheet.addRow(["Alpha", "Legacy"]);
+		await writeWorkbookFile(
+			workbook,
+			join(workspace, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+		);
+		read.mockResolvedValue(
+			generation([
+				{ ...row("Alpha", "Alpha"), derived: { stack: ["Swift", "Rust"] } },
+			]),
+		);
+		vi.resetModules();
+		const { buildProjectIntelligenceDataset } =
+			await import("../src/portfolio-audit/project-intelligence.js");
+		const { projects } = await buildProjectIntelligenceDataset();
+		expect(projects).toHaveLength(1);
+		expect(projects[0]).toMatchObject({
+			stack: "Legacy",
+			verifiedStack: ["Swift", "Rust"],
+		});
+	} finally {
+		vi.unstubAllEnvs();
+		vi.resetModules();
+		await rm(workspace, { recursive: true, force: true });
+	}
+});
