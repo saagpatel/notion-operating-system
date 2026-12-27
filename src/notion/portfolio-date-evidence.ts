@@ -1,5 +1,6 @@
 import { activeSource } from "./build-source-list.js";
 import {
+	ambiguousInventoryId,
 	sameTitleEvidence,
 	hydrationPreview,
 	projectParent,
@@ -130,6 +131,7 @@ export async function confirmPage(
 		const id = propertyKey(columns[name]?.id);
 		return (
 			!!id &&
+			!ambiguousInventoryId(page, id) &&
 			[columns, page.properties, now.properties].every((properties) =>
 				Object.entries(properties).every(
 					([other, value]) =>

@@ -2208,3 +2208,66 @@ test("marked schema cannot prove absent project selectors", async () => {
 	}
 	expect(request).not.toHaveBeenCalled();
 });
+test("normalizing a partial selector never clears an ambiguous date ID", async () => {
+	const { fetchProjectInventory } =
+		await import("../src/notion/local-portfolio-control-tower-live.js");
+	const { confirmPage, DestinationConflict } =
+		await import("../src/notion/portfolio-date-evidence.js");
+	const id = "1".repeat(32),
+		lastEditedTime = "2026-01-01T00:00:00Z",
+		field = "Last Build Session Date";
+	const properties = {
+		Name: { id: "title", type: "title", title: [{ plain_text: "Alpha" }] },
+		[field]: { type: "date", id: "date", date: null },
+		"Project Key": { type: "rich_text", id: "key", rich_text: [] },
+	};
+	const schema = { ...projectSchema, properties };
+	for (const alias of ["date", "%64ate", "unrelated"]) {
+		const page = {
+			id,
+			parent: { data_source_id: projectSchema.id },
+			archived: false,
+			last_edited_time: lastEditedTime,
+			properties: {
+				...properties,
+				"Project Key": { ...properties["Project Key"], id: alias },
+			},
+		};
+		const client = Object.create(
+			DirectNotionClient.prototype,
+		) as DirectNotionClient;
+		Object.assign(client, {
+			queryDataSourcePages: async () => ({
+				results: [page],
+				has_more: false,
+				next_cursor: null,
+			}),
+			retrievePageState: async () => ({
+				id,
+				title: "Alpha",
+				properties,
+				parentType: "data_source_id",
+				parentDataSourceId: projectSchema.id,
+				archived: false,
+				lastEditedTime,
+			}),
+		});
+		const [row] = await fetchProjectInventory(
+			client,
+			projectSchema.id,
+			"Name",
+			schema,
+			true,
+		);
+		expect(row?.properties["Project Key"]?.type).toBe("missing");
+		const result = confirmPage(
+			client,
+			row!,
+			projectSchema.id,
+			[field],
+			properties,
+		);
+		if (alias === "unrelated") await expect(result).resolves.toBeUndefined();
+		else await expect(result).rejects.toThrow(DestinationConflict);
+	}
+});
