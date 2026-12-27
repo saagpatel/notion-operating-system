@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { snapshotRevision } from "./snapshot-revision.js";
-import { normalizedReferenceId } from "./identity-fragment.js";
+import { normalizedReferenceId, validReference } from "./identity-fragment.js";
 import type { DirectNotionClient } from "./direct-notion-client.js";
 import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js";
 import { activityDate } from "../portfolio-audit/portfolio-truth.js";
@@ -72,7 +72,10 @@ export async function confirmPage(
 		Object.keys(properties).filter(
 			(k) => (properties[k] as { type?: unknown } | null)?.type === "title",
 		);
-	const selectors = [...titles(page.properties), ...titles(now.properties)];
+	const selectors = titles(page.properties);
+	const refreshed = titles(now.properties);
+	const key = selectors[0];
+	const title = key ? page.properties[key] : undefined;
 	const required = [
 		...fields,
 		...(fields.includes("Last Meaningful Work") ? ["Last Active"] : []),
@@ -91,6 +94,21 @@ export async function confirmPage(
 		);
 	};
 	if (
+		selectors.length !== 1 ||
+		refreshed.length !== 1 ||
+		!key ||
+		refreshed[0] !== key ||
+		!title ||
+		markedPayload(title) ||
+		(title.has_more !== undefined && title.has_more !== false) ||
+		!Array.isArray(title.title) ||
+		!title.title.length ||
+		title.title.length >= 25 ||
+		title.title.some((fragment) => !validReference(fragment)) ||
+		!page.title.trim() ||
+		title.title.map((fragment) => fragment.plain_text).join("") !==
+			page.title ||
+		now.title !== page.title ||
 		!fields.length ||
 		required.some(
 			(name) =>

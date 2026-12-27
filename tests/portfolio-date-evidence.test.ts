@@ -68,6 +68,29 @@ test("checks target presence, ownership, revision and description dependencies s
 	}
 	await expect(check(page, now)).resolves.toBeUndefined();
 	await expect(
+		check({ ...page, properties: props }, { ...now, properties: props }),
+	).rejects.toThrow(/changed/);
+	for (const delta of [
+		{ parentDataSourceId: id },
+		{ parentType: "page_id" },
+		{ inTrash: true },
+		{ archived: true },
+		{ title: "Beta" },
+	])
+		await expect(check(page, { ...now, ...delta })).rejects.toThrow(/changed/);
+	for (const bad of [
+		{ ...title, title: [] },
+		{ ...title, has_more: true },
+		{ ...title, unsupported: true },
+		{ ...title, title: [{ plain_text: "Other" }] },
+	]) {
+		const properties = { ...props, Name: bad };
+		await expect(
+			check({ ...page, properties }, { ...now, properties }),
+		).rejects.toThrow(/changed/);
+	}
+
+	await expect(
 		check(page, { ...now, lastEditedTime: "2024-02-03T01:00:01Z" }),
 	).rejects.toThrow(/changed/);
 	await expect(check({ ...page, properties: props }, now)).rejects.toThrow(
