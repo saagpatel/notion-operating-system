@@ -549,3 +549,33 @@ test("preflight proposed paths against other legacy owners before any write", as
 		evidence.projects = [];
 	}
 });
+test("all legacy owners trim before punctuation, including unselected sources", async () => {
+	const page = {
+		...rows[0]!,
+		title: "Dotted",
+		properties: {
+			"Local Path": { rich_text: [{ plain_text: "Group/Atlas." }] },
+		},
+	};
+	try {
+		for (const path of ["Group/Atlas ", " Group/Atlas", "Group/Atlas.  "]) {
+			const sources = [
+				{ projectName: "Earlier", relativePath: path, primaryTool: "codex" },
+				{
+					projectName: "Dotted",
+					relativePath: "Group/Atlas.",
+					primaryTool: "gpt",
+				},
+			];
+			for (const order of [sources, [...sources].reverse()]) {
+				evidence.projects = order;
+				pages.mockReturnValue([page]);
+				update.mockReset();
+				expect((await run(true)).result.withheldTitles).toEqual(["Dotted"]);
+				expect(update).not.toHaveBeenCalled();
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});

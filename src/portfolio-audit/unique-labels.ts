@@ -48,7 +48,11 @@ export function matchProjectLabels<
 	const inventory = uniqueLabels(projects, (p) => projectPath(p.relativePath));
 	// Previous backfill formatted paths as sentences. A rendered path
 	// can corroborate its unique title owner, never select one.
-	const legacy = (path: string) => (/[.!?]$/.test(path) ? path : path + ".");
+	const legacy = (value: string) => {
+		const trimmed = value.trim();
+		if (!trimmed) return "";
+		return /[.!?]$/.test(trimmed) ? trimmed : trimmed + ".";
+	};
 	const prior = uniqueLabels(projects, (p) => legacy(p.relativePath));
 	return (page: P) => {
 		const name = key(page.title);
