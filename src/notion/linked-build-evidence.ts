@@ -354,6 +354,8 @@ export async function confirmLatest(
 		policy.observeSessions?.(structuredClone(sessionResult.value));
 	if (runResult.status === "fulfilled")
 		policy.observeEvents?.(structuredClone(runResult.value));
+	if (sessionResult.status === "rejected") args[10]?.sessions.invalidate();
+	if (runResult.status === "rejected") args[10]?.events.invalidate();
 	if (sessionResult.status === "rejected") throw sessionResult.reason;
 	const sessions = sessionResult.value;
 

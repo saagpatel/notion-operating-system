@@ -340,8 +340,10 @@ export async function runActivityRefreshCommand(
 		oversizedBuildRelations = 0;
 	const sampleChanges: ActivityRefreshProjectChange[] = [];
 
-	const sessionsSeen = rankingObservations(buildPages, "session"),
-		eventsSeen = rankingObservations(eventPages, "event");
+	let selectorConflict = false;
+	const parents = new Map<string, string>();
+	const sessionsSeen = rankingObservations(buildPages, "session", parents),
+		eventsSeen = rankingObservations(eventPages, "event", parents);
 	const observedPages = inventoryConflicts(projectPages, matches, (fresh) =>
 		joinIntelligencePages(fresh, dataset.projects, dataset.lookupTruth),
 	);
@@ -524,6 +526,7 @@ export async function runActivityRefreshCommand(
 						sourceReadFailures.push(page.id);
 						return false;
 					})) ||
+					selectorConflict ||
 					observedPages.disputed.has(page.id) ||
 					owners.length !== 1 ||
 					owners[0]?.state !== "matched" ||
@@ -605,6 +608,7 @@ export async function runActivityRefreshCommand(
 					sessionsSeen.observe(latestSessions);
 					linksAt = new Date().toISOString();
 				} catch {
+					sessionsSeen.invalidate();
 					buildReadFailures.push(page.id);
 				}
 			}
@@ -711,6 +715,9 @@ export async function runActivityRefreshCommand(
 					config.database.dataSourceId,
 					Object.keys(updates),
 					currentSchema.properties,
+					() => {
+						selectorConflict = true;
+					},
 				);
 			} catch (error) {
 				if (

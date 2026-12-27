@@ -110,6 +110,14 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 					const source = path.split("/")[1]!;
 					const repeat = cache.has(source);
 					if (
+						data.mismatch === "paged" &&
+						source !== data.buildId &&
+						eventReads === 1
+					) {
+						eventReads++;
+						throw new Error("second event page failed");
+					}
+					if (
 						!repeat &&
 						data.initial === (source === data.buildId ? "sessions" : "events")
 					)
@@ -143,7 +151,7 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 					)
 						throw new Error("first session failure");
 					if (
-						["otherWinner", "otherFailure"].includes(data.mismatch) &&
+						["otherWinner", "otherFailure", "paged"].includes(data.mismatch) &&
 						repeat &&
 						source !== data.buildId &&
 						++eventReads === 1
@@ -188,7 +196,7 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 							},
 						});
 					if (
-						["otherWinner", "otherFailure"].includes(data.mismatch) &&
+						["otherWinner", "otherFailure", "paged"].includes(data.mismatch) &&
 						source !== data.buildId &&
 						repeat
 					)
@@ -284,6 +292,11 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 							parent: { type: "data_source_id", data_source_id: source },
 						})),
 						...data.envelope,
+						...(data.mismatch === "paged" &&
+						source !== data.buildId &&
+						eventReads === 1
+							? { has_more: true, next_cursor: "page2" }
+							: {}),
 						...(repeat && data.truncate && source === data.buildId
 							? { has_more: true, next_cursor: null }
 							: {}),
@@ -1535,6 +1548,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 				"oneway",
 				"excluded",
 				"newExcluded",
+				"sameParent",
 				"wrongEvent",
 				"incomplete",
 			])
@@ -1568,7 +1582,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 							])
 							.mockResolvedValueOnce([
 								{
-									id: eid,
+									id: mismatch === "sameParent" ? sid : eid,
 									properties: {
 										"Local Project":
 											mismatch === "excluded"
@@ -1623,6 +1637,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 								"conflictingReaders",
 								"disputed",
 								"oneway",
+								"sameParent",
 							].includes(mismatch)
 								? undefined
 								: { relation: [{ id: sid }] },
@@ -2287,11 +2302,17 @@ test("earlier confirmations retain later project conflicts and undated sessions 
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
 		for (const refresh of [true, false])
-			for (const other of [false, true, "failure"]) {
+			for (const other of [false, true, "failure", "paged"]) {
 				data.history = [];
 				const previous = process.exitCode;
 				data.mismatch =
-					other === "failure" ? "otherFailure" : other ? "otherWinner" : "";
+					other === "paged"
+						? "paged"
+						: other === "failure"
+							? "otherFailure"
+							: other
+								? "otherWinner"
+								: "";
 				const ids = other ? [a, b] : [a];
 				projects.mockReset().mockResolvedValue(
 					ids.map((id) => ({
@@ -2345,7 +2366,7 @@ test("earlier confirmations retain later project conflicts and undated sessions 
 				process.exitCode = previous;
 				if (other)
 					expect(data.history.map((ids) => ids.length)).toEqual([3, 2]);
-				if (other === "failure") {
+				if (other === "paged" || other === "failure") {
 					expect(update).not.toHaveBeenCalled();
 					continue;
 				}

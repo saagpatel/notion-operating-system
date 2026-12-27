@@ -264,8 +264,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const plans: FieldPlan[] = [];
 	const failures: Array<{ title: string; error: string }> = [];
 
-	const sessionsSeen = rankingObservations(buildPages, "session"),
-		eventsSeen = rankingObservations(eventPages, "event");
+	let selectorConflict = false;
+	const parents = new Map<string, string>();
+	const sessionsSeen = rankingObservations(buildPages, "session", parents),
+		eventsSeen = rankingObservations(eventPages, "event", parents);
 	const observedPages = inventoryConflicts(pages, matches, (fresh) =>
 		joinIntelligencePages(fresh, intelligenceProjects, lookupTruth),
 	);
@@ -415,6 +417,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 						sourceReadFailures.push(page.id);
 						return false;
 					})) ||
+					selectorConflict ||
 					observedPages.disputed.has(page.id) ||
 					!stillOwnsIdentity(
 						page.id,
@@ -505,6 +508,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				source,
 				plan.updatedFields,
 				current.properties,
+				() => {
+					selectorConflict = true;
+				},
 			);
 			await api.updatePageProperties({
 				pageId: page.id,

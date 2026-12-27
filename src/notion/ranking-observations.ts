@@ -8,6 +8,7 @@ import { normalizedReferenceId } from "./identity-fragment.js";
 export function rankingObservations(
 	initial: DataSourcePageRef[],
 	kind: "session" | "event",
+	parents = new Map<string, string>(),
 ) {
 	function collect(rows: DataSourcePageRef[]) {
 		if (!completeBuildLinks(rows)) return;
@@ -17,6 +18,9 @@ export function rankingObservations(
 			const id = normalizedReferenceId(row.id);
 			if (!id || ids.has(id)) return;
 			ids.add(id);
+			const prior = parents.get(id);
+			if (prior && prior !== kind) parents.set(id, "conflict");
+			else parents.set(id, kind);
 			const relation = row.properties["Local Project"]!;
 			const observed = structuredClone({
 				revision: row.lastEditedTime,
@@ -69,6 +73,9 @@ export function rankingObservations(
 		}
 	}
 	return {
+		invalidate() {
+			invalid = true;
+		},
 		witness(
 			row: DataSourcePageRef,
 			current:
@@ -113,7 +120,13 @@ export function rankingObservations(
 		},
 		membershipConflict(project: string, dual = true) {
 			const id = normalizedReferenceId(project);
-			return invalid || !id || membership.has(id) || (dual && gained.has(id));
+			return (
+				invalid ||
+				!id ||
+				[...parents.values()].includes("conflict") ||
+				membership.has(id) ||
+				(dual && gained.has(id))
+			);
 		},
 		observe(rows: DataSourcePageRef[]) {
 			if (invalid || !original) return;
@@ -135,7 +148,12 @@ export function rankingObservations(
 		},
 		conflicts(project: string) {
 			const owner = normalizedReferenceId(project);
-			return invalid || !owner || disputed.has(owner);
+			return (
+				invalid ||
+				[...parents.values()].includes("conflict") ||
+				!owner ||
+				disputed.has(owner)
+			);
 		},
 	};
 }

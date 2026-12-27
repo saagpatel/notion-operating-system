@@ -90,6 +90,7 @@ export async function confirmPage(
 	source: string,
 	fields: string[],
 	columns: Columns,
+	onDispute?: () => void,
 ) {
 	const titles = (properties: Record<string, unknown>) =>
 		Object.keys(properties).filter(
@@ -106,6 +107,17 @@ export async function confirmPage(
 			? await api.retrieveFullTitle(page.id, title.id)
 			: undefined;
 	const now = await api.retrievePageState(page.id);
+	if (
+		!now?.properties ||
+		["Local Path", "Project Key"].some(
+			(name) => !isDeepStrictEqual(page.properties[name], now.properties[name]),
+		) ||
+		!isDeepStrictEqual(selectors, titles(now.properties)) ||
+		!key ||
+		!sameTitleEvidence(hydrated ? preview : title, now.properties[key]) ||
+		(hydrated && !sameTitleEvidence(title, { ...title, title: full }))
+	)
+		onDispute?.();
 	if (incompleteEnvelope(now))
 		throw new DestinationConflict("Incomplete destination");
 	const refreshed = titles(now.properties);
