@@ -382,6 +382,11 @@ function buildFieldPlan(
 ): FieldPlan | null {
 	const properties: Record<string, unknown> = {};
 	const updatedFields: string[] = [];
+	const observed = today < TODAY ? today : TODAY;
+	const lastActive = activityDate(intelligence?.lastActive, observed) ?? "";
+	const anchor = live.lastActive
+		? activityDate(live.lastActive, observed)
+		: lastActive;
 
 	fillRichText(
 		properties,
@@ -440,7 +445,7 @@ function buildFieldPlan(
 		updatedFields,
 		"Last Meaningful Work",
 		live.lastMeaningfulWork,
-		deriveLastMeaningfulWork(live, intelligence, today),
+		anchor ? deriveLastMeaningfulWork(live, intelligence, anchor) : "",
 	);
 	fillRichText(
 		properties,
@@ -736,7 +741,7 @@ function buildFieldPlan(
 		updatedFields,
 		"Last Active",
 		live.lastActive,
-		intelligence?.lastActive || today,
+		lastActive,
 	);
 	fillDate(
 		properties,
@@ -750,14 +755,14 @@ function buildFieldPlan(
 		updatedFields,
 		"External Signal Updated",
 		live.externalSignalUpdated,
-		summary.externalSignalUpdated || today,
+		activityDate(summary.externalSignalUpdated, observed) ?? "",
 	);
 	fillDate(
 		properties,
 		updatedFields,
 		"Latest External Activity",
 		live.latestExternalActivity,
-		summary.latestExternalActivity || intelligence?.lastActive || today,
+		activityDate(summary.latestExternalActivity, observed) ?? "",
 	);
 	Object.assign(properties, buildProperties);
 	updatedFields.push(...Object.keys(buildProperties));
@@ -1013,9 +1018,8 @@ function derivePrimaryUser(
 function deriveLastMeaningfulWork(
 	live: LiveProjectSnapshot,
 	intelligence: ProjectIntelligenceRow | undefined,
-	today: string,
+	anchor: string,
 ): string {
-	const anchor = live.lastActive || intelligence?.lastActive || today;
 	const state = (
 		live.currentState ||
 		intelligence?.currentState ||
