@@ -43,6 +43,7 @@ async function unchanged(
 	source: string,
 	fields: string[],
 	checkCreation = false,
+	onDateChange?: () => void,
 ) {
 	if (
 		!normalizedReferenceId(row.id) ||
@@ -58,6 +59,16 @@ async function unchanged(
 			return undefined;
 		throw error;
 	}
+	if (
+		onDateChange &&
+		(!isDeepStrictEqual(
+			sourceCell(row.properties, "Session Date"),
+			sourceCell(current.properties, "Session Date"),
+		) ||
+			(row.properties["Session Date"]?.date === null &&
+				row.createdTime !== current.createdTime))
+	)
+		onDateChange();
 	return (
 		activeSource(current.archived, current.inTrash) &&
 		sourceParent(current.rawParent, source) &&
@@ -139,6 +150,7 @@ export async function confirmBuildDate(
 	events: DataSourcePageRef[],
 	eventId?: string,
 	fallbackColumns?: Columns,
+	onSourceConflict?: () => void,
 ) {
 	if (
 		!normalizedReferenceId(buildId) ||
@@ -204,6 +216,7 @@ export async function confirmBuildDate(
 			["Session Date"],
 			!!created,
 		);
+		if (!result) onSourceConflict?.();
 		if (result === false) return false;
 		if (result) witnessed = true;
 	}
@@ -250,6 +263,7 @@ export async function confirmNewLinks(
 	builds: DataSourcePageRef[],
 	source: string,
 	at: string,
+	onDateChange?: () => void,
 ) {
 	if (!completeSessionLinks(project, builds, at)) return false;
 	for (const id of ids) {
@@ -261,7 +275,7 @@ export async function confirmNewLinks(
 			rows.length !== 1 ||
 			!row ||
 			!linked(row, project) ||
-			!(await unchanged(api, row, source, []))
+			!(await unchanged(api, row, source, [], false, onDateChange))
 		)
 			return false;
 	}

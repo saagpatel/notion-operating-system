@@ -266,7 +266,11 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 									type: "dual_property",
 									dual_property: {
 										synced_property_id:
-											data.mismatch === "reverse" ? "other" : "links",
+											data.mismatch === "reverseNumeric"
+												? 42
+												: data.mismatch === "reverse"
+													? "other"
+													: "links",
 									},
 								},
 							},
@@ -307,7 +311,9 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 				});
 				Object.assign(
 					properties["Build Sessions"].relation,
-					data.mismatch === "oneway" || data.creation === "singleConflict"
+					data.mismatch === "reverseNumeric" ||
+						data.mismatch === "oneway" ||
+						data.creation === "singleConflict"
 						? { type: "single_property", single_property: {} }
 						: {
 								type: "dual_property",
@@ -369,6 +375,33 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 				const { AppError } = await import("../src/utils/errors.js");
 				throw new AppError("gone", { status: 404 });
 			}
+			if (
+				data.creation === "corrected" &&
+				data.sources.has(id) &&
+				++data.sourceReads === 2
+			) {
+				const original = structuredClone(data.sources.get(id)) as {
+					properties: Record<string, unknown>;
+				};
+				original.properties["Session Date"] = {
+					id: "session",
+					type: "date",
+					date: { start: "2024-01-01", end: null },
+				};
+				return original;
+			}
+			if (data.creation === "existingMoved" && id.startsWith("22222222"))
+				return {
+					...(data.sources.get(id) as object),
+					properties: {
+						"Local Project": {
+							id: "relation",
+							type: "relation",
+							relation: [],
+							has_more: false,
+						},
+					},
+				};
 			if (
 				data.creation === "secondMove" &&
 				data.sources.has(id) &&
@@ -923,9 +956,16 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			"moved",
 			"added",
 			"singleConflict",
+			"corrected",
+			"existingMoved",
 			"secondMove",
 		]) {
 			data.creation = mode;
+			row.properties["Build Sessions"].relation.splice(0);
+			if (mode === "existingMoved")
+				(row.properties["Build Sessions"].relation as { id: string }[]).push({
+					id: session,
+				});
 			data.sourceReads = 0;
 			data.advance = mode === "advance";
 			const key = [
@@ -938,6 +978,8 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 				"moved",
 				"added",
 				"singleConflict",
+				"corrected",
+				"existingMoved",
 				"secondMove",
 			].includes(mode)
 				? "Session Date"
@@ -966,7 +1008,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 							"Local Project": { type: "relation", relation: [{ id }] },
 						},
 					},
-					...(key === "replaced" || data.advance
+					...(mode === "existingMoved" || key === "replaced" || data.advance
 						? [
 								{
 									id: "88888888-8888-4888-8888-888888888888",
@@ -986,9 +1028,11 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			update.mockClear();
 			await runActivityRefreshCommand({ live: true });
 			const patch = update.mock.calls[0]?.[0].properties;
+			if (mode === "corrected") expect(data.sourceReads).toBe(2);
 			if (mode === "secondMove") expect(data.sourceReads).toBe(2);
 			if (
 				["added", "singleConflict", "secondMove"].includes(mode) ||
+				mode === "existingMoved" ||
 				mode === "moved" ||
 				mode === "late"
 			) {
@@ -1317,6 +1361,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 				"option",
 				"pair",
 				"reverse",
+				"reverseNumeric",
 				"disputed",
 				"oneway",
 				"excluded",
@@ -1385,7 +1430,10 @@ test("incomplete workflow evidence blocks an older date in both commands without
 					expect(
 						update.mock.calls[0]?.[0].properties["Last Build Session Date"],
 					).toEqual(
-						mismatch && !["pair", "reverse", "disputed"].includes(mismatch)
+						mismatch &&
+							!["pair", "reverse", "reverseNumeric", "disputed"].includes(
+								mismatch,
+							)
 							? undefined
 							: { date: { start: "2024-01-02" } },
 					);
@@ -1393,7 +1441,13 @@ test("incomplete workflow evidence blocks an older date in both commands without
 						expect(
 							update.mock.calls[0]?.[0].properties["Build Sessions"],
 						).toEqual(
-							["pair", "reverse", "disputed", "oneway"].includes(mismatch)
+							[
+								"pair",
+								"reverse",
+								"reverseNumeric",
+								"disputed",
+								"oneway",
+							].includes(mismatch)
 								? undefined
 								: { relation: [{ id: sid }] },
 						);

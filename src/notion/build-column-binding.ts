@@ -167,6 +167,19 @@ export async function buildBindings(
 		)
 			return false;
 		const source = buildProject;
+		const reverse = source?.relation?.dual_property?.synced_property_id;
+		if (source?.relation?.type === "dual_property") {
+			try {
+				if (
+					typeof reverse !== "string" ||
+					!reverse.trim() ||
+					!decodeURIComponent(propertyKey(reverse)).trim()
+				)
+					return false;
+			} catch {
+				return false;
+			}
+		}
 		if (!source?.relation) return false;
 		if (relation.type === "single_property")
 			return (
@@ -207,5 +220,5 @@ export async function buildBindings(
 			sessions.some((row) => linked(row, id))
 		);
 	}
-	return { dates, paired };
+	return { dates, paired, dual: relation?.type === "dual_property" };
 }

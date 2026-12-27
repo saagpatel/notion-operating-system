@@ -504,6 +504,8 @@ export async function runActivityRefreshCommand(
 				}
 			}
 			if (!Object.keys(updates).length) continue;
+			let sourceConflict = false,
+				dateChanged = false;
 			let latestEvents: typeof eventPages | undefined;
 			let latestSessions: typeof buildPages | undefined;
 			let linksAt = at;
@@ -531,6 +533,9 @@ export async function runActivityRefreshCommand(
 					eventPages,
 					config.phase5ExternalSignals?.events.dataSourceId,
 					buildSchema.properties,
+					() => {
+						sourceConflict = true;
+					},
 				).catch(() => {
 					if (!buildReadFailures.includes(page.id))
 						buildReadFailures.push(page.id);
@@ -573,6 +578,7 @@ export async function runActivityRefreshCommand(
 					withheldSources++;
 				}
 				const paired =
+					!sourceConflict &&
 					latestSessions &&
 					completeBuildLinks(latestSessions) &&
 					finalBinding.paired(
@@ -587,17 +593,28 @@ export async function runActivityRefreshCommand(
 					(await confirmNewLinks(
 						api,
 						page.id,
-						nextBuildSessionIds.filter(
-							(id) => !currentBuildSessionIds.includes(id),
-						),
+						finalBinding.dual
+							? nextBuildSessionIds
+							: nextBuildSessionIds.filter(
+									(id) => !currentBuildSessionIds.includes(id),
+								),
 						latestSessions,
 						config.relatedDataSources.buildLogId,
 						linksAt,
+						() => {
+							dateChanged = true;
+						},
 					).catch(() => {
 						if (!buildReadFailures.includes(page.id))
 							buildReadFailures.push(page.id);
 						return false;
 					}));
+				if (dateChanged && change.lastBuildSessionDate) {
+					delete updates["Last Build Session Date"];
+					delete change.lastBuildSessionDate;
+					buildDateUpdates--;
+					withheldSources++;
+				}
 				if (!confirmed) {
 					delete updates["Build Sessions"];
 					delete change.buildSessionsLinked;
