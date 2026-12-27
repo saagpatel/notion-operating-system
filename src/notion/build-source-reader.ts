@@ -28,7 +28,12 @@ export function eligibleSource(row: DataSourcePageRef) {
 		cell?.type === "relation" &&
 		!markedPayload(cell) &&
 		Array.isArray(cell.relation) &&
-		cell.relation.every((item) => !!normalizedReferenceId(item?.id))
+		cell.relation.every(
+			(item) =>
+				!!normalizedReferenceId(item?.id) && Object.keys(item).length === 1,
+		) &&
+		new Set(cell.relation.map((item) => normalizedReferenceId(item.id)))
+			.size === cell.relation.length
 	);
 }
 export function linked(row: DataSourcePageRef, project: string) {
@@ -46,6 +51,7 @@ import { incompleteEnvelope } from "./property-evidence.js";
 import { normalizeNotionId } from "../utils/notion-id.js";
 
 type SourcePage = {
+	object: string;
 	id: string;
 	url?: string;
 	created_time?: string;
@@ -63,6 +69,7 @@ export async function readBuildSources(sdk: Client, source: string) {
 	if (!normalizedReferenceId(source)) throw new Error("Invalid build source");
 	for (;;) {
 		const result = await sdk.request<{
+			object: string;
 			results: SourcePage[];
 			has_more: boolean;
 			next_cursor?: string | null;
@@ -73,6 +80,7 @@ export async function readBuildSources(sdk: Client, source: string) {
 		});
 		if (
 			incompleteEnvelope(result) ||
+			result.object !== "list" ||
 			!Array.isArray(result.results) ||
 			typeof result.has_more !== "boolean"
 		)
@@ -80,6 +88,7 @@ export async function readBuildSources(sdk: Client, source: string) {
 		for (const row of result.results) {
 			if (
 				incompleteEnvelope(row) ||
+				row.object !== "page" ||
 				incompleteEnvelope(row.parent) ||
 				!normalizedReferenceId(row.id) ||
 				row.parent?.type !== "data_source_id" ||
@@ -128,6 +137,7 @@ export function completeBuildLinks(pages: DataSourcePageRef[]) {
 	return pages.every(
 		(page) =>
 			eligibleSource(page) &&
+			completeCell(page.properties["Local Project"]!, "relation") &&
 			page.properties["Local Project"]?.has_more === false,
 	);
 }

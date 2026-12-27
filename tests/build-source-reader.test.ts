@@ -8,6 +8,7 @@ const source = "11111111-1111-4111-8111-111111111111",
 	other = "33333333-3333-4333-8333-333333333333",
 	at = "2026-02-01T12:00:00Z";
 const row = {
+	object: "page",
 	id: "44444444-4444-4444-8444-444444444444",
 	parent: { type: "data_source_id", data_source_id: source },
 	last_edited_time: at,
@@ -26,12 +27,18 @@ const read = (...responses: unknown[]) =>
 		source,
 	);
 const page = (result: unknown) => ({
+	object: "list",
 	results: [result],
 	has_more: false,
 	next_cursor: null,
 });
 test("complete source inventory requires a terminal cursor and consistent lifecycle", async () => {
-	const first = { has_more: true, next_cursor: "a", results: [] };
+	const first = {
+		object: "list",
+		has_more: true,
+		next_cursor: "a",
+		results: [],
+	};
 	for (const flags of [
 		{ archived: false },
 		{ in_trash: false },
@@ -55,11 +62,12 @@ test("complete source inventory requires a terminal cursor and consistent lifecy
 		first,
 		{ ...first, has_more: false },
 
-		{ has_more: false },
+		{ object: "list", has_more: false },
 	])
 		await expect(read(first, broken)).rejects.toThrow();
 	await expect(
 		read(first, {
+			object: "list",
 			results: [],
 			has_more: false,
 			next_cursor: null,
@@ -105,14 +113,21 @@ test("incomplete linked workflows veto only affected projects unless membership 
 	expect(completeRanking(other, builds, hidden, at)).toBe(false);
 });
 test("requires the terminal cursor and passes each request cursor to the same source", async () => {
-	const first = { has_more: true, results: [], next_cursor: "a" };
-	await expect(read(first, { has_more: false, results: [] })).rejects.toThrow(
-		/cursor/,
-	);
-	const request = vi
-		.fn()
-		.mockResolvedValueOnce(first)
-		.mockResolvedValueOnce({ has_more: false, results: [], next_cursor: null });
+	const first = {
+		object: "list",
+		has_more: true,
+		results: [],
+		next_cursor: "a",
+	};
+	await expect(
+		read(first, { object: "list", has_more: false, results: [] }),
+	).rejects.toThrow(/cursor/);
+	const request = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce({
+		object: "list",
+		has_more: false,
+		results: [],
+		next_cursor: null,
+	});
 	expect(await readBuildSources({ request } as never, source)).toEqual([]);
 	const query = {
 		path: "data_sources/" + source + "/query",
@@ -155,4 +170,27 @@ test("user column names are not envelope markers and cell-level continuation pre
 			expect(complete(project)).toBe(false);
 			expect(complete(other)).toBe(true);
 		}
+});
+
+test("requires page and list kinds and rejects conflicting relation evidence", async () => {
+	const valid = { ...row, archived: false };
+	for (const object of [undefined, "block"]) {
+		await expect(read({ ...page(valid), object })).rejects.toThrow(/inventory/);
+		await expect(read(page({ ...valid, object }))).rejects.toThrow(/row/);
+	}
+	const broken = await read(
+		page({
+			...valid,
+			properties: {
+				...row.properties,
+				"Local Project": {
+					...row.properties["Local Project"],
+					relation: [],
+					select: null,
+				},
+			},
+		}),
+	);
+	for (const owner of [project, other])
+		expect(completeRanking(owner, broken, [], at)).toBe(false);
 });
