@@ -123,10 +123,15 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 					if (
 						repeat &&
 						source === data.buildId &&
-						["moveList", "dateList"].includes(data.mismatch) &&
+						["moveList", "dateList", "gainList"].includes(data.mismatch) &&
 						++eventReads === 1
 					) {
-						if (data.mismatch === "moveList")
+						if (data.mismatch === "gainList")
+							rows.push({
+								...structuredClone(rows[1]),
+								id: "88888888-8888-4888-8888-888888888888",
+							});
+						else if (data.mismatch === "moveList")
 							rows[1].properties["Local Project"].relation = [];
 						else rows[1].properties["Session Date"].date.start = "2024-01-06";
 					}
@@ -511,6 +516,25 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 					date: { start: "2024-01-01", end: null },
 				};
 				return original;
+			}
+			if (
+				["truncated", "sharedArchive"].includes(data.mismatch) &&
+				id.startsWith("55555555") &&
+				++data.sourceReads === 1
+			) {
+				const page = structuredClone(data.sources.get(id)) as {
+					archived: boolean;
+					properties: Record<string, unknown>;
+				};
+				if (data.mismatch === "sharedArchive") page.archived = true;
+				else
+					page.properties["Local Project"] = {
+						id: "relation",
+						type: "relation",
+						relation: [{ id: "11111111-1111-4111-8111-111111111111" }],
+						has_more: true,
+					};
+				return page;
 			}
 			if (data.mismatch === "moveDirect" && id.startsWith("55555555")) {
 				const row = structuredClone(data.sources.get(id)) as {
@@ -2353,7 +2377,15 @@ test("a transient session move vetoes stale owners while date changes leave memb
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
 		for (const refresh of [true, false])
-			for (const mode of ["moveList", "dateList", "moveDirect"]) {
+			for (const mode of [
+				"moveList",
+				"dateList",
+				"gainList",
+				"truncated",
+				"sharedArchive",
+				"moveDirect",
+			]) {
+				data.sourceReads = 0;
 				data.mismatch = mode;
 				projects.mockReset().mockResolvedValue(
 					[a, b].map((id) => ({
@@ -2383,7 +2415,13 @@ test("a transient session move vetoes stale owners while date changes leave memb
 								? "66666666-6666-4666-8666-666666666666"
 								: "55555555-5555-4555-8555-555555555555",
 							properties: {
-								"Local Project": { type: "relation", relation: [{ id }] },
+								"Local Project": {
+									type: "relation",
+									relation:
+										mode === "sharedArchive" && !i
+											? [{ id }, { id: b }]
+											: [{ id }],
+								},
 								"Session Date": {
 									type: "date",
 									date: { start: i ? "2024-01-01" : "2024-01-05" },
@@ -2397,7 +2435,7 @@ test("a transient session move vetoes stale owners while date changes leave memb
 				else await main(["--live"]);
 				const calls = update.mock.calls.map(([call]) => call);
 				expect(calls.some((call) => call.pageId === a)).toBe(
-					mode !== "moveDirect",
+					!["moveDirect", "sharedArchive", "truncated"].includes(mode),
 				);
 				const patch = calls.find((call) => call.pageId === b)?.properties;
 				if (refresh && mode === "dateList")

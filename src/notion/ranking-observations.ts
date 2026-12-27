@@ -41,11 +41,16 @@ export function rankingObservations(
 	const original = collect(initial);
 	const disputed = new Set<string>();
 	let invalid = !original;
-	const membership = new Set<string>();
+	const membership = new Set<string>(),
+		gained = new Set<string>();
 	function mark(
 		row: { properties: Record<string, unknown> },
 		changed: boolean,
 	) {
+		if (!completeBuildLinks([row as DataSourcePageRef])) {
+			invalid = true;
+			return;
+		}
 		const refs = (
 			row.properties["Local Project"] as { relation?: unknown } | null
 		)?.relation;
@@ -73,9 +78,11 @@ export function rankingObservations(
 						>
 				  >
 				| undefined,
+			member = false,
 		) {
 			const after = current && { ...row, properties: current.properties };
 			const moved =
+				!member ||
 				!after ||
 				!isDeepStrictEqual(
 					row.properties["Local Project"],
@@ -104,9 +111,9 @@ export function rankingObservations(
 				if (after) mark(after, moved);
 			}
 		},
-		membershipConflict(project: string) {
+		membershipConflict(project: string, dual = true) {
 			const id = normalizedReferenceId(project);
-			return invalid || !id || membership.has(id);
+			return invalid || !id || membership.has(id) || (dual && gained.has(id));
 		},
 		observe(rows: DataSourcePageRef[]) {
 			if (invalid || !original) return;
@@ -118,6 +125,8 @@ export function rankingObservations(
 			for (const owner of new Set([...original.keys(), ...current.keys()])) {
 				const before = original.get(owner),
 					after = current.get(owner);
+				if (after && [...after.keys()].some((id) => !before?.has(id)))
+					gained.add(owner);
 				if (before && [...before.keys()].some((id) => !after?.has(id)))
 					membership.add(owner);
 				if (!isDeepStrictEqual(original.get(owner), current.get(owner)))

@@ -59,7 +59,6 @@ async function unchanged(
 	let current;
 	try {
 		current = await api.retrievePageState(row.id);
-		watch?.witness(row, current);
 	} catch (error) {
 		watch?.witness(row, undefined);
 		if (error instanceof AppError && error.details?.status === 404)
@@ -89,6 +88,7 @@ async function unchanged(
 			sourceCell(row.properties, "Local Project"),
 			sourceCell(current.properties, "Local Project"),
 		);
+	watch?.witness(row, current, member);
 	if (!member) onMembershipChange?.();
 	return (
 		member &&

@@ -624,7 +624,7 @@ export async function runActivityRefreshCommand(
 				}
 				const paired =
 					!sourceConflict &&
-					!sessionsSeen.membershipConflict(page.id) &&
+					!sessionsSeen.membershipConflict(page.id, finalBinding.dual) &&
 					latestSessions &&
 					completeBuildLinks(latestSessions) &&
 					finalBinding.paired(
