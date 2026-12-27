@@ -26,6 +26,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 			{ exactProjectIdentity: true, projectSchema },
 		);
 	for (const response of [
+		{ results: [], has_more: false, next_cursor: null, incomplete: true },
 		{ results: [], has_more: true },
 		{
 			results: [],
@@ -55,6 +56,13 @@ test("requires complete project enumeration and preserves exact names", async ()
 			Name: { id: "title", type: "title", title: [{ plain_text: "Alpha " }] },
 		},
 	};
+	request.mockResolvedValueOnce({
+		results: [{ ...page, incomplete: true }],
+		has_more: false,
+		next_cursor: null,
+	});
+	await expect(read()).rejects.toThrow(/inventory member/);
+
 	request
 		.mockResolvedValueOnce(part)
 		.mockResolvedValueOnce({ results: [page], has_more: false });
