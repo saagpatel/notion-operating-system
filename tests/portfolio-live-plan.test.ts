@@ -6,6 +6,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		driftTitle: false as boolean | string,
 		advance: false,
 		creation: "match",
+		pathSchema: false,
 		rejectEvent: false,
 		rejectSource: false,
 		changedWorkbook: false,
@@ -26,9 +27,6 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		doc: "",
 		activity: "2024-02-02",
 		columns: {
-			"Local Path": { type: "rich_text", id: "path" },
-			"Project Key": { type: "rich_text", id: "key" },
-			incomplete: { type: "date", id: "safe" },
 			"Latest External Activity": { id: "external", type: "date" },
 			"Session Date": { id: "session", type: "date" },
 			Name: { type: "title", id: "title" },
@@ -205,6 +203,11 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 					};
 				}
 				const properties = structuredClone(data.columns);
+				if (data.pathSchema)
+					Object.assign(properties, {
+						"Local Path": { type: "rich_text", id: "path" },
+						"Project Key": { type: "rich_text", id: "key" },
+					});
 				if (data.rename && projects.mock.calls.length > 0)
 					properties.Status.select.options[0]!.name = "Parked";
 				if (data.renamedTitle) {
@@ -1474,6 +1477,7 @@ test("a path repair cannot flatten a mention, link or style", async () => {
 		href: null,
 	};
 	try {
+		data.pathSchema = true;
 		data.source = "generation";
 		for (const parts of [
 			[simple],
@@ -1505,6 +1509,7 @@ test("a path repair cannot flatten a mention, link or style", async () => {
 			expect(update.mock.calls.length).toBe(parts[0] === simple ? 1 : 0);
 		}
 	} finally {
+		data.pathSchema = false;
 		data.source = "legacy";
 		log.mockRestore();
 	}
