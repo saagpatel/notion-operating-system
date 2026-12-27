@@ -336,6 +336,7 @@ export async function runActivityRefreshCommand(
 	const output = {
 		ok: true,
 		live,
+		sourceCoverage: dataset.sourceCoverage,
 		changedRows,
 		withheldActivityTitles,
 		lastActiveUpdates,
