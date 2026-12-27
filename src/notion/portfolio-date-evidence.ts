@@ -53,7 +53,8 @@ export function destinationDate(
 		!cell?.date ||
 		typeof cell.date !== "object" ||
 		Array.isArray(cell.date) ||
-		("end" in cell.date && cell.date.end != null)
+		!("end" in cell.date) ||
+		cell.date.end !== null
 	)
 		return undefined;
 	return activityDate(cell.date.start, undefined, [at]) ?? undefined;
@@ -176,7 +177,11 @@ export async function confirmPage(
 		normalizedReferenceId(now.id) !== normalizedReferenceId(page.id) ||
 		!snapshotRevision(page.lastEditedTime) ||
 		now.lastEditedTime !== page.lastEditedTime ||
-		[...selectors, "Project Key", "Local Path", ...required].some(
+		[
+			...selectors,
+			...(identity ? ["Project Key", "Local Path"] : []),
+			...required,
+		].some(
 			(name) => !isDeepStrictEqual(page.properties[name], now.properties[name]),
 		)
 	)

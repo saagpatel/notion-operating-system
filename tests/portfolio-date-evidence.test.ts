@@ -36,12 +36,18 @@ test("checks target presence, ownership, revision and description dependencies s
 		title: [{ plain_text: "Alpha" }],
 	};
 	const props = {
+		"Build Sessions": {
+			id: "sessions",
+			type: "relation",
+			relation: [],
+			has_more: false,
+		},
 		"Local Path": { ...text, id: "path" },
 		"Project Key": { ...text, id: "key" },
 		"Last Active": {
 			id: "active",
 			type: "date",
-			date: { start: "2024-01-01" },
+			date: { start: "2024-01-01", end: null },
 		},
 		"Last Meaningful Work": { ...text, id: "work" },
 	};
@@ -79,6 +85,13 @@ test("checks target presence, ownership, revision and description dependencies s
 		);
 	}
 	await expect(check(page, now)).resolves.toBeUndefined();
+	const noEnd = {
+		...page.properties,
+		"Last Active": { ...props["Last Active"], date: { start: "2024-01-01" } },
+	};
+	await expect(
+		check({ ...page, properties: noEnd }, { ...now, properties: noEnd }),
+	).rejects.toThrow(/changed/);
 	for (const delta of [
 		{ "Last Active": { ...text, id: "active" } },
 		{ "Project Key": { ...props["Project Key"], unsupported: true } },
@@ -90,6 +103,10 @@ test("checks target presence, ownership, revision and description dependencies s
 		).rejects.toThrow(/changed/);
 	}
 	const { "Local Path": _omitted, ...partial } = page.properties;
+	await expect(
+		check({ ...page, properties: partial }, now, ["Build Sessions"]),
+	).resolves.toBeUndefined();
+
 	await expect(
 		check({ ...page, properties: partial }, { ...now, properties: partial }),
 	).rejects.toThrow(/changed/);
@@ -131,7 +148,7 @@ test("checks target presence, ownership, revision and description dependencies s
 				"Last Active": {
 					id: "active",
 					type: "date",
-					date: { start: "2024-02-02" },
+					date: { start: "2024-02-02", end: null },
 				},
 			},
 		}),
