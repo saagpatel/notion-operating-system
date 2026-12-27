@@ -155,7 +155,7 @@
 		"@notionhq/client": "^5.30.0",
 		"dayjs": "1.11.21",
 		"dotenv": "^18.0.9",
-		"fast-csv": "4.3.6",
+		"fast-csv": "6.2.3",
 		"gray-matter": "^4.0.3",
 		"jszip": "3.10.1",
 		"readable-stream": "3.6.2",
