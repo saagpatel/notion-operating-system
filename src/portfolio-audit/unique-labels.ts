@@ -48,10 +48,22 @@ export function matchProjectLabels<
 	const inventory = uniqueLabels(projects, (p) => projectPath(p.relativePath));
 	// Previous backfill formatted paths as sentences. A rendered path
 	// can corroborate its unique title owner, never select one.
-	const legacy = (value: string) => {
+	const sentence = (value: string) => {
 		const trimmed = value.trim();
 		if (!trimmed) return "";
-		return projectPath(/[.!?]$/.test(trimmed) ? trimmed : trimmed + ".");
+		return /[.!?]$/.test(trimmed) ? trimmed : trimmed + ".";
+	};
+	const legacy = (value: string) => projectPath(sentence(value));
+	// Preserve even malformed rendered values for conflict detection.
+	// This exact-text comparison can only reject, never authorize.
+	const rendered = uniqueLabels(pages, (p) => sentence(p.title));
+	const stored = uniqueLabels(pages, (p) => pathOf(p).trim());
+	const rawConflict = (page: P, raw: string) => {
+		const title = sentence(page.title);
+		return (
+			(rendered.has(raw) && rendered.get(raw) !== page) ||
+			(stored.has(title) && stored.get(title) !== page)
+		);
 	};
 	const prior = uniqueLabels(projects, (p) =>
 		legacy(p.relativePath || p.projectName),
@@ -65,6 +77,7 @@ export function matchProjectLabels<
 		if (!destinations.get(name) || !ids.get(id(page))) return null;
 		const project = sources.get(name);
 		const raw = pathOf(page);
+		if (rawConflict(page, raw.trim())) return null;
 		const path = projectPath(raw);
 		const fallback = legacy(page.title);
 		if (

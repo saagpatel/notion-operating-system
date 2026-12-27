@@ -50,3 +50,30 @@ test("legacy source paths trim before punctuation and cannot establish ownership
 		matchProjectLabels([], [claimant], (p) => p.path)(claimant),
 	).toBeUndefined();
 });
+test("raw rendered conflicts survive path rejection in both directions", () => {
+	for (const title of [
+		"Tools/",
+		"../Tools",
+		"/Tools",
+		"Tools//Sub",
+		"..",
+		".",
+		"Tools/../Sub",
+	]) {
+		const path = /[.!?]$/.test(title) ? title : title + ".";
+		const a = { ...holder, path },
+			b = { ...claimant, title };
+		for (const pair of [
+			[a, b],
+			[b, a],
+		]) {
+			for (const sources of [
+				[],
+				[{ projectName: title, relativePath: "Valid" }],
+			]) {
+				const find = matchProjectLabels(sources, pair, (p) => p.path);
+				expect(pair.map(find)).toEqual([null, null]);
+			}
+		}
+	}
+});
