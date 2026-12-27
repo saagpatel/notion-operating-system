@@ -1,3 +1,4 @@
+import { incompleteEnvelope } from "./property-evidence.js";
 import { registerProjectPage } from "../portfolio-audit/project-page-proof.js";
 import { singleTitle } from "./project-title-schema.js";
 import {
@@ -127,6 +128,10 @@ function projectParent(value: unknown, source: string) {
 	);
 }
 
+const hydrationPreviews = new WeakMap<DataSourcePageRef, unknown>();
+export function hydrationPreview(page: DataSourcePageRef) {
+	return structuredClone(hydrationPreviews.get(page));
+}
 const pendingTitles = new WeakMap<
 	DataSourcePageRef,
 	{ kind: "inline" | "complete"; inventory: Readonly<{ size: number }> }
@@ -303,9 +308,7 @@ export async function fetchAllPages(
 
 			if (options.exactProjectIdentity) {
 				if (
-					(response.request_status !== undefined &&
-						(response.request_status?.type !== "complete" ||
-							response.request_status?.incomplete_reason != null)) ||
+					incompleteEnvelope(response) ||
 					!Array.isArray(response.results) ||
 					typeof response.has_more !== "boolean"
 				)
@@ -323,6 +326,8 @@ export async function fetchAllPages(
 					throw new Error("Inconsistent project pagination");
 			}
 			for (const raw of response.results ?? []) {
+				if (options.exactProjectIdentity && incompleteEnvelope(raw))
+					throw new Error("Incomplete project inventory member");
 				const page = options.exactProjectIdentity
 					? structuredClone(raw)
 					: { ...raw };
@@ -376,6 +381,7 @@ export async function fetchAllPages(
 					: undefined;
 				let verified: unknown;
 				let hydratedCell = false;
+				const originalTitle = title;
 
 				if (
 					options.exactProjectIdentity &&
@@ -390,6 +396,7 @@ export async function fetchAllPages(
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
 					if (
+						incompleteEnvelope(refreshed) ||
 						!singleTitle(refreshed.properties, titlePropertyName) ||
 						!uniqueCellId(refreshed.properties, title.id) ||
 						(["Local Path", "Project Key"] as const).some((name) => {
@@ -509,8 +516,13 @@ export async function fetchAllPages(
 						NotionPageProperty
 					>,
 				});
-				if (options.exactProjectIdentity && title && hydratedCell)
+				if (options.exactProjectIdentity && title && hydratedCell) {
 					completed.set(pages.length - 1, title);
+					hydrationPreviews.set(
+						pages[pages.length - 1]!,
+						structuredClone(originalTitle),
+					);
+				}
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [
 						preview,
@@ -765,7 +777,8 @@ export function checkboxValue(property?: NotionPageProperty): boolean {
 }
 
 export function dateValue(property?: NotionPageProperty): string {
-	return property?.date?.start?.slice(0, 10) ?? "";
+	const start = property?.date?.start;
+	return typeof start === "string" ? start.slice(0, 10) : "";
 }
 
 export function numberValue(property?: NotionPageProperty): number {

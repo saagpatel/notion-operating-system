@@ -1,3 +1,5 @@
+import { activeSource } from "./build-source-list.js";
+import { hydrationPreview } from "./local-portfolio-control-tower-live.js";
 import { isDeepStrictEqual } from "node:util";
 import { snapshotRevision } from "./snapshot-revision.js";
 import { normalizedReferenceId, validReference } from "./identity-fragment.js";
@@ -67,6 +69,7 @@ export function sourceDay(cell: NotionPageProperty | undefined, at: string) {
 }
 
 // Notion offers no conditional page update. Narrow the race and surface conflicts.
+export class DestinationConflict extends Error {}
 export async function confirmPage(
 	api: DirectNotionClient,
 	page: DataSourcePageRef,
@@ -74,15 +77,22 @@ export async function confirmPage(
 	fields: string[],
 	columns: Columns,
 ) {
-	const now = await api.retrievePageState(page.id);
 	const titles = (properties: Record<string, unknown>) =>
 		Object.keys(properties).filter(
 			(k) => (properties[k] as { type?: unknown } | null)?.type === "title",
 		);
 	const selectors = titles(page.properties);
-	const refreshed = titles(now.properties);
+
 	const key = selectors[0];
 	const title = key ? page.properties[key] : undefined;
+	const preview = hydrationPreview(page);
+	const hydrated = preview !== undefined;
+	const full =
+		hydrated && title?.id
+			? await api.retrieveFullTitle(page.id, title.id)
+			: undefined;
+	const now = await api.retrievePageState(page.id);
+	const refreshed = titles(now.properties);
 	const required = [
 		...fields,
 		...(fields.includes("Last Meaningful Work") ? ["Last Active"] : []),
@@ -159,33 +169,34 @@ export async function confirmPage(
 		(title.has_more !== undefined && title.has_more !== false) ||
 		!Array.isArray(title.title) ||
 		!title.title.length ||
-		title.title.length >= 25 ||
+		(hydrated
+			? !isDeepStrictEqual(full, title.title) ||
+				!isDeepStrictEqual(preview, now.properties[key])
+			: title.title.length >= 25 || now.title !== page.title) ||
 		title.title.some((fragment) => !validReference(fragment)) ||
 		!page.title.trim() ||
 		title.title.map((fragment) => fragment.plain_text).join("") !==
 			page.title ||
-		now.title !== page.title ||
 		!fields.length ||
 		required.some((name) => !present(name)) ||
 		!normalizedReferenceId(source) ||
 		normalizedReferenceId(now.parentDataSourceId) !==
 			normalizedReferenceId(source) ||
 		now.parentType !== "data_source_id" ||
-		now.inTrash !== false ||
-		now.archived !== false ||
+		!activeSource(now.archived, now.inTrash) ||
 		!normalizedReferenceId(page.id) ||
 		normalizedReferenceId(now.id) !== normalizedReferenceId(page.id) ||
 		!snapshotRevision(page.lastEditedTime) ||
 		now.lastEditedTime !== page.lastEditedTime ||
 		[
-			...selectors,
+			...(hydrated ? [] : selectors),
 			...(identity ? ["Project Key", "Local Path"] : []),
 			...required,
 		].some(
 			(name) => !isDeepStrictEqual(page.properties[name], now.properties[name]),
 		)
 	)
-		throw new Error(
+		throw new DestinationConflict(
 			"Project changed or could not be verified before update. Refresh the inventory.",
 		);
 }

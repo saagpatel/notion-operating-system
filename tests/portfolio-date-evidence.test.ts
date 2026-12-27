@@ -85,6 +85,13 @@ test("checks target presence, ownership, revision and description dependencies s
 		);
 	}
 	await expect(check(page, now)).resolves.toBeUndefined();
+	for (const key of ["archived", "inTrash"]) {
+		const single = { ...now };
+		Reflect.deleteProperty(single, key);
+		await expect(check(page, single)).resolves.toBeUndefined();
+		Reflect.deleteProperty(single, key === "archived" ? "inTrash" : "archived");
+		await expect(check(page, single)).rejects.toThrow(/changed/);
+	}
 	const noEnd = {
 		...page.properties,
 		"Last Active": { ...props["Last Active"], date: { start: "2024-01-01" } },
