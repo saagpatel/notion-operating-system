@@ -226,3 +226,28 @@ test("only an uncontested title owner can retain its legacy path", async () => {
 	expect((await run()).withheldActivityTitles).toEqual(["Atlas", "Different"]);
 	expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([id(2)]);
 });
+test("compact destinations receive dashed evidence without changing the write target", async () => {
+	const compact = id(1).replaceAll("-", "").toUpperCase();
+	data.projects = [{ ...page(1, "One", "one"), id: compact }];
+	data.sources = [];
+	data.builds = [build, { ...build, id: id(4).replaceAll("-", "") }];
+	data.events = [
+		{
+			id: id(7),
+			title: "Run",
+			properties: {
+				"Local Project": { relation: [{ id: id(1) }] },
+				"Signal Type": { select: { name: "Workflow Run" } },
+				"Occurred At": { date: { start: "2024-02-14" } },
+			},
+		},
+	];
+	await run();
+	expect(update).toHaveBeenCalledExactlyOnceWith({
+		pageId: compact,
+		properties: {
+			"Build Sessions": { relation: [{ id: id(4) }] },
+			"Last Build Session Date": { date: { start: "2024-02-14" } },
+		},
+	});
+});

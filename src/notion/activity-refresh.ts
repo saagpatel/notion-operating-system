@@ -205,7 +205,9 @@ export async function runActivityRefreshCommand(
 		Map<string, BuildSessionEvidence[]>
 	>((map, page) => {
 		const evidence = toBuildSessionEvidence(page);
-		for (const projectId of relationIds(page.properties["Local Project"])) {
+		for (const ref of relationIds(page.properties["Local Project"])) {
+			const projectId = normalizedReferenceId(ref);
+			if (!projectId) continue;
 			const bucket = map.get(projectId) ?? [];
 			bucket.push(evidence);
 			map.set(projectId, bucket);
@@ -216,7 +218,9 @@ export async function runActivityRefreshCommand(
 		.map((page) => toExternalSignalEventRecord(page))
 		.filter((event) => event.signalType === "Workflow Run" && event.occurredAt)
 		.reduce<Map<string, WorkflowRunEvidence[]>>((map, event) => {
-			for (const projectId of event.localProjectIds) {
+			for (const ref of event.localProjectIds) {
+				const projectId = normalizedReferenceId(ref);
+				if (!projectId) continue;
 				const bucket = map.get(projectId) ?? [];
 				bucket.push({ occurredAt: event.occurredAt });
 				map.set(projectId, bucket);
@@ -234,8 +238,8 @@ export async function runActivityRefreshCommand(
 		if (project === null) withheldActivityTitles.push(page.title);
 		if (!destinations.get(pageId(page))) continue;
 		const buildEvidence = selectLatestBuildEvidence({
-			buildSessions: buildPagesByProjectId.get(page.id) ?? [],
-			workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
+			buildSessions: buildPagesByProjectId.get(pageId(page)) ?? [],
+			workflowRuns: workflowRunsByProjectId.get(pageId(page)) ?? [],
 		});
 		const currentLastActive = dateValue(page.properties["Last Active"]);
 		const currentLastBuildDate = dateValue(
@@ -347,7 +351,13 @@ function sameIds(left: string[], right: string[]): boolean {
 }
 
 function uniqueIds(values: string[]): string[] {
-	return [...new Set(values.filter((value) => value.trim().length > 0))];
+	const seen = new Set<string>();
+	return values.filter((value) => {
+		const key = normalizedReferenceId(value) ?? value.trim();
+		if (!key || seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
 }
 
 if (isDirectExecution(import.meta.url)) {
