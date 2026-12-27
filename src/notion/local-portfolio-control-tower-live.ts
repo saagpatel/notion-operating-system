@@ -132,6 +132,10 @@ export function projectParent(value: unknown, source: string) {
 	);
 }
 
+const conflictingIds = new WeakMap<DataSourcePageRef, Set<string>>();
+export function ambiguousInventoryId(page: DataSourcePageRef, key: string) {
+	return conflictingIds.get(page)?.has(key) ?? false;
+}
 const hydrationPreviews = new WeakMap<DataSourcePageRef, unknown>();
 export function hydrationPreview(page: DataSourcePageRef) {
 	return structuredClone(hydrationPreviews.get(page));
@@ -245,6 +249,27 @@ export async function fetchAllPages(
 						});
 					},
 				});
+	// Preserve conflicting IDs across both scans and hydration before partial
+	// selector normalization can erase an original claim.
+	const conflicts = new Map<string, Set<string>>();
+	function trackIds(
+		pageId: unknown,
+		cells: Record<string, unknown> | undefined,
+	) {
+		const id = normalizedReferenceId(pageId);
+		if (!id) return;
+		const seen = new Set<string>();
+		for (const value of Object.values(cells ?? {})) {
+			const key = propertyKey((value as { id?: unknown } | null)?.id);
+			if (!key) continue;
+			if (seen.has(key)) {
+				const blocked = conflicts.get(id) ?? new Set<string>();
+				blocked.add(key);
+				conflicts.set(id, blocked);
+			}
+			seen.add(key);
+		}
+	}
 	const titles = new WeakMap<DataSourcePageRef, unknown>();
 	const first = await enumerate();
 	if (!options.exactProjectIdentity || !first.multiple) return first.pages;
@@ -392,6 +417,7 @@ export async function fetchAllPages(
 				let verified: unknown;
 				let hydratedCell = false;
 				const originalTitle = title;
+				if (options.exactProjectIdentity) trackIds(page.id, page.properties);
 
 				if (
 					options.exactProjectIdentity &&
@@ -405,6 +431,7 @@ export async function fetchAllPages(
 					const client = reader();
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
+					trackIds(page.id, refreshed.properties);
 					if (
 						incompleteEnvelope(refreshed) ||
 						!singleTitle(refreshed.properties, titlePropertyName) ||
@@ -580,6 +607,8 @@ export async function fetchAllPages(
 		const inventory = Object.freeze({ size: pages.length });
 		if (options.exactProjectIdentity)
 			for (const [index, page] of pages.entries()) {
+				const blocked = conflicts.get(normalizedReferenceId(page.id) ?? "");
+				if (blocked) conflictingIds.set(page, blocked);
 				pendingTitles.set(page, {
 					inventory,
 					kind: completed.has(index) ? "complete" : "inline",
