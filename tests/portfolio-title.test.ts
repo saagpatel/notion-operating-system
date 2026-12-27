@@ -469,10 +469,10 @@ test("rich text reads verify the property, every cursor and the complete second 
 });
 test("readback preserves creation evidence and propagates transport failures", async () => {
 	const requestJson = vi.fn();
-	const client = Object.assign(
-		Object.create(DirectNotionClient.prototype) as DirectNotionClient,
-		{ http: { requestJson } },
-	);
+	const client = Object.create(
+		DirectNotionClient.prototype,
+	) as DirectNotionClient;
+	Object.assign(client, { http: { requestJson } });
 	for (const stamp of ["2026-01-02T00:00:00Z", undefined]) {
 		requestJson.mockResolvedValueOnce({
 			id: "11111111-1111-4111-8111-111111111111",
