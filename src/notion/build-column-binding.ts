@@ -237,6 +237,8 @@ async function buildBindings(
 					return false;
 				const direct = directEvents?.properties["Signal Type"];
 				const lists = [options];
+				if (direct && !("select" in direct) && !("selectionOptions" in direct))
+					return false;
 				if (direct && "select" in direct) lists.push(direct.select?.options);
 				if (direct && "selectionOptions" in direct)
 					lists.push(direct.selectionOptions);
@@ -379,20 +381,28 @@ export function bindingReader(...args: Parameters<typeof buildBindings>) {
 	type Binding = Awaited<ReturnType<typeof buildBindings>>;
 	const seen: Binding[] = [];
 	let failed = false;
+	let pending = 0;
 	return async () => {
 		try {
+			pending++;
 			const current = await buildBindings(...args);
 			seen.push(current);
 			return {
 				dual: current.dual,
 				dates: (...values: Parameters<Binding["dates"]>) =>
-					!failed && seen.every((schema) => schema.dates(...values)),
+					!pending &&
+					!failed &&
+					seen.every((schema) => schema.dates(...values)),
 				paired: (...values: Parameters<Binding["paired"]>) =>
-					!failed && seen.every((schema) => schema.paired(...values)),
+					!pending &&
+					!failed &&
+					seen.every((schema) => schema.paired(...values)),
 			};
 		} catch (error) {
 			failed = true;
 			throw error;
+		} finally {
+			pending--;
 		}
 	};
 }
