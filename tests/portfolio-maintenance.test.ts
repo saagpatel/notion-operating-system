@@ -145,22 +145,6 @@ test("joins structured truth to the inventory by path, without a report or synth
 				dotted.lookup,
 			)[0]?.state,
 		).toBe("unknown");
-		for (const file of ["CLAUDE.md", "AGENTS.md"])
-			await writeFile(join(root, "A-B", file), "Build notes");
-		await mkdir(join(root, "A-B", "tests"));
-		await writeFile(
-			join(root, "A-B", "package.json"),
-			JSON.stringify({ scripts: { start: "node app.js" } }),
-		);
-		const scores = (await buildProjectIntelligenceDataset()).projects;
-		expect(scores.find((p) => p.relativePath === "A-B")).toMatchObject({
-			evidenceConfidence: "High",
-			needsReview: false,
-		});
-		expect(scores.find((p) => p.relativePath === "AB")).toMatchObject({
-			evidenceConfidence: "Low",
-			needsReview: true,
-		});
 		const swappedBook = createWorkbook();
 		swappedBook.addWorksheet("Projects").addRows([
 			["Project Name", "Status", "Notes"],
@@ -178,6 +162,22 @@ test("joins structured truth to the inventory by path, without a report or synth
 				(row) => !row.canonicalNotes && !row.canonicalStatus,
 			),
 		).toBe(true);
+		for (const file of ["CLAUDE.md", "AGENTS.md"])
+			await writeFile(join(root, "A-B", file), "Build notes");
+		await mkdir(join(root, "A-B", "tests"));
+		await writeFile(
+			join(root, "A-B", "package.json"),
+			JSON.stringify({ scripts: { start: "node app.js" } }),
+		);
+		const scores = (await buildProjectIntelligenceDataset()).projects;
+		expect(scores.find((p) => p.relativePath === "A-B")).toMatchObject({
+			evidenceConfidence: "High",
+			needsReview: false,
+		});
+		expect(scores.find((p) => p.relativePath === "AB")).toMatchObject({
+			evidenceConfidence: "Low",
+			needsReview: true,
+		});
 		await workbook(["Name", "Status"]);
 		await expect(buildProjectIntelligenceDataset()).rejects.toThrow(
 			/lacks Project Name/,
