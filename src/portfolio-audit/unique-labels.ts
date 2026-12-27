@@ -81,11 +81,18 @@ export function matchProjectLabels<
 		value
 			? resolve(root, value)
 					.normalize("NFD")
-					.toLowerCase()
-					.toUpperCase()
+					.split("ı")
+					.map((part) => part.toLowerCase().toUpperCase())
+					.join("ı")
 					.normalize("NFD")
 			: "";
 	const holders = uniqueLabels(pages, (p) => alias(pathOf(p)));
+	// A stored directory may have disappeared from the inventory.
+	// Preserve its possible old spelling on both sides of a dispute.
+	const heldSentences = uniqueLabels(pages, (p) => alias(sentence(pathOf(p))));
+	const heldRelative = uniqueLabels(pages, (p) =>
+		alias(sentence(projectPath(pathOf(p)))),
+	);
 	const oldTitles = uniqueLabels(pages, (p) => alias(sentence(p.title)));
 	const directories = uniqueLabels(projects, (p) => alias(p.relativePath));
 	const oldPaths = uniqueLabels(projects, (p) =>
@@ -106,6 +113,10 @@ export function matchProjectLabels<
 		const claimed = alias(raw);
 		if (
 			conflicts(holders, claimed, page) ||
+			conflicts(heldSentences, claimed, page) ||
+			conflicts(heldRelative, claimed, page) ||
+			conflicts(holders, alias(sentence(raw)), page) ||
+			conflicts(holders, alias(sentence(projectPath(raw))), page) ||
 			conflicts(oldTitles, claimed, page) ||
 			conflicts(holders, alias(sentence(page.title)), page) ||
 			conflicts(directories, claimed, project) ||

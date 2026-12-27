@@ -747,3 +747,64 @@ test("case and canonical path aliases veto both claims without affecting an unre
 		evidence.projects = [];
 	}
 });
+test("a disappeared source still reserves its stored path against a dotted claim", async () => {
+	try {
+		evidence.projects = [
+			{
+				projectName: "Dotted",
+				relativePath: "Group/Atlas.",
+				primaryTool: "gpt",
+			},
+		];
+		for (const existing of ["", "Group/Atlas."]) {
+			for (const stored of ["Group/Atlas", "group/atlas", "./Group/Atlas/"]) {
+				const withPath = (i: number, title: string, path: string) => ({
+					...rows[i]!,
+					title,
+					properties: { "Local Path": { rich_text: [{ plain_text: path }] } },
+				});
+				const missing = withPath(0, "Former", stored),
+					dotted = withPath(1, "Dotted", existing);
+				for (const order of [
+					[missing, dotted],
+					[dotted, missing],
+				]) {
+					pages.mockReturnValue([...order, rows[2]]);
+					update
+						.mockReset()
+						.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+					expect((await run(true)).result.withheldTitles).toEqual(
+						order.map((p) => p.title),
+					);
+					expect(update.mock.calls.map(([x]) => x.pageId)).toEqual([
+						rows[2]!.id,
+					]);
+				}
+			}
+		}
+	} finally {
+		evidence.projects = [];
+	}
+});
+test("dotless i stays distinct in exact directory paths", async () => {
+	try {
+		const paths = ["Group/kır", "Group/kir"];
+		evidence.projects = paths.map((relativePath, i) => ({
+			projectName: rows[i]!.title,
+			relativePath,
+			primaryTool: "codex",
+		}));
+		pages.mockReturnValue(rows.slice(0, 2));
+		update
+			.mockReset()
+			.mockImplementation(async ({ pageId }) => ({ id: pageId }));
+		expect((await run(true)).result.withheldTitles).toEqual([]);
+		expect(
+			update.mock.calls.map(
+				([call]) => call.properties["Local Path"].rich_text[0].text.content,
+			),
+		).toEqual(paths);
+	} finally {
+		evidence.projects = [];
+	}
+});
