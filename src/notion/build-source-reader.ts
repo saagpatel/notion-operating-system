@@ -96,7 +96,7 @@ export async function readBuildSources(sdk: Client, source: string) {
 			});
 		}
 		if (!result.has_more) {
-			if (result.next_cursor != null)
+			if (result.next_cursor !== null)
 				throw new Error("Unexpected build cursor");
 			return pages;
 		}
