@@ -1,3 +1,5 @@
+import { mkdir, mkdtemp, symlink, rm, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { test, vi, expect } from "vitest";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -92,6 +94,14 @@ test("competing aliases, qualifier symbols and raw punctuation never redirect a 
 	const x = project("one", "My App");
 	expect((await loadRegistry(root))([x])(x)).toBeUndefined();
 });
+test("otherwise eligible alias needs one generation owner in either order", async () => {
+	const rows = [row("one", "R and D"), row("two", "R AND D")];
+	const x = project("one", "R&D");
+	for (const batch of [rows, [...rows].reverse()]) {
+		read.mockResolvedValue(generation(batch));
+		expect((await loadRegistry(root))([x])(x)).toBeUndefined();
+	}
+});
 test("bad identity, source or publication time blocks registry reads", async () => {
 	const one = row("one", "Alpha");
 	for (const rows of [
@@ -134,5 +144,29 @@ test("custom inventories require an explicit generation source", async () => {
 		expect((await loadRegistry(other))([p])(p)?.tool).toBe("codex");
 	} finally {
 		vi.unstubAllEnvs();
+	}
+});
+test("a symlink followed by a parent segment never selects a default generation", async () => {
+	const home = await mkdtemp(join(tmpdir(), "registry-root-"));
+	try {
+		vi.stubEnv("HOME", home);
+		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", undefined);
+		const inventory = join(home, "Projects");
+		const target = join(home, "other", "repo");
+		await mkdir(inventory);
+		await mkdir(target, { recursive: true });
+		await symlink(target, join(inventory, "current"), "dir");
+		const raw = inventory + "/current/..";
+		expect(await readdir(raw)).toContain("repo");
+		read.mockClear();
+		await expect(loadRegistry(raw)).rejects.toThrow(
+			"PORTFOLIO_GENERATION_ROOT",
+		);
+		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", join(home, "published"));
+		await expect(loadRegistry(raw)).rejects.toThrow("parent segments");
+		expect(read).not.toHaveBeenCalled();
+	} finally {
+		vi.unstubAllEnvs();
+		await rm(home, { recursive: true, force: true });
 	}
 });

@@ -16,10 +16,14 @@ type Owner = { projectName: string; relativePath: string };
 export async function loadRegistry(projectsRoot: string) {
 	// Never silently join a custom workspace to the default machine generation.
 	if (
-		path.resolve(projectsRoot) !== path.join(homedir(), "Projects") &&
+		projectsRoot !== path.join(homedir(), "Projects") &&
 		!process.env.PORTFOLIO_GENERATION_ROOT
 	)
 		throw new Error("Custom projects root requires PORTFOLIO_GENERATION_ROOT");
+	// Discovery passes the raw root to readdir but joins child paths.
+	// Never accept a parent segment that could cross a symlink differently.
+	if (projectsRoot.split(path.sep).includes(".."))
+		throw new Error("Projects root must not contain parent segments");
 	const source = await readPortfolioTruth({ legacyPath: "" });
 	const { generationCreatedAt, payload } = source;
 	const generatedAt = payload.generated_at;
