@@ -1,3 +1,4 @@
+import { normalizedReferenceId } from "../../notion/identity-fragment.js";
 import { activityDate } from "../../portfolio-audit/portfolio-truth.js";
 import "../../config/load-default-env.js";
 
@@ -149,8 +150,7 @@ function parseFlags(argv: string[]): Flags {
 	return { live, today };
 }
 
-async function main(): Promise<void> {
-	const argv = process.argv.slice(2);
+export async function main(argv = process.argv.slice(2)): Promise<void> {
 	if (shouldShowHelp(argv)) {
 		process.stdout.write(
 			renderInternalScriptHelp({
@@ -235,6 +235,7 @@ async function main(): Promise<void> {
 	const workflowRunsByProjectId = groupWorkflowRunsByProjectId(events);
 
 	const plans: FieldPlan[] = [];
+	let projectsUpdated = 0;
 	const failures: Array<{ title: string; error: string }> = [];
 
 	for (const page of pages) {
@@ -294,10 +295,16 @@ async function main(): Promise<void> {
 
 		if (flags.live) {
 			try {
-				await api.updatePageProperties({
+				const response = await api.updatePageProperties({
 					pageId: page.id,
 					properties: plan.properties,
 				});
+				if (
+					!normalizedReferenceId(page.id) ||
+					normalizedReferenceId(response.id) !== normalizedReferenceId(page.id)
+				)
+					throw new Error("Update did not acknowledge the requested page");
+				projectsUpdated++;
 			} catch (error) {
 				failures.push({
 					title: page.title,
@@ -315,7 +322,9 @@ async function main(): Promise<void> {
 	}
 
 	const output = {
-		ok: true,
+		ok: failures.length === 0,
+		projectsUpdated,
+		failureCount: failures.length,
 		live: flags.live,
 		scannedProjects: pages.length,
 		projectsNeedingUpdates: plans.length,
@@ -329,6 +338,7 @@ async function main(): Promise<void> {
 		})),
 	};
 
+	if (!output.ok) process.exitCode = 1;
 	recordCommandOutputSummary(output);
 	console.log(JSON.stringify(output, null, 2));
 }
