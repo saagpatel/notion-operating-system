@@ -30,6 +30,7 @@ import {
 	indexTruthProjects,
 	resolveTruthProject,
 	pageIdentity,
+	joinProjectPages,
 	projectPath,
 } from "../../portfolio-audit/portfolio-truth.js";
 import { recordCommandOutputSummary } from "../../cli/command-summary.js";
@@ -145,6 +146,7 @@ export function planTruthRows(
 	live: boolean,
 ) {
 	const selected = new Set<TruthProject>();
+	const joined = joinProjectPages(pages, index.lookup);
 	return selectors.map((selector) => {
 		const match = resolveTruthProject(index, selector);
 		if (!match.row)
@@ -155,22 +157,22 @@ export function planTruthRows(
 		const { display_name: title, path, project_key: key } = project.identity;
 		if (selected.has(project)) throw new AppError("Repeated project selection");
 		selected.add(project);
-		const existing = pages.filter((page) => {
+		const existing = pages.filter((page, i) => {
 			const id = pageIdentity(page);
 			if (!id)
 				throw new AppError("Existing project page has an unreadable identity");
+			const match = joined[i];
+			if (match?.row) return match.row === project;
+			const local = projectPath(id.path ?? "");
 			if (
-				id.title !== title &&
-				!(key && id.key === key) &&
-				projectPath(id.path ?? "") !== path
+				id.title === title ||
+				(key && id.key === key) ||
+				local === path ||
+				local === path + "." ||
+				resolveTruthProject(index, id).row === project
 			)
-				return false;
-			const target = resolveTruthProject(index, id);
-			if (!target.row)
-				throw new AppError(
-					"Existing project page has an ambiguous or unknown identity",
-				);
-			return target.row === project;
+				throw new AppError("Multiple or ambiguous existing project claims");
+			return false;
 		});
 		if (existing.length > 1)
 			throw new AppError("Multiple existing pages match the project");
@@ -265,6 +267,16 @@ async function confirmAcknowledgements(
 			throw new AppError("Invalid project acknowledgement: " + file);
 		known.add(JSON.stringify([receipt.id, receipt.key, receipt.path]));
 		for (const plan of plans) {
+			if (
+				plan.existingId &&
+				normalizedReferenceId(plan.existingId) === receipt.id &&
+				receipt.key &&
+				receipt.key !== plan.key
+			)
+				throw new AppError(
+					"Reconcile conflicting acknowledged page key before retrying: " +
+						file,
+				);
 			if (
 				!(receipt.key && receipt.key === plan.key) &&
 				receipt.path !== plan.path
@@ -443,23 +455,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					"Creation requires a rich-text Project Key property",
 				);
 		}
-		if (lock) {
-			for (const plan of plans)
-				if (
-					plan.existingId &&
-					!known.has(
-						JSON.stringify([
-							normalizedReferenceId(plan.existingId),
-							plan.key,
-							plan.path,
-						]),
-					)
-				)
-					await recordPage(journal, plan, plan.existingId);
-			for (const plan of plans) {
-				if (plan.existingId) {
-					continue;
-				}
+		const writes = plans
+			.filter((plan) => !plan.existingId)
+			.map((plan) => {
 				const project = plan.project;
 				const purpose = collapseWhitespace(project.declared?.purpose);
 				const payload = {
@@ -493,6 +491,35 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 						children: markdownToBlocks(buildMarkdown(project, flags.today)),
 					},
 				};
+
+				for (const [name, value] of Object.entries(payload.body.properties)) {
+					const expected = Object.keys(value);
+					const column = schema.properties[name];
+					if (
+						!column ||
+						expected.length !== 1 ||
+						column.type !== expected[0] ||
+						("name" in column && column.name !== name)
+					)
+						throw new AppError("Incompatible creation property: " + name);
+				}
+				return { plan, payload };
+			});
+		if (flags.live) {
+			if (!lock) throw new AppError("Missing creation lock");
+			for (const plan of plans)
+				if (
+					plan.existingId &&
+					!known.has(
+						JSON.stringify([
+							normalizedReferenceId(plan.existingId),
+							plan.key,
+							plan.path,
+						]),
+					)
+				)
+					await recordPage(journal, plan, plan.existingId);
+			for (const { plan, payload } of writes) {
 				const pending = join(lock, "pending.json");
 				const selector = JSON.stringify({ key: plan.key, path: plan.path });
 				await writeFile(pending, selector, {

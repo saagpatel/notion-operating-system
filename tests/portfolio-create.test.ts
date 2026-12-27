@@ -8,6 +8,25 @@ import {
 	indexTruthProjects,
 	joinProjectPages,
 } from "../src/portfolio-audit/portfolio-truth.js";
+function creationSchema(): Record<string, { type: string }> {
+	return {
+		Name: { type: "title" },
+		"Last Active": { type: "date" },
+		"Current State": { type: "select" },
+		"Portfolio Call": { type: "select" },
+		...Object.fromEntries(
+			[
+				"One-Line Pitch",
+				"Value / Outcome",
+				"Next Move",
+				"Biggest Blocker",
+				"Start Here",
+				"Local Path",
+				"Project Key",
+			].map((name) => [name, { type: "rich_text" }]),
+		),
+	};
+}
 let home: string;
 beforeEach(async () => {
 	home = await mkdtemp(join(tmpdir(), "create-home-"));
@@ -71,7 +90,7 @@ test("creates from the explicit file and preserves the key if another project re
 		expect(request).toHaveBeenCalledTimes(1);
 		request
 			.mockResolvedValueOnce({
-				properties: { "Project Key": { type: "rich_text" } },
+				properties: creationSchema(),
 			})
 			.mockResolvedValueOnce({ id: "a".repeat(32), url: "" });
 		await main(args);
@@ -94,6 +113,7 @@ test("creates from the explicit file and preserves the key if another project re
 			})),
 		});
 		const properties = {
+			Name: { type: "title", title: [{ plain_text: "Alpha" }] },
 			"Project Key": read("Project Key"),
 			"Local Path": read("Local Path"),
 		};
@@ -105,12 +125,26 @@ test("creates from the explicit file and preserves the key if another project re
 			projects: [row("a", "moved"), row("b", "demo ", "Beta")],
 		});
 		const page = { title: "Alpha", id: "one", url: "", properties };
+		const initial = indexTruthProjects({
+			projects: [row("a", "demo "), row("other", "demo", "Other")],
+		});
+		expect(
+			joinProjectPages([page], initial.lookup)[0]?.row?.identity.project_key,
+		).toBe("a");
 		expect(joinProjectPages([page], next.lookup)[0]).toEqual({
 			state: "unknown",
 		});
 		expect(
 			joinProjectPages(
-				[{ ...page, properties: { "Local Path": read("Local Path") } }],
+				[
+					{
+						...page,
+						properties: {
+							Name: properties.Name,
+							"Local Path": read("Local Path"),
+						},
+					},
+				],
 				next.lookup,
 			)[0]?.row?.identity.project_key,
 		).toBeUndefined();
@@ -170,7 +204,7 @@ test("omits unknown activity at creation even when the command has a run date", 
 			request.mockClear();
 			request
 				.mockResolvedValueOnce({
-					properties: { "Project Key": { type: "rich_text" } },
+					properties: creationSchema(),
 				})
 				.mockResolvedValueOnce({ id: "a".repeat(32), url: "" });
 			await main([
@@ -211,7 +245,7 @@ test("preserves the exact requested title through selection and creation", async
 		request.mockClear();
 		request
 			.mockResolvedValueOnce({
-				properties: { "Project Key": { type: "rich_text" } },
+				properties: creationSchema(),
 			})
 			.mockResolvedValueOnce({ id: "a".repeat(32), url: "" });
 		await main(["--live", "--truth-path", file, "--project-title", "Alpha "]);
@@ -257,7 +291,7 @@ test("serializes overlapping creation by key and path", async () => {
 	request
 		.mockReset()
 		.mockResolvedValueOnce({
-			properties: { "Project Key": { type: "rich_text" } },
+			properties: creationSchema(),
 		})
 		.mockImplementationOnce(async () => {
 			await new Promise((resolve) => setTimeout(resolve, 50));
@@ -265,7 +299,7 @@ test("serializes overlapping creation by key and path", async () => {
 			return { id: "a".repeat(32), url: "" };
 		})
 		.mockResolvedValueOnce({
-			properties: { "Project Key": { type: "rich_text" } },
+			properties: creationSchema(),
 		});
 	try {
 		const args = ["--live", "--truth-path", file];
@@ -283,7 +317,7 @@ test("serializes overlapping creation by key and path", async () => {
 		).toHaveLength(1);
 		exists = false;
 		request.mockResolvedValueOnce({
-			properties: { "Project Key": { type: "rich_text" } },
+			properties: creationSchema(),
 		});
 		await expect(main([...args, "--project-key", "a"])).rejects.toThrow(
 			/acknowledged/,
@@ -303,7 +337,7 @@ test("holds the destination after an uncertain POST even if the inventory still 
 	request
 		.mockReset()
 		.mockResolvedValueOnce({
-			properties: { "Project Key": { type: "rich_text" } },
+			properties: creationSchema(),
 		})
 		.mockRejectedValueOnce(new Error("timeout"));
 	inventory.mockReset().mockResolvedValue([]);
@@ -343,7 +377,7 @@ test("dry and live both block missing keys, allow corrected validation retries, 
 	await writeFile(file, JSON.stringify({ projects: [row("a", "demo")] }));
 	const args = ["--truth-path", file, "--project-key", "a"];
 	const live = ["--live", ...args];
-	const schema = { properties: { "Project Key": { type: "rich_text" } } };
+	const schema = { properties: creationSchema() };
 	inventory.mockReset().mockResolvedValue([]);
 	request
 		.mockReset()
@@ -380,7 +414,7 @@ test("environment override wins over a generation with a different key for the s
 	request
 		.mockReset()
 		.mockResolvedValueOnce({
-			properties: { "Project Key": { type: "rich_text" } },
+			properties: creationSchema(),
 		})
 		.mockResolvedValueOnce({ id: "1".repeat(32), url: "" });
 	await main(["--live", "--project-title", "Alpha"]);
@@ -409,7 +443,7 @@ test("remember a selected pre-existing page across a later omission without grow
 		.mockResolvedValueOnce([existing])
 		.mockResolvedValue([]);
 	request.mockReset().mockResolvedValue({
-		properties: { "Project Key": { type: "rich_text" } },
+		properties: creationSchema(),
 	});
 	await main(args);
 	await main(args);
@@ -436,7 +470,7 @@ test("persist the selected identity before the request and hold on lost acknowle
 	request
 		.mockReset()
 		.mockResolvedValueOnce({
-			properties: { "Project Key": { type: "rich_text" } },
+			properties: creationSchema(),
 		})
 		.mockImplementationOnce(async () => {
 			const root = join(home, ".local/state/notion-os/creation-locks");
@@ -452,4 +486,75 @@ test("persist the selected identity before the request and hold on lost acknowle
 	expect(observed).toEqual({ key: "a", path: "demo" });
 	await expect(main(args)).rejects.toThrow(/Reconcile.*demo/);
 	expect(request.mock.calls.map(([op]) => op.method)).toEqual(["get", "post"]);
+});
+
+test("reject competing legacy paths and reassignment of an acknowledged page", async () => {
+	const file = join(home, "truth.json");
+	const args = ["--live", "--truth-path", file, "--project-path", "demo"];
+	await writeFile(file, JSON.stringify({ projects: [row("a", "demo")] }));
+	const rich = (plain_text: string) => ({
+		type: "rich_text",
+		rich_text: [{ plain_text }],
+	});
+	const page = (id: string, title: string, path: string, key?: string) => ({
+		id: id.repeat(32),
+		title,
+		properties: {
+			Name: { type: "title", title: [{ plain_text: title }] },
+			"Local Path": rich(path),
+			...(key ? { "Project Key": rich(key) } : {}),
+		},
+	});
+	inventory
+		.mockReset()
+		.mockResolvedValueOnce([
+			page("1", "Alpha", "demo.", "a"),
+			page("2", "Old", "demo."),
+		])
+		.mockResolvedValue([page("1", "Alpha", "demo")]);
+	request.mockReset().mockResolvedValue({ properties: creationSchema() });
+	const root = join(home, ".local/state/notion-os/creation-locks");
+	await expect(main(args)).rejects.toThrow(/ambiguous/);
+	expect(await readdir(root)).toEqual([]);
+	await main(args);
+	const journal = join(root, (await readdir(root))[0]!);
+	const before = await readFile(journal);
+	await writeFile(file, JSON.stringify({ projects: [row("b", "demo")] }));
+	await expect(main(args)).rejects.toThrow(/conflicting acknowledged/);
+	expect(await readFile(journal)).toEqual(before);
+	expect(request.mock.calls.every(([op]) => op.method === "get")).toBe(true);
+	inventory.mockResolvedValue([]);
+});
+test("preflight the active second row before writing the parked first row", async () => {
+	const file = join(home, "truth.json");
+	const args = [
+		"--truth-path",
+		file,
+		"--project-key",
+		"a",
+		"--project-key",
+		"b",
+	];
+	await writeFile(
+		file,
+		JSON.stringify({
+			projects: [
+				row("a", "demo"),
+				{
+					...row("b", "two", "Second"),
+					derived: { attention_state: "active-product" },
+				},
+			],
+		}),
+	);
+	inventory.mockReset().mockResolvedValue([]);
+	request.mockReset().mockResolvedValue({
+		properties: {
+			...creationSchema(),
+			"Current State": { type: "rich_text" },
+		},
+	});
+	for (const flags of [args, ["--live", ...args]])
+		await expect(main(flags)).rejects.toThrow(/Current State/);
+	expect(request.mock.calls.map(([op]) => op.method)).toEqual(["get", "get"]);
 });
