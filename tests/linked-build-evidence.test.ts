@@ -262,7 +262,17 @@ test("workflow evidence compares identity and classification separately from dis
 		await import("../src/notion/build-source-list.js");
 	const project = "11111111-1111-4111-8111-111111111111";
 	const parent = { type: "data_source_id", data_source_id: data.sourceId };
-	for (const mode of ["color", "name", "id", "missing", "option", "blank"]) {
+	for (const mode of [
+		"color",
+		"name",
+		"id",
+		"missing",
+		"option",
+		"blank",
+		"stableOther",
+		"conflictingName",
+		"conflictingId",
+	]) {
 		let scan = 0;
 		const property = (fresh: boolean) => ({
 			type: "select",
@@ -313,6 +323,52 @@ test("workflow evidence compares identity and classification separately from dis
 									},
 								},
 							},
+							...(["stableOther", "conflictingName", "conflictingId"].includes(
+								mode,
+							)
+								? [
+										{
+											object: "page",
+											id: "55555555-5555-4555-8555-555555555555",
+											parent,
+											archived: false,
+											last_edited_time: "2024-01-03T09:00:00Z",
+											properties: {
+												"Occurred At": {
+													type: "date",
+													id: "occurred",
+													date: {
+														start:
+															mode === "conflictingId"
+																? "2023-12-31"
+																: "2024-01-02",
+														end: null,
+													},
+												},
+												"Local Project": {
+													type: "relation",
+													id: "relation",
+													relation: [{ id: project }],
+													has_more: false,
+												},
+												"Signal Type": {
+													id: "signal",
+													type: "select",
+													select: {
+														id:
+															mode === "conflictingName"
+																? "%77orkflow"
+																: "other",
+														name:
+															mode === "conflictingId"
+																? "Workflow Run"
+																: "Other",
+													},
+												},
+											},
+										},
+									]
+								: []),
 						],
 			}),
 		} as never;
@@ -339,7 +395,7 @@ test("workflow evidence compares identity and classification separately from dis
 				events,
 				data.sourceId,
 			),
-		).toBe(mode === "color");
+		).toBe(mode === "color" || mode === "stableOther");
 	}
 });
 test("direct witnesses cannot turn a date range into a point observation", async () => {
