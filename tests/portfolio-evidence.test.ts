@@ -208,7 +208,7 @@ test("live descriptors cannot rename a column or mix selection evidence into a r
 		};
 		const client = Object.assign(Object.create(DirectNotionClient.prototype), {
 			http: { requestJson: async () => response },
-		}) as DirectNotionClient;
+		}) as InstanceType<typeof DirectNotionClient>;
 		const live = await client.retrieveDataSource(id);
 		const stored = DestinationSchema.parse({
 			alias: "fixture",
