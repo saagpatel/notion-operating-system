@@ -214,7 +214,15 @@ export type WritablePropertyType =
 	| "files";
 
 export interface PropertySchema {
-	relation?: { data_source_id?: string };
+	relation?: {
+		data_source_id?: string;
+		type?: string;
+		single_property?: object;
+		dual_property?: {
+			synced_property_id?: string;
+			synced_property_name?: string;
+		};
+	};
 	rollup?: {
 		relation_property_id?: string;
 		rollup_property_id?: string;
