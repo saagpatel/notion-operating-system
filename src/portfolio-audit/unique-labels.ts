@@ -13,27 +13,25 @@ export function uniqueLabels<T>(rows: T[], label: (row: T) => string) {
 
 // Expand case pairs such as sharp S and SS. Preserve dotless i, which
 // Unicode default caseless matching distinguishes from ordinary I.
-function folded(value: string) {
+function canonicalLabel(value: string) {
 	return value
 		.normalize("NFD")
 		.split("ı")
 		.map((part) => part.toLowerCase().toUpperCase())
 		.join("ı")
 		.normalize("NFC")
-		.trim();
+		.replace(/&/g, " AND ")
+		.trim()
+		.replace(/\s+/gu, " ");
 }
 export function projectLabel(value: string) {
-	const title = folded(value);
-	return (
-		title.replace(/&/g, "AND").replace(/[^\p{L}\p{M}\p{N}]+/gu, "") || title
-	);
+	// Every pair that can authorize a match must share the same collision key.
+	const title = canonicalLabel(value);
+	return title.replace(/[^\p{L}\p{M}\p{N}]+/gu, "") || title;
 }
 
-// A loose key may veto a match but cannot establish identity.
 export function equivalentLabel(a: string, b: string) {
-	const canonical = (s: string) =>
-		folded(s).replace(/&/g, " AND ").trim().replace(/\s+/gu, " ");
-	return canonical(a) === canonical(b);
+	return canonicalLabel(a) === canonicalLabel(b);
 }
 
 export function matchProjectLabels<

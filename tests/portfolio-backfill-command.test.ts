@@ -424,6 +424,10 @@ test("caseless competitors block both destinations, including symbol-only labels
 			["ẞ", "ss"],
 			["ΟΣ", "ος"],
 			["++", "++"],
+			["+ +", "+  +"],
+			["+ +", "+\t+"],
+			["Café", "Cafe\u0301"],
+			["R&D", "R and D"],
 		] as const) {
 			evidence.projects = [
 				{ projectName: name, relativePath: "example", primaryTool: "codex" },
