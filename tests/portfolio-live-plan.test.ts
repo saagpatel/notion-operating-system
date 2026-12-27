@@ -589,6 +589,19 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 						},
 					},
 				};
+			if (data.mismatch === "directKey" && id.startsWith("11111111")) {
+				const row = structuredClone(data.pages.get(id)) as {
+					properties: Record<string, unknown>;
+				};
+				row.properties["Project Key"] = {
+					type: "rich_text",
+					id: "key",
+					rich_text: [
+						{ plain_text: "key-b", type: "text", text: { content: "key-b" } },
+					],
+				};
+				return row;
+			}
 			return data.pages.get(id) ?? data.sources.get(id);
 		};
 		updatePageProperties = update;
@@ -1582,7 +1595,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 							])
 							.mockResolvedValueOnce([
 								{
-									id: mismatch === "sameParent" ? sid : eid,
+									id: eid,
 									properties: {
 										"Local Project":
 											mismatch === "excluded"
@@ -1600,6 +1613,25 @@ test("incomplete workflow evidence blocks an older date in both commands without
 										},
 									},
 								},
+								...(mismatch === "sameParent"
+									? [
+											{
+												id: sid,
+												properties: {
+													"Local Project": relation,
+													"Occurred At": {
+														type: "date",
+														date: { start: "2023-01-01" },
+													},
+													"Signal Type": {
+														id: "signal",
+														type: "select",
+														select: { id: "workflow", name: "Workflow Run" },
+													},
+												},
+											},
+										]
+									: []),
 							]);
 					if (refresh && mismatch === "disputed") {
 						seed();
@@ -2465,6 +2497,46 @@ test("a transient session move vetoes stale owners while date changes leave memb
 			}
 	} finally {
 		data.mismatch = "";
+		log.mockRestore();
+	}
+});
+
+test("a competing key on direct read invalidates later stale matches", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const log = vi.spyOn(console, "log").mockImplementation(() => {}),
+		prev = process.exitCode;
+	try {
+		data.source = "generation";
+		data.stale = true;
+		for (const refresh of [true, false])
+			for (const mismatch of ["", "directKey"]) {
+				data.mismatch = mismatch;
+				projects.mockReset().mockResolvedValue(
+					[
+						"11111111-1111-4111-8111-111111111111",
+						"22222222-2222-4222-8222-222222222222",
+					].map((id, i) => ({
+						id,
+						title: i ? "Beta" : "Example",
+						url: "",
+						properties: {
+							"Last Active": { type: "date", id: "active", date: null },
+						},
+					})),
+				);
+				builds.mockReset().mockResolvedValue([]);
+				update.mockClear();
+				if (refresh) await runActivityRefreshCommand({ live: true });
+				else await main(["--live"]);
+				expect(update.mock.calls.length).toBe(mismatch ? 0 : 2);
+			}
+	} finally {
+		data.stale = false;
+		data.mismatch = "";
+		process.exitCode = prev;
 		log.mockRestore();
 	}
 });
