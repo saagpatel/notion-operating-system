@@ -183,3 +183,69 @@ test("bind every session result to a stable property and representation", () => 
 	for (const type of ["formula", "relation"])
 		new RollupSource("item").check({ id: "item", type });
 });
+
+test("live descriptors cannot rename a column or mix selection evidence into a rollup", async () => {
+	const { DirectNotionClient } =
+		await import("../src/notion/direct-notion-client.js");
+	const { DestinationSchema } = await import("../src/types.js");
+	const id = "5".repeat(32);
+	for (const type of ["select", "status"]) {
+		const choices = { options: [{ id: "one", name: "Active" }] };
+		const response = {
+			id,
+			properties: {
+				BadTitle: { id: "bad", type: "title", name: "Name" },
+				Mixed: {
+					id: "mixed",
+					name: "Mixed",
+					type,
+					[type]: choices,
+					rollup: { function: "count" },
+				},
+				Name: { id: "title", type: "title" },
+				State: { id: "state", name: 3, type, [type]: choices },
+				Other: { id: "other", name: "State", type, [type]: choices },
+				Count: {
+					id: "count",
+					type: "rollup",
+					rollup: { function: "count" },
+					[type]: choices,
+				},
+				Valid: { id: "ok", name: "Valid", type: "checkbox" },
+			},
+		};
+		const client = Object.assign(Object.create(DirectNotionClient.prototype), {
+			http: { requestJson: async () => response },
+		}) as InstanceType<typeof DirectNotionClient>;
+		const live = await client.retrieveDataSource(id);
+		const stored = DestinationSchema.parse({
+			alias: "fixture",
+			sourceUrl: "https://example.invalid/",
+			destinationType: "data_source",
+			mode: "create_new_page",
+			schemaSnapshot: JSON.parse(JSON.stringify(live)),
+		}).schemaSnapshot!;
+		expect(stored.titlePropertyName).toBe("Name");
+		expect(live.titlePropertyName).toBe("Name");
+		Reflect.deleteProperty(response.properties, "Name");
+		await expect(client.retrieveDataSource(id)).rejects.toThrow(
+			/title property/,
+		);
+		for (const { properties } of [live, stored]) {
+			for (const name of ["State", "Other", "Count", "BadTitle", "Mixed"]) {
+				expect(properties[name]).toMatchObject({
+					name,
+					unsupported: true,
+					writable: false,
+				});
+				expect(properties[name]).not.toHaveProperty("selectionOptions");
+			}
+			expect(properties["Valid"]).toEqual({
+				id: "ok",
+				name: "Valid",
+				type: "checkbox",
+				writable: true,
+			});
+		}
+	}
+});
