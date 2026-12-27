@@ -475,13 +475,18 @@ test("readback preserves creation evidence and propagates transport failures", a
 	);
 	for (const stamp of ["2026-01-02T00:00:00Z", undefined]) {
 		requestJson.mockResolvedValueOnce({
-			id: "page",
+			id: "11111111-1111-4111-8111-111111111111",
 			properties: {},
 			created_time: stamp,
 		});
-		expect((await client.retrievePageState("page")).createdTime).toBe(stamp);
+		expect(
+			(await client.retrievePageState("11111111-1111-4111-8111-111111111111"))
+				.createdTime,
+		).toBe(stamp);
 	}
 	const error = new Error("transport");
 	requestJson.mockRejectedValueOnce(error);
-	await expect(client.retrieveFullTitle("page", "title")).rejects.toBe(error);
+	await expect(
+		client.retrieveFullTitle("11111111-1111-4111-8111-111111111111", "title"),
+	).rejects.toBe(error);
 });
