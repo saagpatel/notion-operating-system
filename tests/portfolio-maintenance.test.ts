@@ -269,7 +269,13 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			],
 			["Beta", "unsafe"],
 			["Beta", "unsafe"],
-			[{ richText: [{ text: "other", font: { bold: true } }] }, "safe", "k-c"],
+			[
+				{ richText: [{ text: "other", font: { bold: true } }] },
+				"safe",
+				"k-c",
+				"Tools",
+				"Service",
+			],
 		]);
 		await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
 		const { projects, scope, lookupTruth } =
