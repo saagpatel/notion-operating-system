@@ -91,6 +91,19 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 						? structuredClone(cache.get(source))
 						: await builds();
 					cache.set(source, rows);
+					if (repeat && data.creation === "added" && rows.length)
+						rows.push({
+							...rows[0],
+							id: "88888888-8888-4888-8888-888888888888",
+							properties: {
+								...rows[0].properties,
+								"Session Date": {
+									type: "date",
+									id: "session",
+									date: { start: "2024-01-05" },
+								},
+							},
+						});
 					if (repeat && data.creation === "moved" && rows.length)
 						rows[0].properties["Local Project"].relation = [];
 					if (repeat && data.advance && rows.length === 2)
@@ -650,10 +663,17 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			"different",
 			"advance",
 			"moved",
+			"added",
 		]) {
 			data.creation = mode;
 			data.advance = mode === "advance";
-			const key = ["missing", "different", "advance", "moved"].includes(mode)
+			const key = [
+				"missing",
+				"different",
+				"advance",
+				"moved",
+				"added",
+			].includes(mode)
 				? "Session Date"
 				: mode;
 			builds
