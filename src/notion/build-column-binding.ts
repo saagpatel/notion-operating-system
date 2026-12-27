@@ -37,7 +37,8 @@ async function columns(sdk: Client, id: string) {
 		if (
 			!c ||
 			c.type !== type ||
-			!c.id?.trim() ||
+			typeof c.id !== "string" ||
+			!c.id.trim() ||
 			markedPayload(c) ||
 			(c.name !== undefined && c.name !== name) ||
 			Object.values(properties).filter(
@@ -118,7 +119,13 @@ export async function buildBindings(
 					!signal ||
 					propertyKey(signal.id) !== found.id ||
 					!Array.isArray(options) ||
-					options.some((o) => !o?.id?.trim() || !o.name?.trim())
+					options.some(
+						(o) =>
+							typeof o?.id !== "string" ||
+							typeof o.name !== "string" ||
+							!o.id.trim() ||
+							!o.name.trim(),
+					)
 				)
 					return false;
 				const matches = options.filter(
@@ -146,6 +153,7 @@ export async function buildBindings(
 		id: string,
 		sessions: DataSourcePageRef[],
 		destinationId: unknown,
+		outgoing?: string[],
 	) {
 		if (
 			!build ||
@@ -159,6 +167,15 @@ export async function buildBindings(
 			return false;
 		if (relation.type === "single_property")
 			return !!relation.single_property && !relation.dual_property;
+		const included = new Set(outgoing?.map(normalizedReferenceId));
+		if (
+			outgoing &&
+			sessions.some(
+				(row) =>
+					linked(row, id) && !included.has(normalizedReferenceId(row.id)),
+			)
+		)
+			return false;
 		const source = build?.("Local Project", "relation");
 		return (
 			relation.type === "dual_property" &&

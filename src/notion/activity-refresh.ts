@@ -505,10 +505,11 @@ export async function runActivityRefreshCommand(
 			let linksAt = at;
 			if (
 				change.lastBuildSessionDate &&
-				(!(await confirmLatest(
+				!(await confirmLatest(
 					sdk,
 					{
 						observed,
+						bind,
 						observeSessions: (rows) => {
 							latestSessions = rows;
 							linksAt = new Date().toISOString();
@@ -527,8 +528,7 @@ export async function runActivityRefreshCommand(
 					if (!buildReadFailures.includes(page.id))
 						buildReadFailures.push(page.id);
 					return false;
-				})) ||
-					!(await bind()).dates(page.id, buildPages, eventPages))
+				}))
 			) {
 				delete updates["Last Build Session Date"];
 				delete change.lastBuildSessionDate;
@@ -556,7 +556,12 @@ export async function runActivityRefreshCommand(
 				nextBuildSessionIds &&
 				(!latestSessions ||
 					!completeBuildLinks(latestSessions) ||
-					!(await bind()).paired(page.id, latestSessions, links?.id) ||
+					!(await bind()).paired(
+						page.id,
+						latestSessions,
+						links?.id,
+						nextBuildSessionIds,
+					) ||
 					!(await confirmNewLinks(
 						api,
 						page.id,

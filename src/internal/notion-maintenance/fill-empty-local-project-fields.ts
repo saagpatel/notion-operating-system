@@ -386,9 +386,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			)?.date?.start;
 			if (
 				day &&
-				(!(await confirmLatest(
+				!(await confirmLatest(
 					sdk,
-					{ observed: flags.today < TODAY ? flags.today : TODAY },
+					{ bind, observed: flags.today < TODAY ? flags.today : TODAY },
 					api,
 					page.id,
 					day,
@@ -401,8 +401,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					if (!buildReadFailures.includes(page.id))
 						buildReadFailures.push(page.id);
 					return false;
-				})) ||
-					!(await bind()).dates(page.id, buildPages, eventPages))
+				}))
 			) {
 				delete plan.properties[buildField];
 				withheldSources++;

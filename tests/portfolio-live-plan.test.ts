@@ -111,6 +111,22 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 						? structuredClone(cache.get(source))
 						: await builds();
 					cache.set(source, rows);
+					if (
+						repeat &&
+						source !== data.buildId &&
+						data.mismatch === "newExcluded"
+					)
+						rows.push({
+							id: "88888888-8888-4888-8888-888888888888",
+							properties: {
+								"Local Project": {
+									type: "relation",
+									id: "stale",
+									relation: [],
+									has_more: false,
+								},
+							},
+						});
 					if (repeat && data.creation === "added" && rows.length)
 						rows.push({
 							...rows[0],
@@ -240,7 +256,12 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 							},
 							"Session Date": {
 								type: "date",
-								id: data.mismatch === "session" ? "new" : "session",
+								id:
+									data.initial === "numeric"
+										? 42
+										: data.mismatch === "session"
+											? "new"
+											: "session",
 							},
 							"Signal Type": {
 								type: "select",
@@ -924,7 +945,7 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 			update.mockClear();
 			await runActivityRefreshCommand({ live: true });
 			const patch = update.mock.calls[0]?.[0].properties;
-			if (mode === "moved" || mode === "late") {
+			if (mode === "added" || mode === "moved" || mode === "late") {
 				expect(update).not.toHaveBeenCalled();
 				continue;
 			}
@@ -1250,6 +1271,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 				"pair",
 				"oneway",
 				"excluded",
+				"newExcluded",
 				"incomplete",
 			])
 				for (const refresh of [false, true]) {
@@ -1776,8 +1798,9 @@ test("initial source outages preserve independent updates and report failure", a
 						"sessions",
 						"session schema",
 						"SDK session schema",
+						"numeric",
 					]
-				: ["events", "sessions", "SDK session schema"]) {
+				: ["events", "sessions", "SDK session schema", "numeric"]) {
 				data.initial = initial;
 				process.exitCode = 0;
 				projects.mockReset().mockResolvedValue([
@@ -1831,6 +1854,7 @@ test("initial source outages preserve independent updates and report failure", a
 						? { "Build Sessions": { relation: [{ id: session }] } }
 						: {}),
 				});
+				if (initial === "numeric") continue;
 				expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
 					inventoryFailures: [initial],
 					ok: false,
