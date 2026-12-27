@@ -155,12 +155,26 @@ export async function buildBindings(
 		sessions: DataSourcePageRef[],
 		destinationId: unknown,
 		outgoing: string[],
+		direct: Column["relation"],
 	) {
 		if (
 			!build ||
 			!sessions.every((row) => local(buildProject, row)) ||
 			!target ||
 			!relation ||
+			!direct ||
+			direct.type !== relation.type ||
+			normalizedReferenceId(direct.data_source_id) !==
+				normalizedReferenceId(buildId) ||
+			(relation.type === "dual_property" &&
+				("single_property" in direct ||
+					propertyKey(direct.dual_property?.synced_property_id) !==
+						propertyKey(relation.dual_property?.synced_property_id))) ||
+			(relation.type === "single_property" &&
+				("dual_property" in direct ||
+					!direct.single_property ||
+					typeof direct.single_property !== "object" ||
+					Array.isArray(direct.single_property))) ||
 			propertyKey(target.id) !== propertyKey(destinationId) ||
 			normalizedReferenceId(relation.data_source_id) !==
 				normalizedReferenceId(buildId)

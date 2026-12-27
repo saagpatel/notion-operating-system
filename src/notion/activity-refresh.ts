@@ -384,7 +384,13 @@ export async function runActivityRefreshCommand(
 		);
 		if (
 			nextBuildSessionIds &&
-			!binding.paired(page.id, buildPages, links?.id, nextBuildSessionIds)
+			!binding.paired(
+				page.id,
+				buildPages,
+				links?.id,
+				nextBuildSessionIds,
+				relation?.relation,
+			)
 		)
 			nextBuildSessionIds = undefined;
 		if (
@@ -586,6 +592,7 @@ export async function runActivityRefreshCommand(
 						latestSessions,
 						links?.id,
 						nextBuildSessionIds,
+						relation?.relation,
 					);
 				const confirmed =
 					paired &&

@@ -51,7 +51,11 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 				type: "relation",
 				id: "links",
 				writable: true,
-				relation: { data_source_id: "44444444-4444-4444-8444-444444444444" },
+				relation: {
+					data_source_id: "44444444-4444-4444-8444-444444444444",
+					type: "dual_property",
+					dual_property: { synced_property_id: "relation" },
+				},
 			},
 			"Last Active": { type: "date", id: "active" },
 			Stack: { type: "rich_text", id: "stack" },
@@ -309,6 +313,21 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 				Object.assign(properties, {
 					Unrelated: { id: "unrelated", type: "unsupported" },
 				});
+				if (data.mismatch === "conflictingReaders")
+					return {
+						id,
+						properties: {
+							...properties,
+							"Build Sessions": {
+								...properties["Build Sessions"],
+								relation: {
+									data_source_id: data.buildId,
+									type: "single_property",
+									single_property: {},
+								},
+							},
+						},
+					};
 				Object.assign(
 					properties["Build Sessions"].relation,
 					data.mismatch === "reverseNumeric" ||
@@ -1363,6 +1382,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 				"pair",
 				"reverse",
 				"reverseNumeric",
+				"conflictingReaders",
 				"disputed",
 				"oneway",
 				"excluded",
@@ -1372,7 +1392,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 				for (const refresh of [false, true]) {
 					data.mismatch = mismatch;
 					existing.length = 0;
-					if (mismatch === "disputed")
+					if (mismatch === "conflictingReaders" || mismatch === "disputed")
 						existing.push({ id: "88888888-8888-4888-8888-888888888888" });
 					const incomplete = mismatch === "incomplete";
 					data.lifecycle = lifecycle;
@@ -1432,9 +1452,13 @@ test("incomplete workflow evidence blocks an older date in both commands without
 						update.mock.calls[0]?.[0].properties["Last Build Session Date"],
 					).toEqual(
 						mismatch &&
-							!["pair", "reverse", "reverseNumeric", "disputed"].includes(
-								mismatch,
-							)
+							![
+								"pair",
+								"reverse",
+								"reverseNumeric",
+								"conflictingReaders",
+								"disputed",
+							].includes(mismatch)
 							? undefined
 							: { date: { start: "2024-01-02" } },
 					);
@@ -1446,6 +1470,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 								"pair",
 								"reverse",
 								"reverseNumeric",
+								"conflictingReaders",
 								"disputed",
 								"oneway",
 							].includes(mismatch)
