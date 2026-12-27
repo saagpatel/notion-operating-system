@@ -1,5 +1,6 @@
 import { activeSource } from "./build-source-list.js";
 import {
+	selectorEvidence,
 	ambiguousInventoryId,
 	sameTitleEvidence,
 	hydrationPreview,
@@ -222,9 +223,29 @@ export async function confirmPage(
 		normalizedReferenceId(now.id) !== normalizedReferenceId(page.id) ||
 		!snapshotRevision(page.lastEditedTime) ||
 		now.lastEditedTime !== page.lastEditedTime ||
-		[...(identity ? ["Project Key", "Local Path"] : []), ...required].some(
-			(name) => !isDeepStrictEqual(page.properties[name], now.properties[name]),
-		)
+		(identity &&
+			(["Project Key", "Local Path"] as const).some(
+				(name) =>
+					!isDeepStrictEqual(
+						selectorEvidence(page, name),
+						selectorEvidence(
+							{ properties: now.properties as DataSourcePageRef["properties"] },
+							name,
+						),
+					),
+			)) ||
+		required.some((name) => {
+			const original = page.properties[name],
+				current = now.properties[name] as NotionPageProperty | undefined;
+			return (
+				!current ||
+				!original ||
+				!isDeepStrictEqual(
+					{ ...original, id: propertyKey(original.id) },
+					{ ...current, id: propertyKey(current.id) },
+				)
+			);
+		})
 	)
 		throw new DestinationConflict(
 			"Project changed or could not be verified before update. Refresh the inventory.",
