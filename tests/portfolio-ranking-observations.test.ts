@@ -65,3 +65,51 @@ for (const kind of ["session", "event"] as const)
 			expect(duplicate.conflicts(a)).toBe(true);
 		},
 	);
+test("each ranking field independently vetoes only its source and owner", () => {
+	const initial = row("3".repeat(32), a, "2024-01-01"),
+		other = row("4".repeat(32), b, "2024-01-01");
+	const updated = row(initial.id, a, "2024-01-05");
+	for (const [field, value, kind] of [
+		["Session Date", updated.properties["Session Date"], "session"],
+		["Occurred At", updated.properties["Occurred At"], "event"],
+		[
+			"Signal Type",
+			{ type: "select", select: { id: "option", name: "Run" } },
+			"event",
+		],
+		["createdTime", "2024-01-01T09:00:00Z", "session"],
+	] as const) {
+		for (const source of ["session", "event"] as const) {
+			const tracker = rankingObservations([initial, other], source);
+			tracker.observe([
+				field === "createdTime"
+					? { ...initial, createdTime: value }
+					: {
+							...initial,
+							properties: { ...initial.properties, [field]: value },
+						},
+				other,
+			]);
+			expect(tracker.conflicts(a)).toBe(source === kind);
+			expect(tracker.conflicts(b)).toBe(false);
+		}
+	}
+	for (const malformed of [
+		{ ...initial, id: "bad" },
+		{
+			...initial,
+			properties: {
+				...initial.properties,
+				"Local Project": {
+					...initial.properties["Local Project"],
+					relation: [{ id: "bad" }],
+				},
+			},
+		},
+	]) {
+		const tracker = rankingObservations([initial, other], "event");
+		tracker.observe([malformed, other]);
+		tracker.observe([initial, other]);
+		expect(tracker.conflicts(b)).toBe(true);
+	}
+});
