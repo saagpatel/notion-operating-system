@@ -540,6 +540,7 @@ test("snapshot attention requires a unique exact title on both sides", async () 
 		["Whitespace", "parked"],
 		[" Whitespace ", "active-product"],
 		["Twin", "parked"],
+		["Padded", "parked"],
 		[" Unique ", "parked"],
 		["Control", "active-product"],
 	];
@@ -558,6 +559,8 @@ test("snapshot attention requires a unique exact title on both sides", async () 
 				"Whitespace",
 				"Twin",
 				"Twin",
+				"Padded",
+				" Padded ",
 				"Unique",
 				"Control",
 			].map((title, i) => ({
