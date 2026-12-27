@@ -360,3 +360,49 @@ test("validate original direct IDs and use previews only to prove presence", asy
 		"Build Sessions",
 	);
 });
+
+test("only exact ID spellings and at most 100 links authorize replacement", async () => {
+	data.sources = [];
+	data.events = [];
+	for (const count of [99, 100]) {
+		const relation = Array.from({ length: count }, (_, i) => ({
+			id: "bbbbbbbb-bbbb-4bbb-8bbb-" + String(i).padStart(12, "0"),
+		}));
+		data.projects = [
+			{
+				...page(1, "One", "one"),
+				properties: {
+					"Build Sessions": { type: "relation", has_more: false, relation },
+				},
+			},
+		];
+		data.builds = [build];
+		expect(await run()).toMatchObject({
+			buildDateUpdates: 1,
+			withheldBuildRelations: count === 100 ? 1 : 0,
+		});
+		const props = update.mock.calls[0]![0].properties;
+		if (count === 99)
+			expect(props["Build Sessions"].relation).toEqual([
+				...relation,
+				{ id: build.id },
+			]);
+		else expect(props).not.toHaveProperty("Build Sessions");
+	}
+	data.projects = [page(1, "One", "one")];
+	for (const bad of [
+		" " + id(4),
+		id(4) + " ",
+		id(4) + "\n",
+		id(4).replace("-", ""),
+	]) {
+		data.builds = [{ ...build, id: bad }];
+		expect(await run()).toMatchObject({
+			buildDateUpdates: 1,
+			withheldBuildRelations: 1,
+		});
+		expect(update.mock.calls[0]![0].properties).not.toHaveProperty(
+			"Build Sessions",
+		);
+	}
+});
