@@ -68,10 +68,34 @@ export async function confirmPage(
 	fields: string[],
 ) {
 	const now = await api.retrievePageState(page.id);
-	const selectors = Object.keys(page.properties).filter(
-		(k) => page.properties[k]?.type === "title",
-	);
+	const titles = (properties: Record<string, unknown>) =>
+		Object.keys(properties).filter(
+			(k) => (properties[k] as { type?: unknown } | null)?.type === "title",
+		);
+	const selectors = [...titles(page.properties), ...titles(now.properties)];
+	const required = [
+		...fields,
+		...(fields.includes("Last Meaningful Work") ? ["Last Active"] : []),
+	];
+	const present = (properties: Record<string, unknown>, key: string) => {
+		const cell = properties[key];
+		return (
+			Object.hasOwn(properties, key) &&
+			cell !== null &&
+			typeof cell === "object" &&
+			!Array.isArray(cell) &&
+			"type" in cell &&
+			typeof cell.type === "string" &&
+			Object.hasOwn(cell, cell.type) &&
+			!markedPayload(cell)
+		);
+	};
 	if (
+		!fields.length ||
+		required.some(
+			(name) =>
+				!present(page.properties, name) || !present(now.properties, name),
+		) ||
 		!normalizedReferenceId(source) ||
 		normalizedReferenceId(now.parentDataSourceId) !==
 			normalizedReferenceId(source) ||
@@ -82,13 +106,7 @@ export async function confirmPage(
 		normalizedReferenceId(now.id) !== normalizedReferenceId(page.id) ||
 		!snapshotRevision(page.lastEditedTime) ||
 		now.lastEditedTime !== page.lastEditedTime ||
-		[
-			...selectors,
-			"Project Key",
-			"Local Path",
-			...fields,
-			...(fields.includes("Last Meaningful Work") ? ["Last Active"] : []),
-		].some(
+		[...selectors, "Project Key", "Local Path", ...required].some(
 			(name) => !isDeepStrictEqual(page.properties[name], now.properties[name]),
 		)
 	)

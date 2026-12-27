@@ -21,69 +21,82 @@ test("distinguishes empty dates from invalid observations", () => {
 		sourceDay({ ...column, date: { start: "2026-03-03T02:00:00Z" } }, at),
 	).toBe("2026-03-02");
 });
-test("an intervening operator correction vetoes the whole identity repair even in the same revision", async () => {
-	const { confirmPage } =
-		await import("../src/notion/portfolio-date-evidence.js");
-	const id = "11111111-1111-4111-8111-111111111111";
-	const path = (name: string) => ({
-		type: "rich_text",
-		rich_text: [{ plain_text: name }],
-	});
-	const page = {
-		id,
-		url: "",
-		title: "Alpha",
-		lastEditedTime: "2024-02-03T01:00:00Z",
-		properties: { "Local Path": path("alpha.") },
-	};
-	const api = {
-		retrievePageState: async () => ({
-			...page,
-			archived: false,
-			inTrash: false,
-			parentType: "data_source_id",
-			parentDataSourceId: data.sourceId,
-			properties: { "Local Path": path("beta") },
-		}),
-	};
-	await expect(
-		confirmPage(
-			api as unknown as Parameters<typeof confirmPage>[0],
-			page,
-			data.sourceId,
-			["Project Key", "Local Path"],
-		),
-	).rejects.toThrow(/changed/);
-});
 
-test("confirmation rechecks the date behind a description in the same revision", async () => {
+test("checks target presence, ownership, revision and description dependencies separately", async () => {
 	const { confirmPage } =
 		await import("../src/notion/portfolio-date-evidence.js");
 	const id = "11111111-1111-4111-8111-111111111111";
-	const date = (start: string) => ({ type: "date", date: { start } });
+	const text = { type: "rich_text", rich_text: [] };
+	const title = { type: "title", title: [{ plain_text: "Alpha" }] };
+	const props = {
+		"Local Path": text,
+		"Project Key": text,
+		"Last Active": { type: "date", date: { start: "2024-01-01" } },
+		"Last Meaningful Work": text,
+	};
 	const page = {
 		id,
 		url: "",
 		title: "Alpha",
 		lastEditedTime: "2024-02-03T01:00:00Z",
-		properties: { "Last Active": date("2024-01-01") },
+		properties: { ...props, Name: title },
 	};
-	const api = {
-		retrievePageState: async () => ({
-			...page,
-			archived: false,
-			inTrash: false,
-			parentType: "data_source_id",
-			parentDataSourceId: data.sourceId,
-			properties: { "Last Active": date("2024-02-02") },
-		}),
+	const now = {
+		...page,
+		archived: false,
+		inTrash: false,
+		parentType: "data_source_id",
+		parentDataSourceId: data.sourceId,
 	};
-	await expect(
-		confirmPage(
+	const fields = ["Last Meaningful Work"];
+	function check(
+		before: Parameters<typeof confirmPage>[1],
+		after:
+			| typeof now
+			| (Omit<typeof now, "properties"> & {
+					properties: Record<string, unknown>;
+			  }),
+		targets = fields,
+	) {
+		const api = { retrievePageState: async () => after };
+		return confirmPage(
 			api as unknown as Parameters<typeof confirmPage>[0],
-			page,
+			before,
 			data.sourceId,
-			["Last Meaningful Work"],
+			targets,
+		);
+	}
+	await expect(check(page, now)).resolves.toBeUndefined();
+	await expect(
+		check(page, { ...now, lastEditedTime: "2024-02-03T01:00:01Z" }),
+	).rejects.toThrow(/changed/);
+	await expect(check({ ...page, properties: props }, now)).rejects.toThrow(
+		/changed/,
+	);
+	await expect(check(page, now, ["Missing"])).rejects.toThrow(/changed/);
+	await expect(
+		check(page, {
+			...now,
+			properties: {
+				...page.properties,
+				"Last Active": { type: "date", date: { start: "2024-02-02" } },
+			},
+		}),
+	).rejects.toThrow(/changed/);
+	await expect(
+		check(
+			page,
+			{
+				...now,
+				properties: {
+					...page.properties,
+					"Local Path": {
+						type: "rich_text",
+						rich_text: [{ plain_text: "Beta" }],
+					},
+				},
+			},
+			["Project Key", "Local Path"],
 		),
 	).rejects.toThrow(/changed/);
 });
