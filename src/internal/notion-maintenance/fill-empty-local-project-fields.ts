@@ -182,7 +182,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const workspaceIds = await WorkspaceIds.load();
 
 	const [
-		{ projects: intelligenceProjects },
+		{ projects: intelligenceProjects, sourceCoverage },
 		pages,
 		buildPages,
 		researchPages,
@@ -338,6 +338,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		projectsUpdated,
 		failureCount: failures.length,
 		live: flags.live,
+		sourceCoverage,
 		scannedProjects: pages.length,
 		withheldTitles,
 		projectsNeedingUpdates: plans.length,

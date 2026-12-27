@@ -201,7 +201,7 @@ test("dataset preserves generation Stack separately from contradictory workbook 
 		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", join(workspace, ".published"));
 		await mkdir(join(workspace, "Alpha"));
 		await mkdir(join(workspace, "Beta"));
-		await writeFile(join(workspace, "PORTFOLIO-AUDIT-REPORT.md"), "");
+
 		const workbook = createWorkbook();
 		const sheet = workbook.addWorksheet("Projects");
 		sheet.addRow(["Project Name", "Stack"]);
@@ -219,7 +219,26 @@ test("dataset preserves generation Stack separately from contradictory workbook 
 		vi.resetModules();
 		const { buildProjectIntelligenceDataset } =
 			await import("../src/portfolio-audit/project-intelligence.js");
-		const { projects } = await buildProjectIntelligenceDataset();
+		// No Markdown file is present on the first pass.
+		const { projects, sourceCoverage } =
+			await buildProjectIntelligenceDataset();
+		expect(sourceCoverage).toEqual({
+			reportDetails: "unavailable",
+			inventoryRows: 2,
+			registryMatches: 1,
+			workbookTitleMatches: 2,
+		});
+		await writeFile(
+			join(workspace, "PORTFOLIO-AUDIT-REPORT.md"),
+			"## Section\n### Alpha\n**Path:** Alpha\n**Stack:** Contradiction\n**What works:** Stale text\n",
+		);
+		const repeated = await buildProjectIntelligenceDataset();
+		expect(repeated.sourceCoverage).toEqual(sourceCoverage);
+		expect(repeated.projects[0]).toMatchObject({
+			stack: "Legacy",
+			verifiedStack: ["Swift", "Rust"],
+			whatWorks: "",
+		});
 		expect(projects).toHaveLength(2);
 		expect(projects[1]).toMatchObject({
 			projectName: "Beta",

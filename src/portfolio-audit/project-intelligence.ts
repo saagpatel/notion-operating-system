@@ -10,7 +10,6 @@ import type ExcelJS from "exceljs";
 
 const PROJECTS_ROOT =
 	process.env["PROJECTS_ROOT"] ?? path.join(homedir(), "Projects");
-const REPORT_PATH = path.join(PROJECTS_ROOT, "PORTFOLIO-AUDIT-REPORT.md");
 const WORKBOOK_PATH = path.join(PROJECTS_ROOT, "PORTFOLIO-AUDIT-REPORT.xlsx");
 
 const GROUP_DIRECTORIES = [
@@ -200,14 +199,18 @@ interface ProjectSignals {
 
 interface ParsedSources {
 	workbookRows: Map<string, WorkbookRow>;
-	detailEntries: Map<string, DetailEntry>;
-	detailEntriesByPath: Map<string, DetailEntry>;
 	registryEntries: Awaited<ReturnType<typeof loadRegistry>>;
 }
 
 export async function buildProjectIntelligenceDataset(): Promise<{
 	projects: ProjectIntelligenceRow[];
 	scope: ScopeReconciliation;
+	sourceCoverage: {
+		reportDetails: "unavailable";
+		inventoryRows: number;
+		registryMatches: number;
+		workbookTitleMatches: number;
+	};
 }> {
 	const [inventory, discoveredAll, sources] = await Promise.all([
 		discoverInventoryProjects(),
@@ -218,7 +221,6 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 	const inventoryByKey = new Map(
 		inventory.map((item) => [normalizeKey(item.projectName), item] as const),
 	);
-	const detailByPath = sources.detailEntriesByPath;
 	const registryFor = sources.registryEntries(inventory);
 
 	const projects = await Promise.all(
@@ -226,17 +228,13 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 			const workbookRow = sources.workbookRows.get(
 				normalizeKey(project.projectName),
 			);
-			const detail =
-				detailByPath.get(normalizePathKey(project.relativePath)) ??
-				sources.detailEntries.get(normalizeKey(project.projectName));
 			const registry = registryFor(project);
 			const projectPath = path.join(PROJECTS_ROOT, project.relativePath);
-			const signals = await inspectProjectSignals(projectPath, detail);
+			const signals = await inspectProjectSignals(projectPath);
 
 			return buildProjectRow({
 				inventory: project,
 				workbookRow,
-				detail,
 				registry,
 				signals,
 			});
@@ -254,6 +252,17 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 			left.projectName.localeCompare(right.projectName),
 		),
 		scope,
+		// Counts describe source availability, not destination eligibility.
+		sourceCoverage: {
+			reportDetails: "unavailable",
+			inventoryRows: inventory.length,
+			registryMatches: inventory.filter(
+				(project) => registryFor(project) !== undefined,
+			).length,
+			workbookTitleMatches: inventory.filter((project) =>
+				sources.workbookRows.has(normalizeKey(project.projectName)),
+			).length,
+		},
 	};
 }
 
@@ -783,19 +792,12 @@ function buildProjectRow(input: {
 }
 
 async function loadParsedSources(): Promise<ParsedSources> {
-	const [reportText, registryEntries, workbookRows] = await Promise.all([
-		fs.readFile(REPORT_PATH, "utf8"),
+	const [registryEntries, workbookRows] = await Promise.all([
 		loadRegistry(PROJECTS_ROOT),
 		loadWorkbookRows(),
 	]);
 
-	const detailEntries = parseDetailSections(reportText);
-	return {
-		workbookRows: workbookRows,
-		detailEntries: detailEntries.byName,
-		detailEntriesByPath: detailEntries.byPath,
-		registryEntries,
-	};
+	return { workbookRows, registryEntries };
 }
 
 async function loadWorkbookRows(): Promise<Map<string, WorkbookRow>> {
@@ -1015,143 +1017,6 @@ function buildScopeReconciliation(input: {
 		matchedProjectCount: input.auditedProjects.length - unmatchedAudited.length,
 		extraDiscovered,
 		unmatchedAudited,
-	};
-}
-
-function parseDetailSections(reportText: string): {
-	byName: Map<string, DetailEntry>;
-	byPath: Map<string, DetailEntry>;
-} {
-	const lines = reportText.split("\n");
-	const byName = new Map<string, DetailEntry>();
-	const byPath = new Map<string, DetailEntry>();
-	let currentSection = "";
-	let currentHeading = "";
-	let buffer: string[] = [];
-
-	const flush = () => {
-		if (!currentHeading) {
-			return;
-		}
-		const detail = parseDetailBlock(
-			currentSection,
-			currentHeading,
-			buffer.join("\n").trim(),
-		);
-		byName.set(normalizeKey(detail.headingName), detail);
-		if (detail.relativePath) {
-			byPath.set(normalizePathKey(detail.relativePath), detail);
-		}
-		buffer = [];
-	};
-
-	for (const line of lines) {
-		if (line.startsWith("## ")) {
-			flush();
-			currentSection = line.replace(/^##\s+/, "").trim();
-			currentHeading = "";
-			continue;
-		}
-		if (line.startsWith("### ")) {
-			flush();
-			currentHeading = line.replace(/^###\s+/, "").trim();
-			continue;
-		}
-		if (currentHeading) {
-			buffer.push(line);
-		}
-	}
-
-	flush();
-	return { byName, byPath };
-}
-
-function parseDetailBlock(
-	sectionName: string,
-	heading: string,
-	text: string,
-): DetailEntry {
-	const headingName = heading.replace(/^\d+\.?\s+/, "").trim();
-	const purposeBlock = extractSectionBlock(text, "Purpose");
-	const technicalBlock = extractSectionBlock(text, "Technical Profile");
-	const strategicBlock = extractSectionBlock(text, "Strategic Assessment");
-
-	return {
-		headingName,
-		sectionName,
-		relativePath: extractInlineField(text, "Path")?.replace(/^\.\/+/, ""),
-		category: extractInlineField(text, "Category"),
-		summary: extractInlineField(text, "Summary"),
-		problemSolved: firstNonEmpty(
-			extractListItem(purposeBlock, "Problem solved"),
-			extractInlineField(text, "Purpose"),
-		),
-		intendedUser: firstNonEmpty(
-			extractListItem(purposeBlock, "Intended user"),
-			extractInlineField(text, "Intended user"),
-		),
-		strategicValue: firstNonEmpty(
-			extractListItem(purposeBlock, "Strategic value"),
-			extractInlineField(text, "Strategic value"),
-		),
-		stack: firstNonEmpty(
-			extractListItem(technicalBlock, "Stack"),
-			extractInlineField(text, "Stack"),
-			extractInlineField(text, "Technical Profile"),
-		),
-		architecture: firstNonEmpty(
-			extractListItem(technicalBlock, "Architecture"),
-			extractInlineField(text, "Architecture"),
-		),
-		integrations: splitCommaList(
-			firstNonEmpty(
-				extractListItem(technicalBlock, "External integrations"),
-				extractInlineField(text, "Integrations"),
-			),
-		),
-		aiUsage: firstNonEmpty(
-			extractListItem(technicalBlock, "AI/LLM usage"),
-			extractInlineField(text, "AI/LLM"),
-		),
-		storage: firstNonEmpty(
-			extractListItem(technicalBlock, "Data storage"),
-			extractInlineField(text, "Storage"),
-		),
-		entryPoint: firstNonEmpty(
-			extractListItem(technicalBlock, "Entry point"),
-			extractInlineField(text, "Entry"),
-		),
-		completion: extractInlineField(text, "Completion"),
-		readiness: extractInlineField(text, "Readiness"),
-		whatWorks: firstNonEmpty(
-			extractInlineField(text, "What works"),
-			extractInlineField(text, "Works"),
-		),
-		missing: extractInlineField(text, "Missing"),
-		toMvp: extractInlineField(text, "To MVP"),
-		toShipReady: extractInlineField(text, "To ship-ready"),
-		codeQuality: extractInlineField(text, "Code Quality"),
-		operational: extractInlineField(text, "Operational"),
-		verdict: firstNonEmpty(
-			extractBulletField(strategicBlock, "Verdict"),
-			extractInlineField(text, "Verdict"),
-		),
-		priority: firstNonEmpty(
-			extractBulletTailField(strategicBlock, "Priority"),
-			extractInlineField(text, "Priority"),
-		),
-		blocker: firstNonEmpty(
-			extractBulletTailField(strategicBlock, "Blocker"),
-			extractInlineField(text, "Blocker"),
-		),
-		quickWins: firstNonEmpty(
-			extractBulletTailField(strategicBlock, "Quick wins"),
-			extractInlineField(text, "Quick wins"),
-		),
-		integration: firstNonEmpty(
-			extractBulletTailField(strategicBlock, "Integration"),
-			extractInlineField(text, "Integration"),
-		),
 	};
 }
 
@@ -1889,50 +1754,6 @@ function detectPackageManager(
 	return "npm";
 }
 
-function extractSectionBlock(text: string, label: string): string {
-	const blockMatch = text.match(
-		new RegExp(
-			`\\*\\*${escapeRegExp(label)}:\\*\\*([\\s\\S]*?)(?=\\n\\*\\*[A-Z][^\\n]*:\\*\\*|\\n---|$)`,
-		),
-	);
-	return blockMatch?.[1]?.trim() ?? "";
-}
-
-function extractInlineField(text: string, label: string): string | undefined {
-	const match = text.match(
-		new RegExp(`\\*\\*${escapeRegExp(label)}:\\*\\*\\s+(.+)`),
-	);
-	return match?.[1]?.replace(/\s+\|\s+\*\*.*$/, "").trim();
-}
-
-function extractListItem(block: string, label: string): string | undefined {
-	if (!block) {
-		return undefined;
-	}
-	const lineMatch = block.match(
-		new RegExp(`-\\s+${escapeRegExp(label)}:\\s+(.+)`),
-	);
-	if (lineMatch?.[1]) {
-		return lineMatch[1].trim();
-	}
-	return undefined;
-}
-
-function extractBulletField(text: string, label: string): string | undefined {
-	const match = text.match(
-		new RegExp(`-\\s+${escapeRegExp(label)}:\\s+\\*\\*(.+?)\\*\\*`),
-	);
-	return match?.[1]?.trim();
-}
-
-function extractBulletTailField(
-	text: string,
-	label: string,
-): string | undefined {
-	const match = text.match(new RegExp(`-\\s+${escapeRegExp(label)}:\\s+(.+)`));
-	return match?.[1]?.replace(/\*\*/g, "").trim();
-}
-
 function extractSummaryFromNotes(notes: string): string {
 	const index = notes.indexOf(" Legacy completion:");
 	const base = index >= 0 ? notes.slice(0, index) : notes;
@@ -1962,16 +1783,6 @@ function parseCompletionPercent(value?: string): number | undefined {
 	const first = Number(match[1]);
 	const second = match[2] ? Number(match[2]) : undefined;
 	return typeof second === "number" ? Math.round((first + second) / 2) : first;
-}
-
-function splitCommaList(value?: string): string[] {
-	if (!value) {
-		return [];
-	}
-	return value
-		.split(",")
-		.map((part) => part.trim())
-		.filter(Boolean);
 }
 
 function compactText(values: Array<string | undefined>): string {
@@ -2004,13 +1815,6 @@ function normalizeKey(value: string): string {
 		.toLowerCase()
 		.replace(/[`*_]/g, "")
 		.replace(/[^a-z0-9]+/g, "");
-}
-
-function normalizePathKey(value: string): string {
-	return value
-		.replace(/^\.\/+/, "")
-		.replace(/\\/g, "/")
-		.toLowerCase();
 }
 
 function escapeRegExp(value: string): string {
