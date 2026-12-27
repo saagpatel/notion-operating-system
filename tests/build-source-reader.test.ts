@@ -136,15 +136,20 @@ test("checks supplied session dates before considering creation-time evidence", 
 			page({
 				...row,
 				archived: false,
-				created_time,
+				created_time: valid,
 				properties: {
 					...row.properties,
 					"Session Date": { type: "date", date },
 				},
 			}),
 		);
-		expect(completeRanking(project, builds, [], at)).toBe(expected);
-		expect(completeRanking(other, builds, [], at)).toBe(true);
+		// Check the ranking boundary independently of transport validation.
+		const candidates = builds.map((build) => ({
+			...build,
+			createdTime: created_time,
+		}));
+		expect(completeRanking(project, candidates, [], at)).toBe(expected);
+		expect(completeRanking(other, candidates, [], at)).toBe(true);
 	}
 });
 
