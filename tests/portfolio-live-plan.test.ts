@@ -252,7 +252,14 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 								)
 									? "changed"
 									: "relation",
-								relation: { data_source_id: data.sourceId },
+								relation: {
+									data_source_id: data.sourceId,
+									type: "dual_property",
+									dual_property: {
+										synced_property_id:
+											data.mismatch === "reverse" ? "other" : "links",
+									},
+								},
 							},
 							"Session Date": {
 								type: "date",
@@ -1237,6 +1244,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 	const eid = "66666666-6666-4666-8666-666666666666";
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	try {
+		const existing: { id: string }[] = [];
 		projects.mockReset().mockResolvedValue([
 			{
 				id: "77777777-7777-4777-8777-777777777777",
@@ -1255,7 +1263,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 					"Build Sessions": {
 						id: "links",
 						type: "relation",
-						relation: [],
+						relation: existing,
 						has_more: false,
 					},
 				},
@@ -1269,6 +1277,8 @@ test("incomplete workflow evidence blocks an older date in both commands without
 				"signal",
 				"option",
 				"pair",
+				"reverse",
+				"disputed",
 				"oneway",
 				"excluded",
 				"newExcluded",
@@ -1276,6 +1286,9 @@ test("incomplete workflow evidence blocks an older date in both commands without
 			])
 				for (const refresh of [false, true]) {
 					data.mismatch = mismatch;
+					existing.length = 0;
+					if (mismatch === "disputed")
+						existing.push({ id: "88888888-8888-4888-8888-888888888888" });
 					const incomplete = mismatch === "incomplete";
 					data.lifecycle = lifecycle;
 					const relation = {
@@ -1324,7 +1337,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 					expect(
 						update.mock.calls[0]?.[0].properties["Last Build Session Date"],
 					).toEqual(
-						mismatch && mismatch !== "pair"
+						mismatch && !["pair", "reverse", "disputed"].includes(mismatch)
 							? undefined
 							: { date: { start: "2024-01-02" } },
 					);
@@ -1332,7 +1345,7 @@ test("incomplete workflow evidence blocks an older date in both commands without
 						expect(
 							update.mock.calls[0]?.[0].properties["Build Sessions"],
 						).toEqual(
-							mismatch === "pair" || mismatch === "oneway"
+							["pair", "reverse", "disputed", "oneway"].includes(mismatch)
 								? undefined
 								: { relation: [{ id: sid }] },
 						);

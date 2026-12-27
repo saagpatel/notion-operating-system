@@ -1050,25 +1050,37 @@ async function inspectProjectSignals(
 			!["tests", "test", "__tests__"].includes(entry.name)
 		)
 			continue;
-		const dir = path.join(projectPath, entry.name);
-		// Optional file evidence must never disable other projects.
-		for (const file of await safeReadDir(dir)) {
-			const cargo =
-				filenames.has("Cargo.toml") &&
-				entry.name === "tests" &&
-				/^[^.].*\.rs$/.test(file.name);
-			if (
-				!file.isFile() ||
-				(!cargo &&
-					!/^(?:.+\.(?:spec|test)\.[cm]?[jt]sx?|test_.+\.py|.+_test\.(?:py|go)|.+Tests?\.(?:swift|java|kt))$/i.test(
-						file.name,
-					))
-			)
-				continue;
-			const stat = await fs.lstat(path.join(dir, file.name)).catch(() => null);
-			if (stat?.isFile() && stat.size > 0) {
-				hasTests = true;
-				break;
+		const root = path.join(projectPath, entry.name);
+		const pending = [root];
+		while (pending.length && !hasTests) {
+			const dir = pending.pop()!;
+			if (!(await fs.lstat(dir).catch(() => null))?.isDirectory()) continue;
+			// Optional file evidence must never disable other projects.
+			for (const file of await safeReadDir(dir)) {
+				if (file.isDirectory() && !file.isSymbolicLink()) {
+					pending.push(path.join(dir, file.name));
+					continue;
+				}
+				const cargo =
+					dir === root &&
+					filenames.has("Cargo.toml") &&
+					entry.name === "tests" &&
+					/^[^.].*\.rs$/.test(file.name);
+				if (
+					!file.isFile() ||
+					(!cargo &&
+						!/^(?:.+\.(?:spec|test)\.[cm]?[jt]sx?|test_.+\.py|.+_test\.(?:py|go)|.+Tests?\.(?:swift|java|kt))$/i.test(
+							file.name,
+						))
+				)
+					continue;
+				const stat = await fs
+					.lstat(path.join(dir, file.name))
+					.catch(() => null);
+				if (stat?.isFile() && stat.size > 0) {
+					hasTests = true;
+					break;
+				}
 			}
 		}
 		if (hasTests) break;

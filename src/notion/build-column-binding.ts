@@ -170,10 +170,13 @@ export async function buildBindings(
 		const included = new Set(outgoing?.map(normalizedReferenceId));
 		if (
 			outgoing &&
-			sessions.some(
-				(row) =>
-					linked(row, id) && !included.has(normalizedReferenceId(row.id)),
-			)
+			(included.has(undefined) ||
+				included.size !== outgoing.length ||
+				included.size !== sessions.filter((row) => linked(row, id)).length ||
+				sessions.some(
+					(row) =>
+						linked(row, id) && !included.has(normalizedReferenceId(row.id)),
+				))
 		)
 			return false;
 		const source = build?.("Local Project", "relation");
@@ -181,6 +184,10 @@ export async function buildBindings(
 			relation.type === "dual_property" &&
 			!relation.single_property &&
 			!!source &&
+			source.relation?.type === "dual_property" &&
+			!source.relation.single_property &&
+			propertyKey(source.relation.dual_property?.synced_property_id) ===
+				propertyKey(target.id) &&
 			propertyKey(relation.dual_property?.synced_property_id) ===
 				propertyKey(source.id) &&
 			sessions.some((row) => linked(row, id))
