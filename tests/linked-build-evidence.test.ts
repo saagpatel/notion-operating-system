@@ -153,7 +153,7 @@ test("fresh query ranking ignores unrelated assets and checks source, membership
 	const project = "11111111-1111-4111-8111-111111111111",
 		source = data.buildId;
 	const parent = { type: "data_source_id", data_source_id: source };
-	const schema = { "Session Date": { id: "date", type: "date", id: "date" } };
+	const schema = { "Session Date": { id: "date", type: "date" } };
 	for (const mode of [
 		"stable",
 		"attachment",
