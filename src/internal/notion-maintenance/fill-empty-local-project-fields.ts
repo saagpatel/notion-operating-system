@@ -1,3 +1,4 @@
+import { buildBindings } from "../../notion/build-column-binding.js";
 import "../../config/load-default-env.js";
 import { maintenanceDataset } from "../../notion/maintenance-dataset.js";
 import {
@@ -179,6 +180,15 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const buildReadFailures: string[] = [];
 	const sourceReadFailures: string[] = [];
 	const ownershipReadFailures: string[] = [];
+	const bind = () =>
+		buildBindings(
+			sdk,
+			source,
+			config.relatedDataSources.buildLogId,
+			config.phase5ExternalSignals?.events.dataSourceId,
+			false,
+		);
+	const binding = await bind();
 	const completeBuildInventory =
 		!inventoryFailures.length &&
 		completeBuildLinks(buildPages) &&
@@ -238,6 +248,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		live.lastActive = activityCell ?? "";
 		const buildProperties =
 			completeBuildInventory &&
+			binding.dates(page.id, buildPages, eventPages) &&
 			verifiedRanking(page.id, buildPages, eventPages, at, null) &&
 			destinationDate(
 				schema.properties,
@@ -374,7 +385,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			)?.date?.start;
 			if (
 				day &&
-				!(await confirmLatest(
+				(!(await confirmLatest(
 					sdk,
 					{ observed: flags.today < TODAY ? flags.today : TODAY },
 					api,
@@ -389,7 +400,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					if (!buildReadFailures.includes(page.id))
 						buildReadFailures.push(page.id);
 					return false;
-				}))
+				})) ||
+					!(await bind()).dates(page.id, buildPages, eventPages))
 			) {
 				delete plan.properties[buildField];
 				withheldSources++;

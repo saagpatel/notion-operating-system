@@ -23,6 +23,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		moved: false,
 		lifecycle: "both",
 		rename: false,
+		mismatch: "",
 		sourceId: "33333333-3333-4333-8333-333333333333",
 		buildId: "44444444-4444-4444-8444-444444444444",
 		pages: new Map<string, Record<string, unknown>>(),
@@ -139,7 +140,7 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 								"Signal Type": {
 									id: "signal",
 									type: "select",
-									select: { id: "run", name: "Workflow Run" },
+									select: { id: "workflow", name: "Workflow Run" },
 								},
 								"Occurred At": { type: "date", date: { start: "2026-03-23" } },
 							},
@@ -219,14 +220,55 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 							: {}),
 					};
 				}
+				const id = path.split("/")[1]!;
+				if (id !== data.sourceId)
+					return {
+						id,
+						properties: {
+							"Local Project": {
+								type: "relation",
+								id: "relation",
+								relation: { data_source_id: data.sourceId },
+							},
+							"Session Date": {
+								type: "date",
+								id: data.mismatch === "session" ? "new" : "session",
+							},
+							"Signal Type": {
+								type: "select",
+								id: data.mismatch === "signal" ? "new" : "signal",
+								select: {
+									options: [
+										{
+											id: "workflow",
+											name:
+												data.mismatch === "option"
+													? "Different"
+													: "Workflow Run",
+										},
+									],
+								},
+							},
+							"Occurred At": {
+								type: "date",
+								id: data.mismatch === "occurred" ? "new" : "occurred",
+							},
+						},
+					};
 				const properties = structuredClone(data.columns);
+				Object.assign(properties["Build Sessions"].relation, {
+					type: "dual_property",
+					dual_property: {
+						synced_property_id: data.mismatch === "pair" ? "other" : "relation",
+					},
+				});
 				if (data.pathSchema)
 					Object.assign(properties, {
 						"Local Path": { type: "rich_text", id: "path" },
 						"Project Key": { type: "rich_text", id: "key" },
 					});
 				if (data.rename && projects.mock.calls.length > 0)
-					properties.Status.select.options[0]!.name = "Parked";
+					properties.Category.select.options[0]!.name = "Parked";
 				if (data.renamedTitle) {
 					const { Name, ...rest } = properties;
 					return { id: data.sourceId, properties: { ...rest, Project: Name } };
@@ -648,6 +690,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 		url: "",
 		properties: {
 			"Last Active": { id: "active", type: "date", date: null },
+			Category: { id: "cat", type: "select", select: null },
 			Status: { id: "status", type: "select", select: null },
 			"Last Build Session Date": { id: "when", type: "date", date: null },
 			"Primary Context Doc": { id: "doc", type: "rich_text", rich_text: [] },
@@ -681,6 +724,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 				data.incompleteInventory = dispute === "partial";
 				data.unavailable = dispute === "unavailable";
 				data.changedGeneration = dispute === "generationChanged";
+				data.bound = dispute === "stable";
 				data.rename = dispute !== "generationChanged";
 				projects
 					.mockReset()
@@ -747,7 +791,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 					expect(props).not.toHaveProperty("Last Build Session Date");
 					continue;
 				}
-				expect(props).not.toHaveProperty("Status");
+				expect(props).not.toHaveProperty("Category");
 				expect(props["Last Build Session Date"]).toEqual({
 					date: { start: "2024-01-02" },
 				});
@@ -763,6 +807,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 		data.rejectEvent = false;
 		data.rejectSource = false;
 		data.changedGeneration = false;
+		data.bound = false;
 		data.rename = false;
 		data.source = "legacy";
 		data.doc = "";
@@ -1182,8 +1227,18 @@ test("incomplete workflow evidence blocks an older date in both commands without
 			},
 		]);
 		for (const lifecycle of ["archived", "trash"])
-			for (const incomplete of [false, true])
+			for (const mismatch of [
+				"",
+				"session",
+				"occurred",
+				"signal",
+				"option",
+				"pair",
+				"incomplete",
+			])
 				for (const refresh of [false, true]) {
+					data.mismatch = mismatch;
+					const incomplete = mismatch === "incomplete";
 					data.lifecycle = lifecycle;
 					const relation = {
 						type: "relation",
@@ -1227,13 +1282,20 @@ test("incomplete workflow evidence blocks an older date in both commands without
 					else await main(["--live"]);
 					expect(
 						update.mock.calls[0]?.[0].properties["Last Build Session Date"],
-					).toEqual(incomplete ? undefined : { date: { start: "2024-01-02" } });
+					).toEqual(
+						mismatch && mismatch !== "pair"
+							? undefined
+							: { date: { start: "2024-01-02" } },
+					);
 					if (refresh)
 						expect(
 							update.mock.calls[0]?.[0].properties["Build Sessions"],
-						).toEqual({ relation: [{ id: sid }] });
+						).toEqual(
+							mismatch === "pair" ? undefined : { relation: [{ id: sid }] },
+						);
 				}
 	} finally {
+		data.mismatch = "";
 		data.lifecycle = "both";
 		log.mockRestore();
 	}
@@ -1491,7 +1553,7 @@ test("scheduled sessions do not displace eligible workflow dates", async () => {
 									"Signal Type": {
 										type: "select",
 										id: "signal",
-										select: { id: "run", name: "Workflow Run" },
+										select: { id: "workflow", name: "Workflow Run" },
 									},
 								},
 							},

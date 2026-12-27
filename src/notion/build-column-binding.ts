@@ -1,0 +1,158 @@
+import type { Client } from "@notionhq/client";
+import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js";
+import { linked } from "./build-source-reader.js";
+import { normalizedReferenceId } from "./identity-fragment.js";
+import { markedPayload, propertyKey } from "./property-evidence.js";
+import { classification } from "./source-cell-evidence.js";
+import { verifiedColumn } from "./portfolio-date-evidence.js";
+type Column = {
+	id: string;
+	type: string;
+	name?: string;
+	select?: { options?: { id: string; name: string }[] };
+	relation?: {
+		data_source_id?: string;
+		type?: string;
+		dual_property?: { synced_property_id?: string };
+		single_property?: object;
+	};
+};
+async function columns(sdk: Client, id: string) {
+	const schema = await sdk.request<{
+		id: string;
+		properties: Record<string, Column>;
+	}>({ method: "get", path: "data_sources/" + id });
+	const { properties, ...envelope } = schema;
+	if (
+		!normalizedReferenceId(id) ||
+		normalizedReferenceId(schema.id) !== normalizedReferenceId(id) ||
+		markedPayload(envelope) ||
+		!properties ||
+		typeof properties !== "object" ||
+		Array.isArray(properties)
+	)
+		throw new Error("Invalid source schema");
+	return (name: string, type: string) => {
+		const c = properties[name];
+		if (
+			!c ||
+			c.type !== type ||
+			!c.id?.trim() ||
+			markedPayload(c) ||
+			(c.name !== undefined && c.name !== name) ||
+			Object.values(properties).filter(
+				(other) => propertyKey(other?.id) === propertyKey(c.id),
+			).length !== 1
+		)
+			return undefined;
+		return c;
+	};
+}
+export async function buildBindings(
+	sdk: Client,
+	projectId: string,
+	buildId: string,
+	eventId: string | undefined,
+	links: boolean,
+) {
+	const [build, event, project] = await Promise.all(
+		[
+			columns(sdk, buildId),
+			eventId ? columns(sdk, eventId) : undefined,
+			links ? columns(sdk, projectId) : undefined,
+		].map(async (read) => read?.catch(() => undefined)),
+	);
+	const session = build?.("Session Date", "date"),
+		signal = event?.("Signal Type", "select"),
+		occurred = event?.("Occurred At", "date"),
+		target = project?.("Build Sessions", "relation"),
+		relation = target?.relation;
+	const options = signal?.select?.options;
+	function local(read: typeof build, row: DataSourcePageRef) {
+		const column = read?.("Local Project", "relation");
+		return (
+			!!column &&
+			normalizedReferenceId(column.relation?.data_source_id) ===
+				normalizedReferenceId(projectId) &&
+			propertyKey(column.id) ===
+				propertyKey(row.properties["Local Project"]?.id)
+		);
+	}
+	function dates(
+		id: string,
+		sessions: DataSourcePageRef[],
+		events: DataSourcePageRef[],
+	) {
+		return (
+			sessions.every(
+				(row) =>
+					!linked(row, id) ||
+					(local(build, row) &&
+						!!session &&
+						verifiedColumn(
+							{ "Session Date": session },
+							"Session Date",
+							row.properties["Session Date"],
+							"date",
+						)),
+			) &&
+			events.every((row) => {
+				if (!linked(row, id)) return true;
+				const found = classification(row.properties["Signal Type"]);
+				if (
+					!local(event, row) ||
+					!found ||
+					!signal ||
+					propertyKey(signal.id) !== found.id ||
+					!Array.isArray(options) ||
+					options.some((o) => !o?.id?.trim() || !o.name?.trim())
+				)
+					return false;
+				const matches = options.filter(
+					(o) =>
+						propertyKey(o.id) === found.option ||
+						o.name.toLowerCase() === found.name.toLowerCase(),
+				);
+				return (
+					matches.length === 1 &&
+					matches[0]?.name === found.name &&
+					propertyKey(matches[0].id) === found.option &&
+					(found.name !== "Workflow Run" ||
+						(!!occurred &&
+							verifiedColumn(
+								{ "Occurred At": occurred },
+								"Occurred At",
+								row.properties["Occurred At"],
+								"date",
+							)))
+				);
+			})
+		);
+	}
+	function paired(
+		id: string,
+		sessions: DataSourcePageRef[],
+		destinationId: unknown,
+	) {
+		if (
+			!target ||
+			!relation ||
+			propertyKey(target.id) !== propertyKey(destinationId) ||
+			normalizedReferenceId(relation.data_source_id) !==
+				normalizedReferenceId(buildId)
+		)
+			return false;
+		if (relation.type === "single_property")
+			return !!relation.single_property && !relation.dual_property;
+		const source = build?.("Local Project", "relation");
+		return (
+			relation.type === "dual_property" &&
+			!relation.single_property &&
+			!!source &&
+			propertyKey(relation.dual_property?.synced_property_id) ===
+				propertyKey(source.id) &&
+			sessions.every((row) => !linked(row, id) || local(build, row))
+		);
+	}
+	return { dates, paired };
+}

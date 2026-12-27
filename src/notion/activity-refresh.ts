@@ -1,3 +1,4 @@
+import { buildBindings } from "./build-column-binding.js";
 import { AppError } from "../utils/errors.js";
 import { maintenanceDataset } from "./maintenance-dataset.js";
 import {
@@ -261,6 +262,15 @@ export async function runActivityRefreshCommand(
 	const buildReadFailures: string[] = [];
 	const sourceReadFailures: string[] = [];
 	const ownershipReadFailures: string[] = [];
+	const bind = () =>
+		buildBindings(
+			sdk,
+			config.database.dataSourceId,
+			config.relatedDataSources.buildLogId,
+			config.phase5ExternalSignals?.events.dataSourceId,
+			true,
+		);
+	const binding = await bind();
 	const completeBuildInventory =
 		!inventoryFailures.length &&
 		completeBuildLinks(buildPages) &&
@@ -362,7 +372,9 @@ export async function runActivityRefreshCommand(
 			target &&
 			normalizedReferenceId(relation?.relation?.data_source_id) === target;
 		const nextBuildSessionIds = mergedBuildLinks(
-			validLinks && completeSessionLinks(page.id, buildPages, at)
+			validLinks &&
+				binding.paired(page.id, buildPages, links?.id) &&
+				completeSessionLinks(page.id, buildPages, at)
 				? links
 				: undefined,
 			buildEvidence.buildSessionIds,
@@ -411,6 +423,7 @@ export async function runActivityRefreshCommand(
 
 		const shouldAdvanceBuildDate =
 			completeBuildInventory &&
+			binding.dates(page.id, buildPages, eventPages) &&
 			buildPages.every(
 				(row) =>
 					!relationIds(row.properties["Local Project"]).includes(page.id) ||
@@ -491,7 +504,7 @@ export async function runActivityRefreshCommand(
 			let linksAt = at;
 			if (
 				change.lastBuildSessionDate &&
-				!(await confirmLatest(
+				(!(await confirmLatest(
 					sdk,
 					{
 						observed,
@@ -513,7 +526,8 @@ export async function runActivityRefreshCommand(
 					if (!buildReadFailures.includes(page.id))
 						buildReadFailures.push(page.id);
 					return false;
-				}))
+				})) ||
+					!(await bind()).dates(page.id, buildPages, eventPages))
 			) {
 				delete updates["Last Build Session Date"];
 				delete change.lastBuildSessionDate;
@@ -541,6 +555,7 @@ export async function runActivityRefreshCommand(
 				nextBuildSessionIds &&
 				(!latestSessions ||
 					!completeBuildLinks(latestSessions) ||
+					!(await bind()).paired(page.id, latestSessions, links?.id) ||
 					!(await confirmNewLinks(
 						api,
 						page.id,
