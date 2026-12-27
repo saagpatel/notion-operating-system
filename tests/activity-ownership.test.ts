@@ -83,8 +83,15 @@ test("neither identical nor punctuation-colliding paths can transfer builds or w
 			},
 		},
 	];
+	const linked = page(1, "One", "Group/A-B");
 	const pages = [
-		page(1, "One", "Group/A-B"),
+		{
+			...linked,
+			properties: {
+				...linked.properties,
+				"Build Sessions": { relation: [{ id: id(8) }] },
+			},
+		},
 		page(2, "Two", "Group/AB"),
 		page(3, "Three", "Group/A-B"),
 	];
@@ -103,7 +110,7 @@ test("neither identical nor punctuation-colliding paths can transfer builds or w
 		);
 		expect(writes[id(1)]).toEqual({
 			"Last Build Session Date": { date: { start: "2024-02-01" } },
-			"Build Sessions": { relation: [{ id: id(4) }] },
+			"Build Sessions": { relation: [{ id: id(8) }, { id: id(4) }] },
 		});
 		expect(writes[id(2)]).toEqual({
 			"Last Build Session Date": { date: { start: "2024-02-14" } },
