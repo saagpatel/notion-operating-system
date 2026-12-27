@@ -17,6 +17,37 @@ type Column = {
 		single_property?: object;
 	};
 };
+function validId(id: unknown) {
+	if (typeof id !== "string" || !id.trim()) return false;
+	try {
+		const decoded = decodeURIComponent(propertyKey(id));
+		return decoded.trim() === decoded && !!decoded;
+	} catch {
+		return false;
+	}
+}
+function validRelation(r: Column["relation"], to: string) {
+	if (
+		!r ||
+		markedPayload(r) ||
+		!normalizedReferenceId(to) ||
+		normalizedReferenceId(r.data_source_id) !== normalizedReferenceId(to)
+	)
+		return false;
+	if (r.type === "single_property")
+		return (
+			!("dual_property" in r) &&
+			!!r.single_property &&
+			typeof r.single_property === "object" &&
+			!Array.isArray(r.single_property) &&
+			Object.keys(r.single_property).length === 0
+		);
+	return (
+		r.type === "dual_property" &&
+		!("single_property" in r) &&
+		validId(r.dual_property?.synced_property_id)
+	);
+}
 async function columns(sdk: Client, id: string) {
 	const schema = await sdk.request<{
 		id: string;
@@ -38,7 +69,19 @@ async function columns(sdk: Client, id: string) {
 			!c ||
 			c.type !== type ||
 			typeof c.id !== "string" ||
-			!c.id.trim() ||
+			!validId(c.id) ||
+			Object.keys(c).some(
+				(k) =>
+					k !== type &&
+					![
+						"id",
+						"name",
+						"description",
+						"object",
+						"type",
+						"request_status",
+					].includes(k),
+			) ||
 			markedPayload(c) ||
 			(c.name !== undefined && c.name !== name) ||
 			Object.values(properties).filter(
@@ -209,6 +252,12 @@ async function buildBindings(
 		if (
 			!build ||
 			!sessions.every((row) => local(buildProject, row)) ||
+			!validRelation(buildProject?.relation, projectId) ||
+			!validRelation(direct, buildId) ||
+			!validRelation(relation, buildId) ||
+			!validId(destinationId) ||
+			!normalizedReferenceId(id) ||
+			(directBuild && !validRelation(directLocal?.relation, projectId)) ||
 			!target ||
 			!relation ||
 			!direct ||
@@ -231,18 +280,6 @@ async function buildBindings(
 			return false;
 		const source = buildProject;
 		const reverse = source?.relation?.dual_property?.synced_property_id;
-		if (source?.relation?.type === "dual_property") {
-			try {
-				if (
-					typeof reverse !== "string" ||
-					!reverse.trim() ||
-					!decodeURIComponent(propertyKey(reverse)).trim()
-				)
-					return false;
-			} catch {
-				return false;
-			}
-		}
 		if (!source?.relation || !consistent) return false;
 		if (directBuild) {
 			const observed = directLocal?.relation;

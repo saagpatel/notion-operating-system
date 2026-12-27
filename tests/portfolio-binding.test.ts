@@ -62,3 +62,47 @@ test("an intermediate option rename affects later dependent owners only", async 
 		),
 	).toBe(true);
 });
+
+test("empty session results still require both valid relation targets and payloads", async () => {
+	const single = (data_source_id: string) => ({
+		type: "single_property",
+		data_source_id,
+		single_property: {},
+	});
+	for (const bad of [
+		{ data_source_id: b },
+		{ single_property: [] },
+		{ dual_property: null },
+		{ single_property: false },
+	])
+		for (const side of [build, project]) {
+			const sdk = {
+				request: async ({ path }: { path: string }) => {
+					const id = path.split("/")[1];
+					const source = id === build;
+					return {
+						id,
+						properties: {
+							[source ? "Local Project" : "Build Sessions"]: {
+								type: "relation",
+								id: source ? "source" : "target",
+								relation: {
+									...single(source ? project : build),
+									...(drift && side === id ? bad : {}),
+								},
+							},
+						},
+					};
+				},
+			} as unknown as Parameters<typeof bindingReader>[0];
+			let drift = false;
+			const read = bindingReader(sdk, project, build, undefined, true, []);
+			const paired = async () =>
+				(await read()).paired(a, [], "target", [], single(build));
+			expect(await paired()).toBe(true);
+			drift = true;
+			expect(await paired()).toBe(false);
+			drift = false;
+			expect(await paired()).toBe(false);
+		}
+});
