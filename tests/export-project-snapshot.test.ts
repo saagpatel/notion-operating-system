@@ -595,3 +595,86 @@ test("snapshot attention requires a unique exact title on both sides", async () 
 		}
 	}
 });
+
+test("snapshot command preserves prior output on column or inventory drift", async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), "snapshot-inventory-"));
+	try {
+		await mkdir(path.join(root, "Projects"));
+		await symlink(
+			process.cwd(),
+			path.join(root, "Projects", "Notion"),
+			"junction",
+		);
+		vi.stubEnv("HOME", root);
+		vi.stubEnv("NOTION_ALLOW_CANONICAL_SNAPSHOT_RUNTIME", "1");
+		vi.stubEnv("NOTION_TOKEN", "offline-test");
+		vi.stubEnv("NOTION_LOG_DIR", path.join(root, "logs"));
+		vi.stubEnv("NOTION_SNAPSHOT_OUTPUT_ROOT", root);
+		vi.stubEnv("PORTFOLIO_GENERATION_ROOT", root);
+		await writePortfolioGenerationFixture(root, [
+			["A", "active-product"],
+			["B", "parked"],
+		]);
+		const output = path.join(root, "snapshot.json");
+		const { runExportProjectSnapshotCommand } =
+			await import("../src/notion/export-project-snapshot.js");
+		const run = () =>
+			runExportProjectSnapshotCommand({ output, today: "2026-08-27" });
+		const config = await loadLocalPortfolioControlTowerConfig(
+			"./config/local-portfolio-control-tower.json",
+		);
+		const id = config.database.dataSourceId;
+		const page = (key: string, title: string, column = "title") => ({
+			id: key.repeat(32),
+			url: "https://notion.so/example",
+			in_trash: false,
+			parent: { type: "data_source_id", data_source_id: id },
+			properties: {
+				Name: { id: column, type: "title", title: [{ plain_text: title }] },
+			},
+		});
+		const a = page("a", "A"),
+			b = page("b", "B");
+		const queue: (typeof a)[] = [];
+		const cursors: unknown[] = [];
+		vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+			if (url.endsWith("/data_sources/" + id))
+				return Response.json({
+					id,
+					properties: { Name: { type: "title", id: "title", name: "Name" } },
+				});
+			if (
+				!url.endsWith("/data_sources/" + id + "/query") ||
+				init.method?.toLowerCase() !== "post" ||
+				!queue.length
+			)
+				throw new Error("Unexpected request");
+			const cursor = JSON.parse(String(init.body)).start_cursor;
+			cursors.push(cursor);
+			return Response.json({
+				results: [queue.shift()],
+				has_more: !cursor,
+				next_cursor: cursor ? null : "more",
+			});
+		});
+		queue.push(a, b, b, a);
+		await run();
+		expect(cursors).toEqual([undefined, "more", undefined, "more"]);
+		const prior = await readFile(output, "utf8");
+		expect(JSON.parse(prior).projects).toMatchObject([
+			{ title: "B", attention_authority: { state: "parked" } },
+			{ title: "A", attention_authority: { state: "active-product" } },
+		]);
+		queue.push(page("a", "A", "replacement"));
+		await expect(run()).rejects.toThrow(/title schema mismatch/);
+		expect(await readFile(output, "utf8")).toBe(prior);
+		queue.push(a, b, page("a", "B"), page("b", "A"));
+		await expect(run()).rejects.toThrow(/inventory changed/);
+		expect(queue).toHaveLength(0);
+		expect(await readFile(output, "utf8")).toBe(prior);
+	} finally {
+		vi.unstubAllGlobals();
+		vi.unstubAllEnvs();
+		await rm(root, { recursive: true, force: true });
+	}
+});

@@ -20,7 +20,7 @@ import {
 	loadLocalPortfolioControlTowerConfig,
 } from "./local-portfolio-control-tower.js";
 import {
-	fetchAllPages,
+	fetchProjectInventory,
 	type DataSourcePageRef,
 	toControlTowerProjectRecord,
 } from "./local-portfolio-control-tower-live.js";
@@ -317,10 +317,11 @@ export async function runExportProjectSnapshotCommand(options: {
 	const api = new DirectNotionClient(token, logger);
 	const schema = await api.retrieveDataSource(config.database.dataSourceId);
 
-	const projectPages = await fetchAllPages(
+	const projectPages = await fetchProjectInventory(
 		api,
 		config.database.dataSourceId,
 		schema.titlePropertyName,
+		schema,
 	);
 	const attentionAuthority = await loadPortfolioAttentionAuthority();
 
