@@ -392,7 +392,7 @@ test("workflow evidence compares identity and classification separately from dis
 				"2024-01-03T10:00:00Z",
 				[],
 				data.buildId,
-				events,
+				events.map((row) => ({ ...row, id: row.id.replaceAll("-", "") })),
 				data.sourceId,
 			),
 		).toBe(mode === "color" || mode === "stableOther");

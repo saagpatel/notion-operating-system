@@ -265,7 +265,9 @@ export async function confirmLatest(
 		return false;
 	const members = (rows: DataSourcePageRef[]) =>
 		new Map(
-			rows.filter((row) => linked(row, project)).map((row) => [row.id, row]),
+			rows
+				.filter((row) => linked(row, project))
+				.map((row) => [normalizedReferenceId(row.id)!, row]),
 		);
 	const evidence = (rows: DataSourcePageRef[], session: boolean) =>
 		new Map(
