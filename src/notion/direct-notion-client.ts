@@ -667,6 +667,10 @@ function selectionMetadata(
 			Object.keys(option).some(
 				(field) => !["name", "id", "color", "description"].includes(field),
 			) ||
+			("color" in option && typeof option.color !== "string") ||
+			("description" in option &&
+				option.description !== null &&
+				typeof option.description !== "string") ||
 			!option.id.trim() ||
 			typeof option.name !== "string" ||
 			!option.name.trim() ||
@@ -683,7 +687,16 @@ function selectionMetadata(
 		if (!Array.isArray(groups)) return { unsupported: true };
 		const groupIds = new Set<string>();
 		for (const group of groups) {
-			if (!Array.isArray(group?.option_ids)) return { unsupported: true };
+			if (
+				!Array.isArray(group?.option_ids) ||
+				Object.keys(group).some(
+					(field) => !["name", "id", "color", "option_ids"].includes(field),
+				) ||
+				("name" in group &&
+					(typeof group.name !== "string" || !group.name.trim())) ||
+				("color" in group && typeof group.color !== "string")
+			)
+				return { unsupported: true };
 			if ("id" in group) {
 				if (
 					typeof group.id !== "string" ||

@@ -855,11 +855,30 @@ test("live selection schemas retain exact option identities and reject gaps and 
 			).toEqual(options);
 		if (type === "status") {
 			const group = (...option_ids: string[]) => ({ option_ids });
+			const conflict = await read({
+				status: {
+					options: [good[0]],
+					groups: [
+						{ option_ids: ["one"], options: [{ id: "two", name: "Other" }] },
+					],
+				},
+			});
+			expect(conflict).toMatchObject({ unsupported: true, writable: false });
+			expect(conflict?.selectionOptions).toBeUndefined();
 			const one = group("one"),
 				two = group("two");
 			expect(
-				(await read({ status: { options: good, groups: [one, two] } }))
-					?.selectionOptions,
+				(
+					await read({
+						status: {
+							options: good,
+							groups: [
+								{ ...one, name: "In progress", color: "green", id: "g1" },
+								two,
+							],
+						},
+					})
+				)?.selectionOptions,
 			).toEqual(good);
 			for (const groups of [
 				null,
