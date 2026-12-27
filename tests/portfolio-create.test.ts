@@ -372,12 +372,10 @@ test("environment override wins over a generation with a different key for the s
 		JSON.stringify({ projects: [row("explicit", "demo")] }),
 	);
 	vi.stubEnv("PORTFOLIO_TRUTH_PATH", file);
-	installed
-		.mockReset()
-		.mockResolvedValue({
-			authoritative: true,
-			payload: { projects: [row("installed", "other")] },
-		});
+	installed.mockReset().mockResolvedValue({
+		authoritative: true,
+		payload: { projects: [row("installed", "other")] },
+	});
 	inventory.mockReset().mockResolvedValue([]);
 	request
 		.mockReset()
