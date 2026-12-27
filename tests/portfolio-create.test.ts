@@ -73,7 +73,7 @@ test("creates from the explicit file and preserves the key if another project re
 			.mockResolvedValueOnce({
 				properties: { "Project Key": { type: "rich_text" } },
 			})
-			.mockResolvedValueOnce({ id: "new", url: "" });
+			.mockResolvedValueOnce({ id: "a".repeat(32), url: "" });
 		await main(args);
 		expect(installed).not.toHaveBeenCalled();
 		expect(request).toHaveBeenCalledTimes(3);
@@ -161,6 +161,7 @@ test("omits unknown activity at creation even when the command has a run date", 
 			"2025-03-04",
 			"2025-03-05",
 		]) {
+			vi.stubEnv("HOME", await mkdtemp(join(root, "case-")));
 			const project = {
 				identity: { project_key: "a", path: "demo", display_name: "Alpha" },
 				derived: { last_meaningful_activity_at: value },
@@ -171,7 +172,7 @@ test("omits unknown activity at creation even when the command has a run date", 
 				.mockResolvedValueOnce({
 					properties: { "Project Key": { type: "rich_text" } },
 				})
-				.mockResolvedValueOnce({ id: "created", url: "" });
+				.mockResolvedValueOnce({ id: "a".repeat(32), url: "" });
 			await main([
 				"--live",
 				"--truth-path",
@@ -212,7 +213,7 @@ test("preserves the exact requested title through selection and creation", async
 			.mockResolvedValueOnce({
 				properties: { "Project Key": { type: "rich_text" } },
 			})
-			.mockResolvedValueOnce({ id: "new", url: "" });
+			.mockResolvedValueOnce({ id: "a".repeat(32), url: "" });
 		await main(["--live", "--truth-path", file, "--project-title", "Alpha "]);
 		expect(request).toHaveBeenCalledTimes(2);
 		const post = request.mock.calls[1]![0];
@@ -236,10 +237,14 @@ test("serializes overlapping creation by key and path", async () => {
 		exists
 			? [
 					{
-						id: "existing",
+						id: "a".repeat(32),
 						title: "Alpha",
 						properties: {
 							Name: { type: "title", title: [{ plain_text: "Alpha" }] },
+							"Local Path": {
+								type: "rich_text",
+								rich_text: [{ plain_text: "demo" }],
+							},
 							"Project Key": {
 								type: "rich_text",
 								rich_text: [{ plain_text: "a" }],
@@ -257,7 +262,7 @@ test("serializes overlapping creation by key and path", async () => {
 		.mockImplementationOnce(async () => {
 			await new Promise((resolve) => setTimeout(resolve, 50));
 			exists = true;
-			return { id: "existing", url: "" };
+			return { id: "a".repeat(32), url: "" };
 		})
 		.mockResolvedValueOnce({
 			properties: { "Project Key": { type: "rich_text" } },
@@ -309,3 +314,40 @@ vi.mock("../src/portfolio-audit/project-page-proof.js", () => ({
 	pageProof: () => "inline",
 	completeInventory: () => true,
 }));
+
+test("dry and live both block missing keys, allow corrected validation retries, and refuse stale reads after success", async () => {
+	const { APIResponseError, APIErrorCode } = await import("@notionhq/client");
+	const rejected = new APIResponseError({
+		code: APIErrorCode.ValidationError,
+		status: 400,
+		message: "private",
+		headers: new Headers(),
+		rawBodyText: "",
+		additional_data: undefined,
+		request_id: undefined,
+	});
+	const file = join(home, "truth.json");
+	await writeFile(file, JSON.stringify({ projects: [row("a", "demo")] }));
+	const args = ["--truth-path", file, "--project-key", "a"];
+	const live = ["--live", ...args];
+	const schema = { properties: { "Project Key": { type: "rich_text" } } };
+	inventory.mockReset().mockResolvedValue([]);
+	request
+		.mockReset()
+		.mockResolvedValueOnce({ properties: {} })
+		.mockResolvedValueOnce({ properties: {} })
+		.mockResolvedValueOnce(schema)
+		.mockRejectedValueOnce(rejected)
+		.mockResolvedValueOnce(schema)
+		.mockResolvedValueOnce({ id: "a".repeat(32), url: "" })
+		.mockResolvedValue(schema);
+	await expect(main(args)).rejects.toThrow(/Project Key/);
+	await expect(main(live)).rejects.toThrow(/Project Key/);
+	await expect(main(live)).rejects.toThrow(/validation_error/);
+	await main(live);
+	await expect(main(live)).rejects.toThrow(/acknowledged/);
+	await expect(main(args)).rejects.toThrow(/acknowledged/);
+	expect(
+		request.mock.calls.filter(([op]) => op.method === "post"),
+	).toHaveLength(2);
+});

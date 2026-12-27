@@ -4,7 +4,15 @@ import {
 	readExplicitPortfolioTruth,
 	readPortfolioTruth,
 } from "../../portfolio-generation-reader.js";
-import { mkdir, rmdir, readFile, writeFile } from "node:fs/promises";
+import { APIResponseError } from "@notionhq/client";
+import {
+	unlink,
+	appendFile,
+	mkdir,
+	rmdir,
+	readFile,
+	writeFile,
+} from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { normalizeNotionId } from "../../utils/notion-id.js";
 import { homedir } from "node:os";
@@ -218,6 +226,47 @@ function buildMarkdown(project: TruthProject, today: string): string {
 
 // Serialize this CLI across checkouts for the current local account. Never
 // reclaim a lock left by an interrupted write without reconciliation.
+function destinationLock(id: string) {
+	return join(
+		homedir(),
+		".local",
+		"state",
+		"notion-os",
+		"creation-locks",
+		normalizeNotionId(id),
+	);
+}
+// A completed POST may be absent from subsequent queries. A live caller
+// checks all acknowledgements under the same lock before retiring the file.
+async function confirmAcknowledgements(
+	file: string,
+	pages: DataSourcePageRef[],
+	locked: boolean,
+) {
+	const raw = await readFile(file, "utf8").catch((e: NodeJS.ErrnoException) => {
+		if (e.code !== "ENOENT") throw e;
+		return undefined;
+	});
+	if (raw === undefined) return;
+	for (const line of raw.trimEnd().split("\n")) {
+		const receipt = JSON.parse(line);
+		const page = pages.find((p) => normalizeNotionId(p.id) === receipt.id);
+		const identity = page && pageIdentity(page);
+		if (
+			!identity ||
+			typeof receipt.key !== "string" ||
+			typeof receipt.path !== "string" ||
+			!receipt.path ||
+			(identity.key ?? "") !== receipt.key ||
+			projectPath(identity.path ?? "") !== receipt.path
+		)
+			throw new AppError(
+				"Reconcile acknowledged project creation with inventory before retrying: " +
+					file,
+			);
+	}
+	if (locked) await unlink(file);
+}
 async function lockInventory(id: string) {
 	const root = join(
 		homedir(),
@@ -227,7 +276,7 @@ async function lockInventory(id: string) {
 		"creation-locks",
 	);
 	await mkdir(root, { recursive: true, mode: 0o700 });
-	const lock = join(root, normalizeNotionId(id));
+	const lock = destinationLock(id);
 	for (let retry = 0; ; retry++) {
 		try {
 			await mkdir(lock, { mode: 0o700 });
@@ -331,6 +380,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			"Name",
 			schema,
 		);
+		const journal =
+			destinationLock(config.database.dataSourceId) + ".acknowledged.jsonl";
+		await confirmAcknowledgements(journal, existingPages, !!lock);
 		const plans = planTruthRows(
 			truthProjects,
 			flags.selectors,
@@ -339,13 +391,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		);
 
 		const created: Array<{ title: string; id: string; url: string }> = [];
+		if (plans.some((plan) => !plan.existingId && plan.key)) {
+			if (schema.properties?.["Project Key"]?.type !== "rich_text")
+				throw new AppError(
+					"Creation requires a rich-text Project Key property",
+				);
+		}
 		if (flags.live) {
-			if (plans.some((plan) => !plan.existingId && plan.key)) {
-				if (schema.properties?.["Project Key"]?.type !== "rich_text")
-					throw new AppError(
-						"Creation requires a rich-text Project Key property",
-					);
-			}
 			for (const plan of plans) {
 				if (plan.existingId) {
 					continue;
@@ -391,7 +443,35 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					};
 					if (typeof createdPage?.id !== "string" || !createdPage.id.trim())
 						throw new Error("Missing created page ID");
-				} catch {
+					await appendFile(
+						journal,
+						JSON.stringify({
+							id: normalizeNotionId(createdPage.id),
+							key: plan.key,
+							path: plan.path,
+						}) + "\n",
+						{ mode: 0o600, flush: true },
+					);
+				} catch (error) {
+					if (
+						error instanceof APIResponseError &&
+						((error.status === 400 &&
+							[
+								"validation_error",
+								"invalid_json",
+								"invalid_request",
+								"invalid_request_url",
+								"invalid_beta",
+							].includes(error.code)) ||
+							(error.status === 401 && error.code === "unauthorized") ||
+							(error.status === 403 && error.code === "restricted_resource") ||
+							(error.status === 404 && error.code === "object_not_found") ||
+							(error.status === 429 && error.code === "rate_limited"))
+					)
+						throw new AppError(
+							"Notion rejected project creation: " + error.code,
+						);
+
 					uncertain = true;
 					const selector = JSON.stringify({ key: plan.key, path: plan.path });
 					if (lock)
