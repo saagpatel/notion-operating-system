@@ -34,13 +34,19 @@ function stableJson(value: unknown): string {
 	return JSON.stringify(value);
 }
 
-async function writePortfolioGenerationFixture(root: string): Promise<{
+async function writePortfolioGenerationFixture(
+	root: string,
+	rows?: [string, string?][],
+): Promise<{
 	generationDir: string;
 	truthSha: string;
 }> {
 	const truth = {
 		generated_at: "2026-08-27T09:00:00.000Z",
-		projects: [
+		projects: rows?.map(([display_name, attention_state]) => ({
+			identity: { display_name },
+			derived: { attention_state },
+		})) ?? [
 			{
 				identity: { display_name: "Generated Project" },
 				derived: { attention_state: "active-product" },
@@ -517,4 +523,73 @@ test("activity cannot postdate any observation on the same Pacific day", async (
 	for (const date of ["2026-08-27T09:00:00.00010-07:00", "2026-08-27"])
 		expect(read(date)).toBe("2026-08-27");
 	expect(read("2026-08-27", "bad")).toBeNull();
+});
+
+test("snapshot attention requires a unique exact title on both sides", async () => {
+	const config = await loadLocalPortfolioControlTowerConfig(
+		"./config/local-portfolio-control-tower.json",
+	);
+	const rows: [string, string?][] = [
+		["Conflict", "active-product"],
+		["Conflict", "parked"],
+		["Conflict", "active-product"],
+		["Same", "parked"],
+		["Same", "parked"],
+		["Missing"],
+		["Missing", "parked"],
+		["Whitespace", "parked"],
+		[" Whitespace ", "active-product"],
+		["Twin", "parked"],
+		["Padded", "parked"],
+		[" Unique ", "parked"],
+		["Control", "active-product"],
+	];
+	for (const order of [rows, [...rows].reverse()]) {
+		const root = await mkdtemp(path.join(os.tmpdir(), "snapshot-collision-"));
+		try {
+			await writePortfolioGenerationFixture(root, order);
+			const attentionAuthority = await loadPortfolioAttentionAuthority(
+				path.join(root, "legacy.json"),
+				root,
+			);
+			const pages = [
+				"Conflict",
+				"Same",
+				"Missing",
+				"Whitespace",
+				"Twin",
+				"Twin",
+				"Padded",
+				" Padded ",
+				"Unique",
+				"Control",
+			].map((title, i) => ({
+				title,
+				id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee" + i,
+				url: "https://notion.so/example",
+				properties: {},
+			}));
+			const snapshot = buildProjectSnapshot({
+				pages,
+				attentionAuthority,
+				config,
+				today: "2026-08-27",
+				dataSourceId: "11111111-2222-3333-4444-555555555555",
+			});
+			const output = path.join(root, "snapshot.json");
+			await writeJsonAtomically(output, snapshot);
+			const entries = JSON.parse(await readFile(output, "utf8")).projects;
+			expect(entries).toHaveLength(pages.length);
+			for (const entry of entries.slice(0, -1))
+				expect(entry.attention_authority).toMatchObject({
+					state: null,
+					status: "authority_unavailable",
+					default_attention: false,
+					reason: expect.any(String),
+				});
+			expect(entries.at(-1).attention_authority.state).toBe("active-product");
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	}
 });

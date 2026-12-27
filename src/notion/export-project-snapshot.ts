@@ -1,3 +1,4 @@
+import { uniqueLabels } from "../portfolio-audit/unique-labels.js";
 import { snapshotRevision, newerRevision } from "./snapshot-revision.js";
 import { lstat, mkdir, open, realpath, rename, unlink } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
@@ -187,13 +188,18 @@ export function buildProjectSnapshot(input: {
 	const revisions = input.pages.map((p) =>
 		snapshotRevision(p.lastEditedTime) ? p.lastEditedTime : null,
 	);
+	const destinations = uniqueLabels(projects, (project) =>
+		project.title.trim(),
+	);
 	const entries = projects.map((project, index) =>
 		toSnapshotEntry(
 			project,
 			input.today,
 			input.pages[index]?.id ?? null,
 			revisions[index] ?? null,
-			input.attentionAuthority?.byTitle.get(project.title) ?? null,
+			destinations.get(project.title.trim()) === project
+				? (input.attentionAuthority?.byTitle.get(project.title) ?? null)
+				: null,
 		),
 	);
 	const watermark = revisions.reduce<string | null>(
@@ -258,17 +264,18 @@ export async function loadPortfolioAttentionAuthority(
 		throw new Error("GithubRepoAuditor truth lacks generated_at or projects");
 	}
 	const byTitle = new Map<string, string>();
+	// Reserve names before inspecting states. Trimming can veto an ambiguous
+	// match but never authorizes a new one.
+	const candidates: { title: string; state: unknown }[] = [];
 	for (const item of root.projects) {
-		if (typeof item !== "object" || item === null) continue;
-		const project = item as {
-			identity?: { display_name?: unknown };
-			derived?: { attention_state?: unknown };
-		};
-		const title = project.identity?.display_name;
-		const state = project.derived?.attention_state;
-		if (typeof title === "string" && typeof state === "string") {
-			byTitle.set(title, state);
-		}
+		const title = item?.identity?.display_name;
+		if (typeof title === "string")
+			candidates.push({ title, state: item?.derived?.attention_state });
+	}
+	const sources = uniqueLabels(candidates, (row) => row.title.trim());
+	for (const row of sources.values()) {
+		if (row && typeof row.state === "string" && row.state.trim())
+			byTitle.set(row.title, row.state);
 	}
 	return {
 		generatedAt: root.generated_at,
