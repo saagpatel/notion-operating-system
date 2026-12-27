@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import { normalizedReferenceId } from "./identity-fragment.js";
 import type { DirectNotionClient } from "./direct-notion-client.js";
 import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js";
-import { snapshotRevision } from "./snapshot-revision.js";
+import { compareInstants, snapshotRevision } from "./snapshot-revision.js";
 import { classification, sourceCell } from "./source-cell-evidence.js";
 import { markedPayload, propertyKey } from "./property-evidence.js";
 import { sourceDay, destinationDate } from "./portfolio-date-evidence.js";
@@ -115,6 +115,14 @@ function identified(
 		});
 	});
 }
+export function verifiedRanking(...args: Parameters<typeof completeRanking>) {
+	const [project, builds, events] = args;
+	return (
+		completeRanking(...args) &&
+		identified(project, builds, true) &&
+		identified(project, events, false)
+	);
+}
 // A missing tied witness is tolerable. A changed one invalidates ranking. Never
 // substitute an older date if the winning observation has disappeared.
 export async function confirmBuildDate(
@@ -133,9 +141,7 @@ export async function confirmBuildDate(
 		((events.length > 0 || eventId !== undefined) &&
 			!normalizedReferenceId(eventId)) ||
 		!activityDate(day, undefined, [at]) ||
-		!identified(project, builds, true) ||
-		!identified(project, events, false) ||
-		!completeRanking(
+		!verifiedRanking(
 			project,
 			builds,
 			events,
@@ -154,7 +160,11 @@ export async function confirmBuildDate(
 		checkedSchema = false;
 	for (const row of builds) {
 		if (!linked(row, project)) continue;
-		const session = sourceDay(row.properties["Session Date"], at);
+		const session = sourceDay(
+			row.properties["Session Date"],
+			at,
+			row.lastEditedTime,
+		);
 		const created =
 			!session && fallbackColumns && createdFallback(row, fallbackColumns, at);
 		if ((session || created) !== day) continue;
@@ -191,7 +201,7 @@ export async function confirmBuildDate(
 				signal?.type !== "select" ||
 				markedPayload(signal) ||
 				signal.select?.name !== "Workflow Run" ||
-				sourceDay(row.properties["Occurred At"], at) !== day
+				sourceDay(row.properties["Occurred At"], at, row.lastEditedTime) !== day
 			)
 				continue;
 			const result = await unchanged(api, row, eventId, [
@@ -203,15 +213,32 @@ export async function confirmBuildDate(
 		}
 	return witnessed;
 }
+export function completeSessionLinks(
+	project: string,
+	builds: DataSourcePageRef[],
+	at: string,
+) {
+	return (
+		snapshotRevision(at) &&
+		completeBuildLinks(builds) &&
+		builds.every(
+			(row) =>
+				!linked(row, project) ||
+				(snapshotRevision(row.lastEditedTime) &&
+					compareInstants(row.lastEditedTime, at) <= 0),
+		) &&
+		identified(project, builds, null)
+	);
+}
 export async function confirmNewLinks(
 	api: DirectNotionClient,
 	project: string,
 	ids: string[],
 	builds: DataSourcePageRef[],
 	source: string,
+	at = new Date().toISOString(),
 ) {
-	if (!completeBuildLinks(builds) || !identified(project, builds, null))
-		return false;
+	if (!completeSessionLinks(project, builds, at)) return false;
 	for (const id of ids) {
 		const rows = builds.filter(
 			(row) => normalizedReferenceId(row.id) === normalizedReferenceId(id),
@@ -252,20 +279,20 @@ export async function confirmLatest(
 	)
 		return false;
 	if (
-		!identified(project, sessions, true) ||
-		!identified(project, runs, false) ||
-		!completeRanking(
+		!verifiedRanking(
 			project,
 			sessions,
 			runs,
-			at,
+			new Date().toISOString(),
 			columns ? (row) => !!createdFallback(row, columns, at) : null,
 		)
 	)
 		return false;
 	const members = (rows: DataSourcePageRef[]) =>
 		new Map(
-			rows.filter((row) => linked(row, project)).map((row) => [row.id, row]),
+			rows
+				.filter((row) => linked(row, project))
+				.map((row) => [normalizedReferenceId(row.id)!, row]),
 		);
 	const evidence = (rows: DataSourcePageRef[], session: boolean) =>
 		new Map(
@@ -300,12 +327,12 @@ export async function confirmLatest(
 		...Array.from(
 			members(sessions).values(),
 			(row) =>
-				sourceDay(row.properties["Session Date"], at) ||
+				sourceDay(row.properties["Session Date"], at, row.lastEditedTime) ||
 				(columns ? createdFallback(row, columns, at) : ""),
 		),
 		...Array.from(members(runs).values(), (row) =>
 			row.properties["Signal Type"]?.select?.name === "Workflow Run"
-				? sourceDay(row.properties["Occurred At"], at)
+				? sourceDay(row.properties["Occurred At"], at, row.lastEditedTime)
 				: "",
 		),
 	];

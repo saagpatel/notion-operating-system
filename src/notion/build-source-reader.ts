@@ -93,7 +93,11 @@ export function completeRanking(
 			(!("time_zone" in cell.date) || cell.date.time_zone === null) &&
 			"end" in cell.date &&
 			cell.date.end === null &&
-			!!activityDate(cell.date.start, undefined, [at, row.lastEditedTime])
+			// Ranking requires readable evidence. sourceDay separately enforces both
+			// cutoffs, allowing an older eligible row to win over a scheduled date.
+			typeof cell.date.start === "string" &&
+			(cell.date.start.length === 10 || snapshotRevision(cell.date.start)) &&
+			!!activityDate(cell.date.start, "9999-12-31")
 		);
 	}
 	return (

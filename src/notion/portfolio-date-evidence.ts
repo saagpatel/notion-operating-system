@@ -72,9 +72,13 @@ export function destinationDate(
 	return activityDate(cell.date.start, undefined, [at]) ?? undefined;
 }
 
-export function sourceDay(cell: NotionPageProperty | undefined, at: string) {
+export function sourceDay(
+	cell: NotionPageProperty | undefined,
+	at: string,
+	revision?: string,
+) {
 	return cell?.type === "date" && !markedPayload(cell)
-		? (activityDate(cell.date?.start, undefined, [at]) ?? "")
+		? (activityDate(cell.date?.start, undefined, [at, revision ?? at]) ?? "")
 		: "";
 }
 

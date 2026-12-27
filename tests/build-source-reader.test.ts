@@ -124,7 +124,7 @@ test("checks supplied session dates before considering creation-time evidence", 
 	for (const [date, created_time, expected] of [
 		[dated("invalid"), valid, false],
 		[dated("2026-02-30"), valid, false],
-		[dated(future), valid, false],
+		[dated(future), valid, true],
 		[dated(valid), undefined, true],
 		[null, valid, true],
 		[null, undefined, false],
