@@ -42,8 +42,13 @@ export function rankingObservations(
 	const disputed = new Set<string>();
 	let invalid = !original;
 	const membership = new Set<string>();
-	function mark(row: DataSourcePageRef, changed: boolean) {
-		const refs = row.properties["Local Project"]?.relation;
+	function mark(
+		row: { properties: Record<string, unknown> },
+		changed: boolean,
+	) {
+		const refs = (
+			row.properties["Local Project"] as { relation?: unknown } | null
+		)?.relation;
 		if (!Array.isArray(refs)) {
 			invalid = true;
 			return;
