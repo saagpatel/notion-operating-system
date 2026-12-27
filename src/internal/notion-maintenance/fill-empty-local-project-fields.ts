@@ -187,6 +187,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			config.relatedDataSources.buildLogId,
 			config.phase5ExternalSignals?.events.dataSourceId,
 			false,
+			inventoryFailures,
 		);
 	const binding = await bind();
 	const completeBuildInventory =
@@ -494,7 +495,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			.length,
 		projectsNeedingUpdates: plans.length,
 		withheldSources,
-		completeBuildInventory,
+		completeBuildInventory: completeBuildInventory && !inventoryFailures.length,
 		withheldOwnership,
 		withheldSchema,
 		fieldCounts: Object.fromEntries(

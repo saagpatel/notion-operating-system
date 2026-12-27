@@ -269,6 +269,7 @@ export async function runActivityRefreshCommand(
 			config.relatedDataSources.buildLogId,
 			config.phase5ExternalSignals?.events.dataSourceId,
 			true,
+			inventoryFailures,
 		);
 	const binding = await bind();
 	const completeBuildInventory =
@@ -666,7 +667,7 @@ export async function runActivityRefreshCommand(
 			!conflicts.length,
 		conflicts,
 		withheldSources,
-		completeBuildInventory,
+		completeBuildInventory: completeBuildInventory && !inventoryFailures.length,
 		withheldSchema,
 		withheldOwnership,
 		live,

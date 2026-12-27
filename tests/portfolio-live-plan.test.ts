@@ -221,13 +221,21 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 					};
 				}
 				const id = path.split("/")[1]!;
+				if (data.initial === "SDK session schema" && id === data.buildId)
+					throw new Error("session unavailable");
 				if (id !== data.sourceId)
 					return {
 						id,
 						properties: {
 							"Local Project": {
 								type: "relation",
-								id: "relation",
+								id: (
+									id === data.buildId
+										? data.mismatch === "oneway"
+										: data.mismatch === "excluded"
+								)
+									? "changed"
+									: "relation",
 								relation: { data_source_id: data.sourceId },
 							},
 							"Session Date": {
@@ -256,12 +264,18 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 						},
 					};
 				const properties = structuredClone(data.columns);
-				Object.assign(properties["Build Sessions"].relation, {
-					type: "dual_property",
-					dual_property: {
-						synced_property_id: data.mismatch === "pair" ? "other" : "relation",
-					},
-				});
+				Object.assign(
+					properties["Build Sessions"].relation,
+					data.mismatch === "oneway"
+						? { type: "single_property", single_property: {} }
+						: {
+								type: "dual_property",
+								dual_property: {
+									synced_property_id:
+										data.mismatch === "pair" ? "other" : "relation",
+								},
+							},
+				);
 				if (data.pathSchema)
 					Object.assign(properties, {
 						"Local Path": { type: "rich_text", id: "path" },
@@ -1234,6 +1248,8 @@ test("incomplete workflow evidence blocks an older date in both commands without
 				"signal",
 				"option",
 				"pair",
+				"oneway",
+				"excluded",
 				"incomplete",
 			])
 				for (const refresh of [false, true]) {
@@ -1263,7 +1279,10 @@ test("incomplete workflow evidence blocks an older date in both commands without
 							{
 								id: eid,
 								properties: {
-									"Local Project": relation,
+									"Local Project":
+										mismatch === "excluded"
+											? { ...relation, relation: [] }
+											: relation,
 									"Signal Type": {
 										id: "signal",
 										type: "select",
@@ -1291,7 +1310,9 @@ test("incomplete workflow evidence blocks an older date in both commands without
 						expect(
 							update.mock.calls[0]?.[0].properties["Build Sessions"],
 						).toEqual(
-							mismatch === "pair" ? undefined : { relation: [{ id: sid }] },
+							mismatch === "pair" || mismatch === "oneway"
+								? undefined
+								: { relation: [{ id: sid }] },
 						);
 				}
 	} finally {
@@ -1749,8 +1770,14 @@ test("initial source outages preserve independent updates and report failure", a
 		data.source = "generation";
 		for (const refresh of [true, false])
 			for (const initial of refresh
-				? ["event schema", "events", "sessions", "session schema"]
-				: ["events", "sessions"]) {
+				? [
+						"event schema",
+						"events",
+						"sessions",
+						"session schema",
+						"SDK session schema",
+					]
+				: ["events", "sessions", "SDK session schema"]) {
 				data.initial = initial;
 				process.exitCode = 0;
 				projects.mockReset().mockResolvedValue([
@@ -1798,7 +1825,9 @@ test("initial source outages preserve independent updates and report failure", a
 				else await main(["--live"]);
 				expect(update.mock.calls[0]?.[0].properties).toEqual({
 					"Last Active": { date: { start: "2024-02-02" } },
-					...(refresh && initial !== "sessions"
+					...(refresh &&
+					initial !== "sessions" &&
+					initial !== "SDK session schema"
 						? { "Build Sessions": { relation: [{ id: session }] } }
 						: {}),
 				});

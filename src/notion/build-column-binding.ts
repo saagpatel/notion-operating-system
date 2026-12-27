@@ -54,13 +54,24 @@ export async function buildBindings(
 	buildId: string,
 	eventId: string | undefined,
 	links: boolean,
+	failures: string[],
 ) {
 	const [build, event, project] = await Promise.all(
 		[
 			columns(sdk, buildId),
 			eventId ? columns(sdk, eventId) : undefined,
 			links ? columns(sdk, projectId) : undefined,
-		].map(async (read) => read?.catch(() => undefined)),
+		].map(async (read, i) =>
+			read?.catch(() => {
+				const failure = [
+					"SDK session schema",
+					"SDK event schema",
+					"SDK project schema",
+				][i]!;
+				if (!failures.includes(failure)) failures.push(failure);
+				return undefined;
+			}),
+		),
 	);
 	const session = build?.("Session Date", "date"),
 		signal = event?.("Signal Type", "select"),
@@ -84,11 +95,14 @@ export async function buildBindings(
 		events: DataSourcePageRef[],
 	) {
 		return (
+			!!build &&
+			(!eventId || !!event) &&
+			sessions.every((row) => local(build, row)) &&
+			events.every((row) => local(event, row)) &&
 			sessions.every(
 				(row) =>
 					!linked(row, id) ||
-					(local(build, row) &&
-						!!session &&
+					(!!session &&
 						verifiedColumn(
 							{ "Session Date": session },
 							"Session Date",
@@ -100,7 +114,6 @@ export async function buildBindings(
 				if (!linked(row, id)) return true;
 				const found = classification(row.properties["Signal Type"]);
 				if (
-					!local(event, row) ||
 					!found ||
 					!signal ||
 					propertyKey(signal.id) !== found.id ||
@@ -135,6 +148,8 @@ export async function buildBindings(
 		destinationId: unknown,
 	) {
 		if (
+			!build ||
+			!sessions.every((row) => local(build, row)) ||
 			!target ||
 			!relation ||
 			propertyKey(target.id) !== propertyKey(destinationId) ||
@@ -151,7 +166,7 @@ export async function buildBindings(
 			!!source &&
 			propertyKey(relation.dual_property?.synced_property_id) ===
 				propertyKey(source.id) &&
-			sessions.every((row) => !linked(row, id) || local(build, row))
+			sessions.some((row) => linked(row, id))
 		);
 	}
 	return { dates, paired };
