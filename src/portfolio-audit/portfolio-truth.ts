@@ -1,3 +1,7 @@
+import {
+	compareInstants,
+	snapshotRevision,
+} from "../notion/snapshot-revision.js";
 import { conflictingTextPayload } from "../notion/property-evidence.js";
 import { pageProof, completeInventory } from "./project-page-proof.js";
 import { validReference } from "../notion/identity-fragment.js";
@@ -623,7 +627,17 @@ function text(value: unknown): string {
 export function activityDate(
 	value: unknown,
 	observed = losAngelesToday(),
+	cutoffs: readonly unknown[] = [],
 ): string | null {
+	for (const cutoff of cutoffs) {
+		if (!snapshotRevision(cutoff)) return null;
+		if (typeof value === "string" && value.length > 10) {
+			if (!snapshotRevision(value) || compareInstants(value, cutoff) > 0)
+				return null;
+		}
+		const day = losAngelesToday(new Date(cutoff));
+		if (day < observed) observed = day;
+	}
 	if (
 		typeof value !== "string" ||
 		!/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(
@@ -651,7 +665,11 @@ const KNOWN_ATTENTION = new Set([
 	"evidence-history",
 ]);
 
-function parseProject(value: unknown, observed: string): TruthProject {
+function parseProject(
+	value: unknown,
+	observed: string,
+	cutoffs: readonly unknown[],
+): TruthProject {
 	const { identity, declared, derived } = object(value);
 	const id = object(identity);
 	const fields = object(declared);
@@ -677,6 +695,7 @@ function parseProject(value: unknown, observed: string): TruthProject {
 			last_meaningful_activity_at: activityDate(
 				signals.last_meaningful_activity_at,
 				observed,
+				cutoffs,
 			),
 			stack: Array.isArray(signals.stack)
 				? signals.stack.map(text).filter(Boolean)
@@ -697,13 +716,16 @@ function truthIdentity({ identity }: TruthProject): Identity {
 export function indexTruthProjects(
 	payload: unknown,
 	observed = losAngelesToday(),
-	{ allowEmpty = false } = {},
+	{
+		allowEmpty = false,
+		cutoffs = [],
+	}: { allowEmpty?: boolean; cutoffs?: readonly unknown[] } = {},
 ) {
 	const { projects } = object(payload);
 	if (!Array.isArray(projects) || (!allowEmpty && !projects.length))
 		throw new Error("Portfolio truth has no project rows");
 	const index = indexIdentities(
-		projects.map((row: unknown) => parseProject(row, observed)),
+		projects.map((row: unknown) => parseProject(row, observed, cutoffs)),
 		truthIdentity,
 	);
 	const coverage = {

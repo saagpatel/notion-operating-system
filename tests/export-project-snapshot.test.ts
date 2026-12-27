@@ -141,6 +141,15 @@ describe("project snapshot provenance", () => {
 			const authority = await loadPortfolioAttentionAuthority(legacyPath, root);
 
 			expect(authority.generatedAt).toBe("2026-08-27T09:00:00.000Z");
+			const reader = await import("../src/portfolio-generation-reader.js");
+			expect(
+				(
+					await reader.readPortfolioTruth({
+						legacyPath,
+						generationRoot: root,
+					})
+				).generationCreatedAt,
+			).toBe("2026-08-27T09:00:00.000Z");
 			expect(authority.contentSha256).toBe(truthSha);
 			expect(authority.byTitle.get("Generated Project")).toBe("active-product");
 		} finally {
@@ -487,4 +496,25 @@ test("watermark uses valid source instants with complete fractional precision", 
 			snapshot.projects.filter((p) => p.source_last_edited_at === null),
 		).toHaveLength(2);
 	}
+});
+
+test("activity cannot postdate any observation on the same Pacific day", async () => {
+	const { indexTruthProjects } =
+		await import("../src/portfolio-audit/portfolio-truth.js");
+	const read = (value: string, limit: unknown = "2026-08-27T16:00:00.0001Z") =>
+		indexTruthProjects(
+			{ projects: [{ derived: { last_meaningful_activity_at: value } }] },
+			"2026-09-03",
+			{ cutoffs: ["2026-08-28T10:00:00Z", limit] },
+		).rows[0]?.derived.last_meaningful_activity_at;
+	for (const date of [
+		"2026-08-27T17:00:00-07:00",
+		"2026-08-27T16:00:00.0002Z",
+		"2026-08-27T09:00:00",
+		"2026-08-28",
+	])
+		expect(read(date)).toBeNull();
+	for (const date of ["2026-08-27T09:00:00.00010-07:00", "2026-08-27"])
+		expect(read(date)).toBe("2026-08-27");
+	expect(read("2026-08-27", "bad")).toBeNull();
 });

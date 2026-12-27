@@ -14,12 +14,16 @@ export function snapshotRevision(value: unknown): value is string {
 // Compare timezone-aware whole seconds and all supplied fractional digits.
 // Equal instants use a stable spelling independent of enumeration order.
 export function newerRevision(a: string, b: string) {
+	const delta = compareInstants(a, b);
+	return delta === 0 ? a > b : delta > 0;
+}
+export function compareInstants(a: string, b: string) {
 	const seconds = (value: string) => Date.parse(value.replace(/\.\d+/, ""));
 	const delta = seconds(a) - seconds(b);
-	if (delta) return delta > 0;
+	if (delta) return delta;
 	const fraction = (value: string) =>
 		(/\.(\d+)/.exec(value)?.[1] ?? "").replace(/0+$/, "");
 	const x = fraction(a),
 		y = fraction(b);
-	return x === y ? a > b : x > y;
+	return x === y ? 0 : x > y ? 1 : -1;
 }

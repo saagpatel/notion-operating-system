@@ -33,6 +33,7 @@ interface ArtifactRecord {
 }
 
 export interface PortfolioTruthReadback {
+	generationCreatedAt?: string;
 	payload: JsonObject;
 	artifactSha256: string;
 	generationId: string | null;
@@ -315,5 +316,9 @@ export async function readPortfolioTruth(options: {
 		generationId: current.generation_id,
 		manifestSha256: current.manifest_sha256,
 		authoritative: true,
+		generationCreatedAt: requiredText(
+			manifest.created_at,
+			"manifest.created_at",
+		),
 	};
 }
