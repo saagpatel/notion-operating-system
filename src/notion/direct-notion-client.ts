@@ -51,7 +51,6 @@ export interface NotionBlockChild {
 	inTrash: boolean;
 }
 
-export class TitleHydrationConflict extends Error {}
 export interface DirectNotionPageState {
 	inTrash?: boolean;
 	archived?: boolean;
@@ -1227,3 +1226,4 @@ export class PageIdentityReader {
 		throw new Error("Incomplete project title");
 	}
 }
+export class TitleHydrationConflict extends Error {}
