@@ -460,7 +460,7 @@ export async function runActivityRefreshCommand(
 				}
 			}
 			if (!Object.keys(updates).length) continue;
-			let latestSessions = buildPages;
+			let latestSessions: typeof buildPages | undefined;
 			let linksAt = at;
 			if (
 				change.lastBuildSessionDate &&
@@ -495,8 +495,25 @@ export async function runActivityRefreshCommand(
 			}
 			if (
 				change.buildSessionsLinked &&
+				!change.lastBuildSessionDate &&
+				!latestSessions &&
+				!buildReadFailures.includes(page.id)
+			) {
+				try {
+					latestSessions = await readBuildSources(
+						sdk,
+						config.relatedDataSources.buildLogId,
+					);
+					linksAt = new Date().toISOString();
+				} catch {
+					buildReadFailures.push(page.id);
+				}
+			}
+			if (
+				change.buildSessionsLinked &&
 				nextBuildSessionIds &&
-				(!completeBuildLinks(latestSessions) ||
+				(!latestSessions ||
+					!completeBuildLinks(latestSessions) ||
 					!(await confirmNewLinks(
 						api,
 						page.id,

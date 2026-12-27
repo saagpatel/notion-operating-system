@@ -267,11 +267,15 @@ export async function confirmLatest(
 	...args: Parameters<typeof confirmBuildDate>
 ) {
 	const [, project, day, at, builds, buildId, events, eventId, columns] = args;
-	const [sessions, runs] = await Promise.all([
+	const [sessionResult, runResult] = await Promise.allSettled([
 		readBuildSources(sdk, buildId),
 		eventId ? readBuildSources(sdk, eventId) : Promise.resolve([]),
 	]);
+	if (sessionResult.status === "rejected") throw sessionResult.reason;
+	const sessions = sessionResult.value;
 	policy.observeSessions?.(structuredClone(sessions));
+	if (runResult.status === "rejected") throw runResult.reason;
+	const runs = runResult.value;
 	if (
 		runs.some(
 			(row) =>

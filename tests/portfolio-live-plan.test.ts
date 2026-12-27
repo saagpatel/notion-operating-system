@@ -7,6 +7,8 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		advance: false,
 		creation: "match",
 		pathSchema: false,
+		truncate: false,
+		bound: false,
 		rejectEvent: false,
 		rejectSource: false,
 		changedWorkbook: false,
@@ -27,6 +29,12 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		doc: "",
 		activity: "2024-02-02",
 		columns: {
+			Category: {
+				id: "cat",
+				type: "select",
+				select: { options: [{ id: "tool", name: "Tools" }] },
+			},
+			"Key Integrations": { type: "rich_text", id: "integration" },
 			"Latest External Activity": { id: "external", type: "date" },
 			"Session Date": { id: "session", type: "date" },
 			Name: { type: "title", id: "title" },
@@ -200,6 +208,9 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 							parent: { type: "data_source_id", data_source_id: source },
 						})),
 						...data.envelope,
+						...(repeat && data.truncate && source === data.buildId
+							? { has_more: true, next_cursor: null }
+							: {}),
 					};
 				}
 				const properties = structuredClone(data.columns);
@@ -257,6 +268,7 @@ vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 		if (data.unavailable) throw new Error("No Projects sheet");
 		return {
 			projects: [],
+			lookupTruth: () => ({ state: "unknown" }),
 			sourcesUnchanged: async (doc?: unknown) => {
 				if (data.rejectSource) throw new Error("source unavailable");
 				return !data.changedWorkbook && !(doc && data.missingDoc);
@@ -273,7 +285,13 @@ vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
 						row: Object.assign(data.row, {
 							projectHealthNotes: "private CLAUDE.md phase",
 							verifiedHealthNotes: "",
-							workbookSelections: { Status: "Running" },
+							workbookSelections: {
+								Status: "Running",
+								Category: data.bound ? "Tools" : "",
+							},
+							verifiedIntegrations: data.bound ? "Service" : "",
+							canonicalCategory: "Tools",
+							keyIntegrations: "Service",
 							primaryContextDoc: data.doc,
 							stack: "Node",
 							canonicalNotes: "Stack: Node.js",
@@ -1521,46 +1539,108 @@ test("a newly observed unrelated session preserves the original verified link", 
 		session = "22222222-2222-4222-8222-222222222222";
 	const log = vi.spyOn(console, "log").mockImplementation(() => {});
 	vi.useFakeTimers({ toFake: ["Date"] });
+	const prev = process.exitCode;
 	try {
-		vi.setSystemTime(new Date("2026-03-23T16:00:00Z"));
-		data.creation = "otherSession";
-		projects.mockReset().mockResolvedValue([
-			{
-				id,
-				title: "Alpha",
-				url: "",
-				properties: {
-					"Build Sessions": {
-						id: "links",
-						type: "relation",
-						relation: [],
-						has_more: false,
-					},
-					"Last Build Session Date": { type: "date", id: "when", date: null },
-				},
-			},
-		]);
-		builds
-			.mockReset()
-			.mockResolvedValueOnce([
+		for (const mode of ["valid", "events", "truncated"]) {
+			process.exitCode = 0;
+			data.rejectEvent = mode === "events";
+			data.truncate = mode === "truncated";
+			vi.setSystemTime(new Date("2026-03-23T16:00:00Z"));
+			data.creation = "otherSession";
+			projects.mockReset().mockResolvedValue([
 				{
-					id: session,
+					id,
+					title: "Alpha",
+					url: "",
 					properties: {
-						"Local Project": { type: "relation", relation: [{ id }] },
-						"Session Date": { type: "date", date: { start: "2024-01-02" } },
+						"Build Sessions": {
+							id: "links",
+							type: "relation",
+							relation: [],
+							has_more: false,
+						},
+						"Last Build Session Date": { type: "date", id: "when", date: null },
 					},
 				},
-			])
-			.mockResolvedValue([]);
-		update.mockClear();
-		await runActivityRefreshCommand({ live: true });
-		expect(update.mock.calls[0]?.[0].properties).toEqual({
-			"Build Sessions": { relation: [{ id: session }] },
-			"Last Build Session Date": { date: { start: "2024-01-02" } },
-		});
+			]);
+			builds
+				.mockReset()
+				.mockResolvedValueOnce([
+					{
+						id: session,
+						properties: {
+							"Local Project": { type: "relation", relation: [{ id }] },
+							"Session Date": { type: "date", date: { start: "2024-01-02" } },
+						},
+					},
+				])
+				.mockResolvedValue([]);
+			update.mockClear();
+			await runActivityRefreshCommand({ live: true });
+			if (mode !== "valid") {
+				expect(process.exitCode).toBe(1);
+				expect(
+					JSON.parse(log.mock.calls.at(-1)?.[0]).buildReadFailures,
+				).toEqual([id]);
+				if (mode === "events")
+					expect(update.mock.calls[0]?.[0].properties).toEqual({
+						"Build Sessions": { relation: [{ id: session }] },
+					});
+				else expect(update).not.toHaveBeenCalled();
+				continue;
+			}
+			expect(update.mock.calls[0]?.[0].properties).toEqual({
+				"Build Sessions": { relation: [{ id: session }] },
+				"Last Build Session Date": { date: { start: "2024-01-02" } },
+			});
+		}
 	} finally {
+		data.truncate = data.rejectEvent = false;
+		process.exitCode = prev;
 		data.creation = "match";
 		vi.useRealTimers();
+		log.mockRestore();
+	}
+});
+
+test("only bound category and integrations populate empty fields", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		data.source = "generation";
+		for (const bound of [true, false]) {
+			data.bound = bound;
+			projects.mockReset().mockResolvedValue([
+				{
+					id: "11111111-1111-4111-8111-111111111111",
+					title: "Alpha",
+					url: "",
+					properties: {
+						Category: { id: "cat", type: "select", select: null },
+						"Key Integrations": {
+							id: "integration",
+							type: "rich_text",
+							rich_text: [],
+						},
+					},
+				},
+			]);
+			builds.mockReset().mockResolvedValue([]);
+			update.mockClear();
+			await main(["--live"]);
+			if (bound)
+				expect(update.mock.calls[0]?.[0].properties).toEqual({
+					Category: { select: { id: "tool" } },
+					"Key Integrations": {
+						rich_text: [{ type: "text", text: { content: "Service" } }],
+					},
+				});
+			else expect(update).not.toHaveBeenCalled();
+		}
+	} finally {
+		data.bound = false;
+		data.source = "legacy";
 		log.mockRestore();
 	}
 });

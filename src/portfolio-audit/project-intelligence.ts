@@ -85,8 +85,9 @@ export interface ProjectIntelligenceRow {
 	projectName: string;
 	relativePath: string;
 	sourceGroup: string;
+	verifiedIntegrations?: string;
 	workbookSelections?: Partial<
-		Record<"Status" | "Pipeline Stage" | "Verdict", string>
+		Record<"Status" | "Pipeline Stage" | "Verdict" | "Category", string>
 	>;
 	canonicalStatus: string;
 	canonicalPipelineStage: string;
@@ -887,9 +888,11 @@ function buildProjectRow(input: {
 		projectName: input.inventory.projectName,
 		relativePath: input.inventory.relativePath,
 		sourceGroup: input.inventory.sourceGroup,
+		verifiedIntegrations: workbookRow?.["Key Integrations"] ?? "",
 		workbookSelections: workbookRow
 			? {
 					Status: workbookRow.Status,
+					Category: workbookRow.Category,
 					"Pipeline Stage": workbookRow["Pipeline Stage"],
 					Verdict: workbookRow.Verdict,
 				}

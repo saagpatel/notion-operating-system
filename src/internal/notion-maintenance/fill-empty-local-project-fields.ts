@@ -660,6 +660,7 @@ export function verifiedSelections(
 ) {
 	const values: Record<string, unknown> = {};
 	for (const [name, value] of [
+		["Category", row.workbookSelections?.Category],
 		["Status", row.workbookSelections?.Status],
 		["Pipeline Stage", row.workbookSelections?.["Pipeline Stage"]],
 		["Verdict", row.workbookSelections?.Verdict],
@@ -720,6 +721,7 @@ function buildFieldPlan(
 			["Primary Context Doc", intelligence.primaryContextDoc],
 			["Last Meaningful Work", activity.lastMeaningfulWork],
 			["Summary", intelligence.verifiedSummary],
+			["Key Integrations", intelligence.verifiedIntegrations],
 			["Stack", intelligence.verifiedStack],
 			["Merged Into", intelligence.mergedInto],
 		] as const) {

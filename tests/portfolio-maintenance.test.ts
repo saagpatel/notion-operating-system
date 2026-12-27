@@ -261,7 +261,7 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 		);
 		const book = createWorkbook();
 		book.addWorksheet("Projects").addRows([
-			["Project Name", "Notes", "Project Key"],
+			["Project Name", "Notes", "Project Key", "Category", "Key Integrations"],
 			["Alpha", "unsafe"],
 			[
 				{ richText: [{ text: "Al" }, { text: "pha", font: { bold: true } }] },
@@ -301,6 +301,10 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			["k-b", "demo", ""],
 			["k-c", "other", "safe"],
 		]);
+		expect(projects.find((p) => p.projectKey === "k-c")).toMatchObject({
+			workbookSelections: { Category: "Tools" },
+			verifiedIntegrations: "Service",
+		});
 		const original = await import("node:fs/promises");
 		const initial = await original.readFile(file);
 		const old = join(root, "other"),
