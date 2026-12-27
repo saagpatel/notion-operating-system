@@ -1,3 +1,8 @@
+import {
+	incompleteEnvelope,
+	propertyKey,
+	markedPayload,
+} from "./property-evidence.js";
 import { registerProjectPage } from "../portfolio-audit/project-page-proof.js";
 import { singleTitle } from "./project-title-schema.js";
 import {
@@ -186,10 +191,10 @@ export async function fetchAllPages(
 				typeof id !== "string" ||
 				!id.trim() ||
 				id.trim() !== id ||
-				ids.has(id)
+				ids.has(propertyKey(id)!)
 			)
 				throw new Error("Invalid or duplicate project schema property ID");
-			ids.add(id);
+			ids.add(propertyKey(id)!);
 		}
 	}
 	function uniqueCellId(
@@ -198,7 +203,9 @@ export async function fetchAllPages(
 	) {
 		return (
 			Object.values(properties ?? {}).filter(
-				(value) => (value as { id?: unknown } | null)?.id === id,
+				(value) =>
+					propertyKey((value as { id?: unknown } | null)?.id) ===
+					propertyKey(id),
 			).length === 1
 		);
 	}
@@ -210,10 +217,11 @@ export async function fetchAllPages(
 		const expected = schema?.properties[name];
 		return (
 			!!expected &&
+			!markedPayload(expected) &&
 			expected.type === cell?.type &&
 			typeof expected.id === "string" &&
 			!!expected.id.trim() &&
-			expected.id === cell?.id &&
+			propertyKey(expected.id) === propertyKey(cell?.id) &&
 			uniqueCellId(properties, expected.id)
 		);
 	}
@@ -303,9 +311,7 @@ export async function fetchAllPages(
 
 			if (options.exactProjectIdentity) {
 				if (
-					(response.request_status !== undefined &&
-						(response.request_status?.type !== "complete" ||
-							response.request_status?.incomplete_reason != null)) ||
+					incompleteEnvelope(response) ||
 					!Array.isArray(response.results) ||
 					typeof response.has_more !== "boolean"
 				)
@@ -323,6 +329,8 @@ export async function fetchAllPages(
 					throw new Error("Inconsistent project pagination");
 			}
 			for (const raw of response.results ?? []) {
+				if (options.exactProjectIdentity && incompleteEnvelope(raw))
+					throw new Error("Incomplete project inventory member");
 				const page = options.exactProjectIdentity
 					? structuredClone(raw)
 					: { ...raw };
@@ -390,6 +398,7 @@ export async function fetchAllPages(
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
 					if (
+						incompleteEnvelope(refreshed) ||
 						!singleTitle(refreshed.properties, titlePropertyName) ||
 						!uniqueCellId(refreshed.properties, title.id) ||
 						(["Local Path", "Project Key"] as const).some((name) => {
@@ -509,8 +518,9 @@ export async function fetchAllPages(
 						NotionPageProperty
 					>,
 				});
-				if (options.exactProjectIdentity && title && hydratedCell)
+				if (options.exactProjectIdentity && title && hydratedCell) {
 					completed.set(pages.length - 1, title);
+				}
 				if (options.exactProjectIdentity)
 					titles.set(pages[pages.length - 1]!, [
 						preview,
@@ -765,7 +775,8 @@ export function checkboxValue(property?: NotionPageProperty): boolean {
 }
 
 export function dateValue(property?: NotionPageProperty): string {
-	return property?.date?.start?.slice(0, 10) ?? "";
+	const start = property?.date?.start;
+	return typeof start === "string" ? start.slice(0, 10) : "";
 }
 
 export function numberValue(property?: NotionPageProperty): number {
@@ -897,8 +908,11 @@ function titleEvidence(input: unknown) {
 		cell.type !== "title" ||
 		!Array.isArray(cell.title) ||
 		(cell.has_more !== undefined && typeof cell.has_more !== "boolean") ||
-		"unsupported" in cell ||
-		"incomplete" in cell ||
+		markedPayload(cell) ||
+		Object.keys(cell).some(
+			(key) =>
+				!["type", "id", "title", "has_more", "request_status"].includes(key),
+		) ||
 		cell.title.some((item) => typeof item?.plain_text !== "string")
 	)
 		throw new Error("Invalid inline project title");

@@ -26,6 +26,7 @@ test("requires complete project enumeration and preserves exact names", async ()
 			{ exactProjectIdentity: true, projectSchema },
 		);
 	for (const response of [
+		{ results: [], has_more: false, next_cursor: null, incomplete: true },
 		{ results: [], has_more: true },
 		{
 			results: [],
@@ -55,6 +56,46 @@ test("requires complete project enumeration and preserves exact names", async ()
 			Name: { id: "title", type: "title", title: [{ plain_text: "Alpha " }] },
 		},
 	};
+	request.mockResolvedValueOnce({
+		results: [{ ...page, incomplete: true }],
+		has_more: false,
+		next_cursor: null,
+	});
+	await expect(read()).rejects.toThrow(/inventory member/);
+	for (const patch of [
+		{ rich_text: [] },
+		{ request_status: { type: "incomplete" } },
+		{ title: [{ plain_text: "A", incomplete: true }] },
+	]) {
+		request.mockResolvedValueOnce({
+			results: [
+				{
+					...page,
+					properties: { Name: { ...page.properties.Name, ...patch } },
+				},
+			],
+			has_more: false,
+			next_cursor: null,
+		});
+		await expect(read()).rejects.toThrow(/inline project title/);
+	}
+	request.mockResolvedValueOnce({
+		results: [
+			page,
+			{
+				...page,
+				id: "2".repeat(32),
+				properties: {
+					...page.properties,
+					Other: { type: "number", number: null, id: "%74itle" },
+				},
+			},
+		],
+		has_more: false,
+		next_cursor: null,
+	});
+	await expect(read()).rejects.toThrow(/schema mismatch/);
+
 	request
 		.mockResolvedValueOnce(part)
 		.mockResolvedValueOnce({ results: [page], has_more: false });
