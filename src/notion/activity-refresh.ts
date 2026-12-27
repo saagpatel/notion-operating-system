@@ -192,15 +192,6 @@ export async function runActivityRefreshCommand(
 			(project) => [normalizeTitle(project.projectName), project] as const,
 		),
 	);
-	const pagePathKeys = new Map(
-		projectPages.map(
-			(page) =>
-				[
-					page.id,
-					normalizeProjectPath(textFromRichText(page.properties["Local Path"])),
-				] as const,
-		),
-	);
 	const buildPagesByProjectId = buildPages.reduce<
 		Map<string, BuildSessionEvidence[]>
 	>((map, page) => {
@@ -212,17 +203,6 @@ export async function runActivityRefreshCommand(
 		}
 		return map;
 	}, new Map());
-	const buildPagesByPathKey = new Map<string, BuildSessionEvidence[]>();
-	for (const [projectId, evidence] of buildPagesByProjectId.entries()) {
-		const pathKey = pagePathKeys.get(projectId) ?? "";
-		if (!pathKey) {
-			continue;
-		}
-		const bucket = buildPagesByPathKey.get(pathKey) ?? [];
-		bucket.push(...evidence);
-		buildPagesByPathKey.set(pathKey, bucket);
-	}
-
 	const workflowRunsByProjectId = eventPages
 		.map((page) => toExternalSignalEventRecord(page))
 		.filter((event) => event.signalType === "Workflow Run" && event.occurredAt)
@@ -234,17 +214,6 @@ export async function runActivityRefreshCommand(
 			}
 			return map;
 		}, new Map());
-	const workflowRunsByPathKey = new Map<string, WorkflowRunEvidence[]>();
-	for (const [projectId, evidence] of workflowRunsByProjectId.entries()) {
-		const pathKey = pagePathKeys.get(projectId) ?? "";
-		if (!pathKey) {
-			continue;
-		}
-		const bucket = workflowRunsByPathKey.get(pathKey) ?? [];
-		bucket.push(...evidence);
-		workflowRunsByPathKey.set(pathKey, bucket);
-	}
-
 	let changedRows = 0;
 	let lastActiveUpdates = 0;
 	let buildDateUpdates = 0;
@@ -253,24 +222,10 @@ export async function runActivityRefreshCommand(
 
 	for (const page of projectPages) {
 		const project = datasetByTitle.get(normalizeTitle(page.title));
-		const pagePathKey = pagePathKeys.get(page.id) ?? "";
-		const directBuildSessions = buildPagesByProjectId.get(page.id) ?? [];
-		const pathBuildSessions =
-			directBuildSessions.length > 0
-				? directBuildSessions
-				: (buildPagesByPathKey.get(pagePathKey) ?? []);
-		const directWorkflowRuns = workflowRunsByProjectId.get(page.id) ?? [];
-		const pathWorkflowRuns =
-			directWorkflowRuns.length > 0
-				? directWorkflowRuns
-				: (workflowRunsByPathKey.get(pagePathKey) ?? []);
-		const usesPathFallbackBuildEvidence =
-			directBuildSessions.length === 0 && pathBuildSessions.length > 0;
 		const buildEvidence = selectLatestBuildEvidence({
-			buildSessions: pathBuildSessions,
-			workflowRuns: pathWorkflowRuns,
+			buildSessions: buildPagesByProjectId.get(page.id) ?? [],
+			workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
 		});
-
 		const currentLastActive = dateValue(page.properties["Last Active"]);
 		const currentLastBuildDate = dateValue(
 			page.properties["Last Build Session Date"],
@@ -280,7 +235,7 @@ export async function runActivityRefreshCommand(
 		);
 		const nextBuildSessionIds = uniqueIds([
 			...currentBuildSessionIds,
-			...(usesPathFallbackBuildEvidence ? [] : buildEvidence.buildSessionIds),
+			...buildEvidence.buildSessionIds,
 		]);
 
 		const updates: Record<string, unknown> = {};
@@ -377,14 +332,6 @@ function normalizeTitle(value: string): string {
 		.trim()
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, "");
-}
-
-function normalizeProjectPath(value: string): string {
-	return value
-		.replace(/^\/Users\/d\/Projects\//, "")
-		.trim()
-		.toLowerCase()
-		.replace(/[^a-z0-9/]+/g, "");
 }
 
 function sameIds(left: string[], right: string[]): boolean {
