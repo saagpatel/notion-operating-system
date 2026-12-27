@@ -381,3 +381,95 @@ test("direct witnesses cannot turn a date range into a point observation", async
 		).toBe(false);
 	}
 });
+test("unchanged candidates still require the newest day within the cutoff, complete links and a source for ties", async () => {
+	const { confirmBuildDate, confirmLatest, confirmNewLinks } =
+		await import("../src/notion/linked-build-evidence.js");
+	const { readBuildSources } =
+		await import("../src/notion/build-source-list.js");
+	const project = "11111111-1111-4111-8111-111111111111",
+		source = data.buildId;
+	const parent = { type: "data_source_id", data_source_id: source };
+	const at = "2024-02-06T12:00:00Z",
+		early = "2024-02-01",
+		late = "2024-02-03";
+	const sdk = {
+		request: async () => ({
+			object: "list",
+			type: "page_or_data_source",
+			page_or_data_source: {},
+			has_more: false,
+			next_cursor: null,
+			results: [
+				"22222222-2222-4222-8222-222222222222",
+				"55555555-5555-4555-8555-555555555555",
+			].map((id, i) => ({
+				id,
+				parent,
+				object: "page",
+				archived: false,
+				last_edited_time: at,
+				properties: {
+					"Session Date": {
+						type: "date",
+						date: { start: i ? late : early, end: null },
+					},
+					"Local Project": {
+						type: "relation",
+						relation: [{ id: project }],
+						has_more: false,
+					},
+				},
+			})),
+		}),
+	} as never;
+	const rows = await readBuildSources(sdk, source);
+	const api = {
+		retrievePageState: async (id: string) => ({
+			...rows.find((r) => r.id === id),
+			archived: false,
+			parentType: parent.type,
+			parentDataSourceId: source,
+			rawParent: parent,
+		}),
+	} as never;
+	for (const day of [early, late])
+		for (const observed of ["2024-02-02", "2024-02-04"]) {
+			expect(
+				await confirmLatest(
+					sdk,
+					{ observed },
+					api,
+					project,
+					day,
+					at,
+					rows,
+					source,
+					[],
+				),
+			).toBe(day === (observed < late ? early : late));
+		}
+	const latest = rows[1]!;
+	const event = {
+		...latest,
+		id: "66666666-6666-4666-8666-666666666666",
+		properties: {
+			...latest.properties,
+			"Occurred At": latest.properties["Session Date"]!,
+			"Signal Type": {
+				type: "select",
+				id: "signal",
+				select: { id: "workflow", name: "Workflow Run" },
+			},
+		},
+	};
+	expect(
+		await confirmBuildDate(api, project, late, at, rows, source, [event]),
+	).toBe(false);
+	expect(await confirmNewLinks(api, project, [latest.id], rows, source)).toBe(
+		true,
+	);
+	Object.assign(latest.properties["Local Project"]!, { select: null });
+	expect(await confirmNewLinks(api, project, [latest.id], rows, source)).toBe(
+		false,
+	);
+});
