@@ -223,9 +223,8 @@ export function completeSessionLinks(
 		completeBuildLinks(builds) &&
 		builds.every(
 			(row) =>
-				!linked(row, project) ||
-				(snapshotRevision(row.lastEditedTime) &&
-					compareInstants(row.lastEditedTime, at) <= 0),
+				snapshotRevision(row.lastEditedTime) &&
+				compareInstants(row.lastEditedTime, at) <= 0,
 		) &&
 		identified(project, builds, null)
 	);
@@ -236,7 +235,7 @@ export async function confirmNewLinks(
 	ids: string[],
 	builds: DataSourcePageRef[],
 	source: string,
-	at = new Date().toISOString(),
+	at: string,
 ) {
 	if (!completeSessionLinks(project, builds, at)) return false;
 	for (const id of ids) {

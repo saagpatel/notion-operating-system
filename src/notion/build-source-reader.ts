@@ -19,6 +19,9 @@ export function eligibleSource(row: DataSourcePageRef) {
 	return (
 		!!normalizedReferenceId(row.id) &&
 		snapshotRevision(row.lastEditedTime) &&
+		(!("sourceObservedAt" in row) ||
+			(snapshotRevision(row.sourceObservedAt) &&
+				compareInstants(row.lastEditedTime, row.sourceObservedAt) <= 0)) &&
 		cell?.type === "relation" &&
 		!markedPayload(cell) &&
 		Array.isArray(cell.relation) &&
