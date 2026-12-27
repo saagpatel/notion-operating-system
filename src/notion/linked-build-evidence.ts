@@ -41,7 +41,7 @@ async function unchanged(
 		current = await api.retrievePageState(row.id);
 	} catch (error) {
 		if (error instanceof AppError && error.details?.status === 404)
-			return false;
+			return undefined;
 		throw error;
 	}
 	return (
@@ -58,7 +58,7 @@ async function unchanged(
 		)
 	);
 }
-// One still-valid direct source is sufficient for the selected day. Never
+// A missing tied witness is tolerable. A changed one invalidates ranking. Never
 // substitute an older date if the winning observation has disappeared.
 export async function confirmBuildDate(
 	api: DirectNotionClient,
@@ -71,6 +71,7 @@ export async function confirmBuildDate(
 	eventId?: string,
 	fallbackColumns?: Columns,
 ) {
+	let witnessed = false;
 	for (const row of builds) {
 		if (!linked(row, project)) continue;
 		const session = sourceDay(row.properties["Session Date"], at);
@@ -85,9 +86,11 @@ export async function confirmBuildDate(
 					fallbackColumns?.["Session Date"],
 				)
 			)
-				continue;
+				return false;
 		}
-		if (await unchanged(api, row, buildId, ["Session Date"])) return true;
+		const result = await unchanged(api, row, buildId, ["Session Date"]);
+		if (result === false) return false;
+		if (result) witnessed = true;
 	}
 	if (eventId)
 		for (const row of events) {
@@ -100,10 +103,14 @@ export async function confirmBuildDate(
 				sourceDay(row.properties["Occurred At"], at) !== day
 			)
 				continue;
-			if (await unchanged(api, row, eventId, ["Occurred At", "Signal Type"]))
-				return true;
+			const result = await unchanged(api, row, eventId, [
+				"Occurred At",
+				"Signal Type",
+			]);
+			if (result === false) return false;
+			if (result) witnessed = true;
 		}
-	return false;
+	return witnessed;
 }
 export async function confirmNewLinks(
 	api: DirectNotionClient,

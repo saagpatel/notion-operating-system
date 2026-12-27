@@ -39,7 +39,6 @@ import {
 	relationIds,
 	relationValue,
 } from "./local-portfolio-control-tower-live.js";
-import { toExternalSignalEventRecord } from "./local-portfolio-external-signals-live.js";
 
 // A replacement from a partial project relation would erase unseen links.
 export function mergedBuildLinks(
@@ -269,7 +268,8 @@ export async function runActivityRefreshCommand(
 				!markedPayload(row.properties["Signal Type"]),
 		)
 		.map((page) => ({
-			...toExternalSignalEventRecord(page),
+			localProjectIds: relationIds(page.properties["Local Project"]),
+			signalType: page.properties["Signal Type"]?.select?.name,
 			occurredAt: sourceDay(page.properties["Occurred At"], at),
 		}))
 		.filter((event) => event.signalType === "Workflow Run" && event.occurredAt)

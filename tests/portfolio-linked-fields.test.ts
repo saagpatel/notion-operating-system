@@ -69,3 +69,57 @@ test("the nineteenth full chunk is preserved and only overflow gets a separate e
 		expect(parts.slice(19)).toEqual(note === exact ? [] : ["…"]);
 	}
 });
+test("direct maintenance loads env file overrides before resolving portfolio paths", async () => {
+	const { vi } = await import("vitest");
+	const fs = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const path = await import("node:path");
+	const dir = await fs.mkdtemp(path.join(tmpdir(), "maintenance-env-"));
+	const env = path.join(dir, ".env");
+	const root = path.join(dir, "projects");
+	const truth = path.join(dir, "truth.json");
+	try {
+		await fs.writeFile(
+			env,
+			"PROJECTS_ROOT=" +
+				JSON.stringify(root) +
+				"\nPORTFOLIO_TRUTH_PATH=" +
+				JSON.stringify(truth) +
+				"\n",
+		);
+		vi.stubEnv("PROJECTS_ROOT", undefined);
+		vi.stubEnv("PORTFOLIO_TRUTH_PATH", undefined);
+		vi.resetModules();
+		vi.doMock("dotenv", async () => {
+			const real = await vi.importActual<typeof import("dotenv")>("dotenv");
+			return { ...real, config: () => real.config({ path: env, quiet: true }) };
+		});
+		const read = vi.fn(async () => {
+			throw new Error("fixture");
+		});
+		const workbook = vi.fn(async () => {
+			throw new Error("fixture");
+		});
+		vi.doMock("../src/portfolio-generation-reader.js", () => ({
+			readPortfolioTruth: read,
+		}));
+		vi.doMock("../src/workbooks/file-workbook.js", () => ({
+			readWorkbook: workbook,
+		}));
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+		const { buildProjectIntelligenceDataset } =
+			await import("../src/portfolio-audit/project-intelligence.js");
+		await expect(buildProjectIntelligenceDataset()).rejects.toThrow();
+		expect(read).toHaveBeenCalledWith({ legacyPath: truth });
+		expect(workbook).toHaveBeenCalledWith(
+			path.join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
+		);
+	} finally {
+		vi.doUnmock("dotenv");
+		vi.doUnmock("../src/portfolio-generation-reader.js");
+		vi.doUnmock("../src/workbooks/file-workbook.js");
+		vi.unstubAllEnvs();
+		vi.resetModules();
+		await fs.rm(dir, { recursive: true, force: true });
+	}
+});

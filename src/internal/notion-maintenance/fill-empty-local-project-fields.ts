@@ -1,3 +1,4 @@
+import "../../config/load-default-env.js";
 import { maintenanceDataset } from "../../notion/maintenance-dataset.js";
 import {
 	eligibleSource,
@@ -14,7 +15,6 @@ import {
 	destinationDate,
 	verifiedColumn,
 } from "../../notion/portfolio-date-evidence.js";
-import "../../config/load-default-env.js";
 
 import {
 	activityDate,
@@ -45,10 +45,9 @@ import {
 	datePropertyValue,
 	fetchProjectInventory,
 	richTextValue,
-	toBuildSessionRecord,
+	relationIds,
 } from "../../notion/local-portfolio-control-tower-live.js";
 import type { ExternalSignalEventRecord } from "../../notion/local-portfolio-external-signals.js";
-import { toExternalSignalEventRecord } from "../../notion/local-portfolio-external-signals-live.js";
 import { renderInternalScriptHelp, shouldShowHelp } from "./help.js";
 import { WorkspaceIds } from "../../config/workspace-ids.js";
 
@@ -162,7 +161,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		lookupTruth,
 	);
 	const buildSessions = buildPages.filter(eligibleSource).map((page) => ({
-		...toBuildSessionRecord(page),
+		localProjectIds: relationIds(page.properties["Local Project"]),
 		sessionDate: sourceDay(page.properties["Session Date"], at),
 	}));
 	const events = eventPages
@@ -173,7 +172,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				!markedPayload(row.properties["Signal Type"]),
 		)
 		.map((page) => ({
-			...toExternalSignalEventRecord(page),
+			localProjectIds: relationIds(page.properties["Local Project"]),
+			signalType: page.properties["Signal Type"]?.select?.name ?? undefined,
 			occurredAt: sourceDay(page.properties["Occurred At"], at),
 		}));
 	const buildSessionsByProjectId = groupBuildSessionsByProjectId(buildSessions);
@@ -201,7 +201,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		live.lastActive = activityCell ?? "";
 		const buildProperties =
 			completeBuildInventory &&
-			completeRanking(page.id, buildPages, eventPages, at, () => false) &&
+			completeRanking(page.id, buildPages, eventPages, at, null) &&
 			destinationDate(
 				schema.properties,
 				"Last Build Session Date",
@@ -714,27 +714,46 @@ function fillDate(
 }
 
 function groupBuildSessionsByProjectId(
-	buildSessions: ControlTowerBuildSessionRecord[],
-): Map<string, ControlTowerBuildSessionRecord[]> {
-	return buildSessions.reduce<Map<string, ControlTowerBuildSessionRecord[]>>(
-		(map, session) => {
-			for (const projectId of session.localProjectIds) {
-				const bucket = map.get(projectId) ?? [];
-				bucket.push(session);
-				map.set(projectId, bucket);
-			}
-			return map;
-		},
-		new Map(),
-	);
+	buildSessions: { localProjectIds: string[]; sessionDate: string }[],
+): Map<string, { localProjectIds: string[]; sessionDate: string }[]> {
+	return buildSessions.reduce<
+		Map<string, { localProjectIds: string[]; sessionDate: string }[]>
+	>((map, session) => {
+		for (const projectId of session.localProjectIds) {
+			const bucket = map.get(projectId) ?? [];
+			bucket.push(session);
+			map.set(projectId, bucket);
+		}
+		return map;
+	}, new Map());
 }
 
 function groupWorkflowRunsByProjectId(
-	events: ExternalSignalEventRecord[],
-): Map<string, ExternalSignalEventRecord[]> {
+	events: {
+		localProjectIds: string[];
+		occurredAt: string;
+		signalType: string | undefined;
+	}[],
+): Map<
+	string,
+	{
+		localProjectIds: string[];
+		occurredAt: string;
+		signalType: string | undefined;
+	}[]
+> {
 	return events
 		.filter((event) => event.signalType === "Workflow Run" && event.occurredAt)
-		.reduce<Map<string, ExternalSignalEventRecord[]>>((map, event) => {
+		.reduce<
+			Map<
+				string,
+				{
+					localProjectIds: string[];
+					occurredAt: string;
+					signalType: string | undefined;
+				}[]
+			>
+		>((map, event) => {
 			for (const projectId of event.localProjectIds) {
 				const bucket = map.get(projectId) ?? [];
 				bucket.push(event);

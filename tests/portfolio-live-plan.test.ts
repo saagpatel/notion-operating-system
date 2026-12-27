@@ -837,7 +837,17 @@ test("a reassigned workflow cannot supply either external or build activity", as
 		for (const moved of [false, true]) {
 			data.moved = moved;
 			builds.mockReset();
-			for (let i = 0; i < 1; i++) builds.mockResolvedValueOnce([]);
+			for (let i = 0; i < 1; i++)
+				builds.mockResolvedValueOnce([
+					{
+						id: "55555555-5555-4555-8555-555555555555",
+						properties: {
+							"Session Date": { type: "date", id: "session", date: null },
+							"Local Project": { type: "relation", relation: [{ id }] },
+							Outcome: { type: "select", select: { name: 42 } },
+						},
+					},
+				]);
 			builds.mockResolvedValueOnce([
 				{
 					id: "22222222-2222-4222-8222-222222222222",
@@ -883,11 +893,27 @@ test("a missing build source permits an independent witness, authentication fail
 			"Session Date": { type: "date", date: { start: "2024-02-01" } },
 		},
 	}));
-	const read = (status: number) =>
+	const read = (status: number, reverse = false) =>
 		confirmBuildDate(
 			{
 				retrievePageState: async (id: string) => {
-					if (id === rows[0]!.id) throw new AppError("unavailable", { status });
+					if (id === rows[0]!.id) {
+						if (status === 200)
+							return {
+								...rows[0]!,
+								parentType: "data_source_id",
+								parentDataSourceId: data.buildId,
+								archived: false,
+								properties: {
+									...rows[0]!.properties,
+									"Session Date": {
+										type: "date",
+										date: { start: "2024-02-02" },
+									},
+								},
+							};
+						throw new AppError("unavailable", { status });
+					}
 					return {
 						...rows[1]!,
 						parentType: "data_source_id",
@@ -900,10 +926,12 @@ test("a missing build source permits an independent witness, authentication fail
 			project,
 			"2024-02-01",
 			"2024-02-03T01:00:00Z",
-			rows,
+			reverse ? [...rows].reverse() : rows,
 			data.buildId,
 			[],
 		);
+	await expect(read(200)).resolves.toBe(false);
+	await expect(read(200, true)).resolves.toBe(false);
 	await expect(read(404)).resolves.toBe(true);
 	await expect(read(401)).rejects.toThrow(/unavailable/);
 });
