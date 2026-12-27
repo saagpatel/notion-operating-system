@@ -5,6 +5,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		row: {},
 		sources: new Map<string, unknown>(),
 		moved: false,
+		real: false,
 		rename: false,
 		sourceId: "33333333-3333-4333-8333-333333333333",
 		buildId: "44444444-4444-4444-8444-444444444444",
@@ -13,6 +14,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		doc: "",
 		activity: "2024-02-02",
 		columns: {
+			"Latest External Activity": { id: "external", type: "date" },
 			"Session Date": { id: "session", type: "date" },
 			Name: { type: "title", id: "title" },
 			"Project Health Notes": { type: "rich_text", id: "notes" },
@@ -80,6 +82,7 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 vi.mock("../src/notion/direct-notion-client.js", () => ({
 	DirectNotionClient: class {
 		retrieveDataSource = async () => ({
+			id: data.sourceId,
 			titlePropertyName: "Name",
 			properties: data.columns,
 		});
@@ -120,7 +123,13 @@ vi.mock(
 		...(await importOriginal<
 			typeof import("../src/notion/local-portfolio-control-tower-live.js")
 		>()),
-		fetchProjectInventory: async (_sdk: unknown, source: string) => {
+		fetchProjectInventory: async (
+			_sdk: unknown,
+			source: string,
+			name: string,
+			schema: unknown,
+			partial: boolean,
+		) => {
 			data.pages.clear();
 			const rows = await projects();
 			for (const row of rows) {
@@ -137,6 +146,36 @@ vi.mock(
 					parentType: "data_source_id",
 					parentDataSourceId: source,
 				});
+			}
+			if (data.real) {
+				const { fetchProjectInventory } =
+					await importOriginal<
+						typeof import("../src/notion/local-portfolio-control-tower-live.js")
+					>();
+				const result = {
+					results: rows.map(
+						(row: {
+							id: string;
+							properties: unknown;
+							lastEditedTime: string;
+						}) => ({
+							...row,
+							last_edited_time: row.lastEditedTime,
+							archived: false,
+							in_trash: false,
+							parent: { type: "data_source_id", data_source_id: source },
+						}),
+					),
+					has_more: false,
+					next_cursor: null,
+				};
+				return fetchProjectInventory(
+					{ request: async () => result } as never,
+					source,
+					name,
+					schema as never,
+					partial,
+				);
 			}
 			return rows;
 		},
@@ -607,5 +646,114 @@ test("the winning workflow must still point at the destination", async () => {
 				data.sourceId,
 			),
 		).toBe(!moved);
+	}
+});
+
+test("real inventory retains partial selectors without blocking a different page's build date", async () => {
+	const { runActivityRefreshCommand } =
+		await import("../src/notion/activity-refresh.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const session = "22222222-2222-4222-8222-222222222222";
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		data.real = true;
+		projects.mockReset().mockResolvedValue([
+			{
+				id: session,
+				title: "Partial",
+				url: "",
+				properties: {
+					"Local Path": {
+						type: "rich_text",
+						id: "alias",
+						has_more: true,
+						rich_text: [],
+					},
+				},
+			},
+			{
+				id,
+				title: "Alpha",
+				url: "",
+				properties: {
+					"Last Build Session Date": { id: "when", type: "date", date: null },
+				},
+			},
+		]);
+		for (const incomplete of [true, false])
+			for (const live of [false, true]) {
+				update.mockClear();
+				builds
+					.mockReset()
+					.mockResolvedValueOnce([
+						{
+							id: "66666666-6666-4666-8666-666666666666",
+							title: "Build",
+							properties: {
+								"Session Date": { type: "date", date: { start: "2024-01-02" } },
+								"Local Project": {
+									type: "relation",
+									relation: [{ id }],
+									...(incomplete ? { incomplete: true } : {}),
+								},
+							},
+						},
+					])
+					.mockResolvedValue([]);
+				await runActivityRefreshCommand({ live });
+				expect(JSON.parse(log.mock.calls.at(-1)?.[0]).buildDateUpdates).toBe(
+					incomplete ? 0 : 1,
+				);
+				expect(update).toHaveBeenCalledTimes(live && !incomplete ? 1 : 0);
+			}
+	} finally {
+		data.real = false;
+		log.mockRestore();
+	}
+});
+test("a reassigned workflow cannot supply either external or build activity", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const row = {
+		id,
+		title: "Alpha",
+		url: "",
+		properties: {
+			"Last Build Session Date": { id: "when", type: "date", date: null },
+			"Latest External Activity": { id: "external", type: "date", date: null },
+		},
+	};
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		data.source = "generation";
+		projects.mockReset().mockResolvedValue([row]);
+		for (const moved of [false, true]) {
+			data.moved = moved;
+			builds.mockReset();
+			for (let i = 0; i < 8; i++) builds.mockResolvedValueOnce([]);
+			builds.mockResolvedValueOnce([
+				{
+					id: "22222222-2222-4222-8222-222222222222",
+					title: "Workflow",
+					properties: {
+						"Signal Type": { type: "select", select: { name: "Workflow Run" } },
+						"Occurred At": { type: "date", date: { start: "2024-01-02" } },
+						"Local Project": { type: "relation", relation: [{ id }] },
+					},
+				},
+			]);
+			update.mockClear();
+			await main(["--live"]);
+			expect(update).toHaveBeenCalledTimes(moved ? 0 : 1);
+			if (!moved)
+				expect(
+					Object.keys(update.mock.calls[0]?.[0].properties).sort(),
+				).toEqual(["Last Build Session Date", "Latest External Activity"]);
+		}
+	} finally {
+		data.moved = false;
+		data.source = "legacy";
+		log.mockRestore();
 	}
 });

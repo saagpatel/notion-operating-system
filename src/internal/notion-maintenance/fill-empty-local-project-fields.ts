@@ -1,4 +1,8 @@
-import { confirmBuildDate } from "../../notion/linked-build-evidence.js";
+import {
+	confirmBuildDate,
+	eligibleSource,
+	confirmSignalInputs,
+} from "../../notion/linked-build-evidence.js";
 import { normalizedReferenceId } from "../../notion/identity-fragment.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -254,7 +258,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		intelligenceProjects,
 		lookupTruth,
 	);
-	const buildSessions = buildPages.map((page) => ({
+	const buildSessions = buildPages.filter(eligibleSource).map((page) => ({
 		...toBuildSessionRecord(page),
 		sessionDate: sourceDay(page.properties["Session Date"], at),
 	}));
@@ -264,11 +268,21 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const decisions = decisionPages.map((page) => toProjectDecisionRecord(page));
 	const packets = packetPages.map((page) => toWorkPacketRecord(page));
 	const tasks = taskPages.map((page) => toExecutionTaskRecord(page));
-	const sources = sourcePages.map((page) => toExternalSignalSourceRecord(page));
-	const events = eventPages.map((page) => ({
-		...toExternalSignalEventRecord(page),
-		occurredAt: sourceDay(page.properties["Occurred At"], at),
+	const sources = sourcePages.filter(eligibleSource).map((page) => ({
+		...toExternalSignalSourceRecord(page),
+		lastSyncedAt: sourceDay(page.properties["Last Synced At"], at),
 	}));
+	const events = eventPages
+		.filter(eligibleSource)
+		.filter(
+			(row) =>
+				row.properties["Signal Type"]?.type === "select" &&
+				!markedPayload(row.properties["Signal Type"]),
+		)
+		.map((page) => ({
+			...toExternalSignalEventRecord(page),
+			occurredAt: sourceDay(page.properties["Occurred At"], at),
+		}));
 	const buildSessionsByProjectId = groupBuildSessionsByProjectId(buildSessions);
 	const workflowRunsByProjectId = groupWorkflowRunsByProjectId(events);
 
@@ -467,6 +481,38 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 				))
 			) {
 				delete plan.properties[buildField];
+				withheldSources++;
+			}
+			const derived = [
+				"Recommendation Lane",
+				"Recommendation Confidence",
+				"Recommendation Updated",
+				"Recommendation Score",
+				"Latest External Activity",
+				"External Signal Coverage",
+				"External Signal Updated",
+				"Latest Deployment Status",
+				"Open PR Count",
+				"Recent Failed Workflow Runs",
+			];
+			if (
+				derived.some((name) => Object.hasOwn(plan.properties, name)) &&
+				(!(await confirmSignalInputs(
+					api,
+					page.id,
+					eventPages,
+					summary.recentEvents,
+					config.phase5ExternalSignals?.events.dataSourceId,
+				)) ||
+					!(await confirmSignalInputs(
+						api,
+						page.id,
+						sourcePages,
+						summary.mappedSources,
+						config.phase5ExternalSignals?.sources.dataSourceId,
+					)))
+			) {
+				for (const name of derived) delete plan.properties[name];
 				withheldSources++;
 			}
 			const current = await readSchema();
@@ -844,7 +890,7 @@ function buildFieldPlan(
 		updatedFields,
 		"External Signal Updated",
 		live.externalSignalUpdated,
-		summary.externalSignalUpdated || today,
+		summary.externalSignalUpdated || "",
 	);
 	fillDate(
 		properties,

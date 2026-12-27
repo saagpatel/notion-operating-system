@@ -1,4 +1,5 @@
 import {
+	eligibleSource,
 	confirmBuildDate,
 	createdFallback,
 	confirmNewLinks,
@@ -225,6 +226,7 @@ export async function runActivityRefreshCommand(
 			config.database.dataSourceId,
 			projectSchema.titlePropertyName,
 			projectSchema,
+			true,
 		),
 		fetchAllPages(
 			sdk,
@@ -250,6 +252,7 @@ export async function runActivityRefreshCommand(
 	const buildPagesByProjectId = buildPages.reduce<
 		Map<string, BuildSessionEvidence[]>
 	>((map, page) => {
+		if (!eligibleSource(page)) return map;
 		const evidence = toBuildSessionEvidence(page, at, buildSchema.properties);
 		for (const projectId of relationIds(page.properties["Local Project"])) {
 			const bucket = map.get(projectId) ?? [];
@@ -260,6 +263,12 @@ export async function runActivityRefreshCommand(
 	}, new Map());
 
 	const workflowRunsByProjectId = eventPages
+		.filter(eligibleSource)
+		.filter(
+			(row) =>
+				row.properties["Signal Type"]?.type === "select" &&
+				!markedPayload(row.properties["Signal Type"]),
+		)
 		.map((page) => ({
 			...toExternalSignalEventRecord(page),
 			occurredAt: sourceDay(page.properties["Occurred At"], at),
@@ -398,6 +407,7 @@ export async function runActivityRefreshCommand(
 					config.database.dataSourceId,
 					projectSchema.titlePropertyName,
 					projectSchema,
+					true,
 				);
 				const joined = joinIntelligencePages(
 					fresh,

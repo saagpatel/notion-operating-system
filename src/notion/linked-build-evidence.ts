@@ -22,18 +22,47 @@ export function createdFallback(
 		? (activityDate(row.createdTime, undefined, [at]) ?? "")
 		: "";
 }
-function linked(row: DataSourcePageRef, project: string) {
+export function eligibleSource(row: DataSourcePageRef) {
 	const cell = row.properties["Local Project"];
 	return (
+		!!normalizedReferenceId(row.id) &&
+		snapshotRevision(row.lastEditedTime) &&
 		cell?.type === "relation" &&
 		!markedPayload(cell) &&
 		Array.isArray(cell.relation) &&
-		cell.relation.some(
+		cell.relation.every((item) => !!normalizedReferenceId(item?.id))
+	);
+}
+function linked(row: DataSourcePageRef, project: string) {
+	return (
+		eligibleSource(row) &&
+		!!normalizedReferenceId(project) &&
+		row.properties["Local Project"]?.relation?.some(
 			(item) =>
-				!!normalizedReferenceId(project) &&
-				normalizedReferenceId(item?.id) === normalizedReferenceId(project),
+				normalizedReferenceId(item.id) === normalizedReferenceId(project),
 		)
 	);
+}
+export async function confirmSignalInputs(
+	api: DirectNotionClient,
+	project: string,
+	rows: DataSourcePageRef[],
+	used: { id: string }[],
+	source?: string,
+) {
+	for (const record of used) {
+		const matches = rows.filter((row) => row.id === record.id);
+		const row = matches[0];
+		if (
+			!source ||
+			matches.length !== 1 ||
+			!row ||
+			!linked(row, project) ||
+			!(await unchanged(api, row, source, Object.keys(row.properties)))
+		)
+			return false;
+	}
+	return true;
 }
 async function unchanged(
 	api: DirectNotionClient,
