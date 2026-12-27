@@ -83,6 +83,10 @@ export function completeRanking(
 			!!cell.date &&
 			typeof cell.date === "object" &&
 			!Array.isArray(cell.date) &&
+			Object.keys(cell.date).every((key) =>
+				["start", "end", "time_zone"].includes(key),
+			) &&
+			(!("time_zone" in cell.date) || cell.date.time_zone === null) &&
 			"end" in cell.date &&
 			cell.date.end === null &&
 			!!activityDate(cell.date.start, undefined, [at, row.lastEditedTime])
@@ -99,6 +103,9 @@ export function completeRanking(
 				cell?.type !== "select" ||
 				!completeCell(cell, "select") ||
 				typeof cell.select?.name !== "string" ||
+				Object.keys(cell.select).some(
+					(key) => !["id", "name", "color", "description"].includes(key),
+				) ||
 				!cell.select.name.trim() ||
 				cell.select.name.trim() !== cell.select.name
 			)
