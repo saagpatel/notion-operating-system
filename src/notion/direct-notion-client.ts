@@ -290,16 +290,18 @@ export class DirectNotionClient implements NotionApi {
 			throw new Error("Incomplete data source schema");
 		const seen = new Set<string>(),
 			shared = new Set<string>();
-		for (const { id } of Object.values(response.properties)) {
-			const key = propertyKey(id);
+		const descriptors = Object.entries(response.properties).map(
+			([name, property]) => ({ name, property, key: schemaKey(property?.id) }),
+		);
+		for (const { key } of descriptors) {
 			if (!key) continue;
 			if (seen.has(key)) shared.add(key);
 			seen.add(key);
 		}
 		const properties = Object.fromEntries(
-			Object.entries(response.properties).map(([name, property]) => [
+			descriptors.map(({ name, property, key }) => [
 				name,
-				mapPropertySchema(name, property, shared),
+				mapPropertySchema(name, property, key, shared),
 			]),
 		);
 
@@ -596,6 +598,14 @@ function extractRequiredId(sourceUrl: string, alias: string): string {
 }
 
 // Preserve only the option identities used by snapshot projections.
+function schemaKey(id: unknown) {
+	try {
+		const key = propertyKey(id);
+		return key && decodeURIComponent(key).trim() ? key : undefined;
+	} catch {
+		return undefined;
+	}
+}
 function selectionMetadata(
 	key: string,
 	property: {
@@ -616,8 +626,7 @@ function selectionMetadata(
 	if (
 		!key.trim() ||
 		(property.name !== undefined && property.name !== key) ||
-		typeof property.id !== "string" ||
-		!decodeURIComponent(propertyKey(property.id)).trim()
+		typeof property.id !== "string"
 	)
 		return { unsupported: true };
 	if (
@@ -655,6 +664,9 @@ function selectionMetadata(
 	for (const option of options) {
 		if (
 			typeof option?.id !== "string" ||
+			Object.keys(option).some(
+				(field) => !["name", "id", "color", "description"].includes(field),
+			) ||
 			!option.id.trim() ||
 			typeof option.name !== "string" ||
 			!option.name.trim() ||
@@ -697,12 +709,13 @@ function mapPropertySchema(
 		relation?: PropertySchema["relation"];
 		rollup?: PropertySchema["rollup"];
 	},
+	key: string | undefined,
 	shared: ReadonlySet<string>,
 ): PropertySchema {
 	// A descriptor cannot redirect another key or assert a different selection type.
 	const selection = selectionMetadata(name, property);
 	const conflicting =
-		shared.has(propertyKey(property.id) ?? "") ||
+		(key ? shared.has(key) : property.id !== undefined) ||
 		"unsupported" in selection ||
 		(property.name !== undefined && property.name !== name) ||
 		Object.keys(property).some(
@@ -724,7 +737,7 @@ function mapPropertySchema(
 		return {
 			name,
 			type: property.type,
-			id: property.id,
+			id: key ? property.id : undefined,
 			writable: false,
 			...{ unsupported: true },
 		};
