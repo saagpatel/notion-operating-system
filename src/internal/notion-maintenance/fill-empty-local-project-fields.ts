@@ -1,3 +1,4 @@
+import { matchProjectLabels } from "../../portfolio-audit/unique-labels.js";
 import { normalizedReferenceId } from "../../notion/identity-fragment.js";
 import { activityDate } from "../../portfolio-audit/portfolio-truth.js";
 import "../../config/load-default-env.js";
@@ -217,11 +218,20 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			: Promise.resolve([]),
 	]);
 
-	const intelligenceByKey = new Map(
-		intelligenceProjects.map(
-			(project) => [normalizeKey(project.projectName), project] as const,
-		),
+	const matchProject = matchProjectLabels(intelligenceProjects, pages, (page) =>
+		textValue(page.properties["Local Path"]),
 	);
+	// Preflight the batch as it would read back. A proposed exact path
+	// can also be a different project's old sentence-formatted path.
+	const replay = matchProjectLabels(
+		intelligenceProjects,
+		pages,
+		(page) =>
+			textValue(page.properties["Local Path"]) ||
+			matchProject(page)?.relativePath.trim() ||
+			"",
+	);
+	const withheldTitles: string[] = [];
 	const buildSessions = buildPages.map((page) => toBuildSessionRecord(page));
 	const research = researchPages.map((page) => toResearchLibraryRecord(page));
 	const skills = skillPages.map((page) => toSkillLibraryRecord(page));
@@ -240,7 +250,16 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
 	for (const page of pages) {
 		const live = readLiveProjectSnapshot(page);
-		const intelligence = intelligenceByKey.get(normalizeKey(page.title));
+		const intelligence = matchProject(page);
+		if (
+			intelligence === null ||
+			replay(page) !== intelligence ||
+			(intelligence &&
+				intelligence.relativePath !== intelligence.relativePath.trim())
+		) {
+			withheldTitles.push(page.title);
+			continue;
+		}
 		const project = toIntelligenceProjectRecord(page);
 		const summary = buildExternalSignalSummary({
 			project,
@@ -327,6 +346,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		failureCount: failures.length,
 		live: flags.live,
 		scannedProjects: pages.length,
+		withheldTitles,
 		projectsNeedingUpdates: plans.length,
 		fieldCounts: Object.fromEntries(
 			[...fieldCounts.entries()].sort((left, right) => right[1] - left[1]),
@@ -461,13 +481,10 @@ function buildFieldPlan(
 		live.auditNotes,
 		deriveAuditNotes(live, intelligence),
 	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Local Path",
-		live.localPath,
-		intelligence?.relativePath || live.title,
-	);
+	if (!live.localPath && intelligence?.relativePath) {
+		properties["Local Path"] = richTextValue(intelligence.relativePath);
+		updatedFields.push("Local Path");
+	}
 	fillRichText(
 		properties,
 		updatedFields,
@@ -1427,15 +1444,6 @@ function trimTrailingPeriod(value: string): string {
 
 function uniqueStrings(values: string[]): string[] {
 	return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
-}
-
-function normalizeKey(value: string): string {
-	return value
-		.toLowerCase()
-		.replace(/&/g, "and")
-		.replace(/\(.*?\)/g, "")
-		.replace(/[_-]+/g, " ")
-		.replace(/[^a-z0-9]+/g, "");
 }
 
 function humanizeTitle(value: string): string {
