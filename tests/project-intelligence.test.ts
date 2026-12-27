@@ -89,15 +89,19 @@ test("registry requires exact qualification or a unique unqualified alias on bot
 test("backfill preserves qualifiers and rejects disputed owners", () => {
 	const project = { projectName: "Alpha", relativePath: "Alpha" };
 	const other = { projectName: "Alpha (staging)", relativePath: "other" };
-	const page = { title: "Alpha" };
-	const match = matchProjectLabels(
-		[project, other],
-		[page, { title: other.projectName }],
+	const page = { title: "Alpha", id: "1".repeat(32) };
+	const staging = { title: other.projectName, id: "2".repeat(32) };
+	const match = matchProjectLabels([project, other], [page, staging], (p) =>
+		p === page ? "" : "other",
 	);
-	expect(match(page, "")).toBe(project);
-	expect(match({ title: other.projectName }, "other")).toBe(other);
-	expect(match(page, "other")).toBeNull();
+	expect(match(page)).toBe(project);
+	expect(match(staging)).toBe(other);
+	expect(matchProjectLabels([project], [page], () => "other")(page)).toBeNull();
 	expect(
-		matchProjectLabels([project], [page, { title: "Al-pha" }])(page, ""),
+		matchProjectLabels(
+			[project],
+			[page, { ...staging, title: "Al-pha" }],
+			() => "",
+		)(page),
 	).toBeNull();
 });

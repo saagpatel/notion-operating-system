@@ -218,7 +218,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			: Promise.resolve([]),
 	]);
 
-	const matchProject = matchProjectLabels(intelligenceProjects, pages);
+	const matchProject = matchProjectLabels(intelligenceProjects, pages, (page) =>
+		textValue(page.properties["Local Path"]),
+	);
 	const withheldTitles: string[] = [];
 	const buildSessions = buildPages.map((page) => toBuildSessionRecord(page));
 	const research = researchPages.map((page) => toResearchLibraryRecord(page));
@@ -238,7 +240,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
 	for (const page of pages) {
 		const live = readLiveProjectSnapshot(page);
-		const intelligence = matchProject(page, live.localPath);
+		const intelligence = matchProject(page);
 		if (intelligence === null) {
 			withheldTitles.push(page.title);
 			continue;
@@ -464,13 +466,10 @@ function buildFieldPlan(
 		live.auditNotes,
 		deriveAuditNotes(live, intelligence),
 	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Local Path",
-		live.localPath,
-		intelligence?.relativePath || live.title,
-	);
+	if (!live.localPath && intelligence?.relativePath) {
+		properties["Local Path"] = richTextValue(intelligence.relativePath);
+		updatedFields.push("Local Path");
+	}
 	fillRichText(
 		properties,
 		updatedFields,
