@@ -1,6 +1,10 @@
-import { activityDate } from "../../portfolio-audit/portfolio-truth.js";
 import "../../config/load-default-env.js";
 
+import {
+	activityDate,
+	pageIdentity,
+	projectPath,
+} from "../../portfolio-audit/portfolio-truth.js";
 import { isDirectExecution } from "../../cli/legacy.js";
 import { createNotionSdkClient } from "../../notion/notion-sdk.js";
 
@@ -8,6 +12,7 @@ import { recordCommandOutputSummary } from "../../cli/command-summary.js";
 import { resolveRequiredNotionToken } from "../../cli/context.js";
 import {
 	buildProjectIntelligenceDataset,
+	joinIntelligencePages,
 	type ProjectIntelligenceRow,
 } from "../../portfolio-audit/project-intelligence.js";
 import { losAngelesToday } from "../../utils/date.js";
@@ -21,6 +26,7 @@ import {
 	type DataSourcePageRef,
 	datePropertyValue,
 	fetchAllPages,
+	fetchProjectInventory,
 	multiSelectValue,
 	richTextValue,
 	selectPropertyValue,
@@ -180,7 +186,7 @@ async function main(): Promise<void> {
 	const workspaceIds = await WorkspaceIds.load();
 
 	const [
-		{ projects: intelligenceProjects },
+		{ projects: intelligenceProjects, scope, lookupTruth },
 		pages,
 		buildPages,
 		researchPages,
@@ -193,7 +199,17 @@ async function main(): Promise<void> {
 		eventPages,
 	] = await Promise.all([
 		buildProjectIntelligenceDataset(),
-		fetchAllPages(sdk, workspaceIds.getDataSource("localProjects"), "Name"),
+		api
+			.retrieveDataSource(workspaceIds.getDataSource("localProjects"))
+			.then((schema) =>
+				fetchProjectInventory(
+					sdk,
+					workspaceIds.getDataSource("localProjects"),
+					"Name",
+					schema,
+					true,
+				),
+			),
 		fetchAllPages(sdk, config.relatedDataSources.buildLogId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.researchId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.skillsId, "Title"),
@@ -217,10 +233,10 @@ async function main(): Promise<void> {
 			: Promise.resolve([]),
 	]);
 
-	const intelligenceByKey = new Map(
-		intelligenceProjects.map(
-			(project) => [normalizeKey(project.projectName), project] as const,
-		),
+	const matches = joinIntelligencePages(
+		pages,
+		intelligenceProjects,
+		lookupTruth,
 	);
 	const buildSessions = buildPages.map((page) => toBuildSessionRecord(page));
 	const research = researchPages.map((page) => toResearchLibraryRecord(page));
@@ -237,9 +253,10 @@ async function main(): Promise<void> {
 	const plans: FieldPlan[] = [];
 	const failures: Array<{ title: string; error: string }> = [];
 
-	for (const page of pages) {
+	for (const [index, page] of pages.entries()) {
+		const intelligence = matches[index]?.row;
+
 		const live = readLiveProjectSnapshot(page);
-		const intelligence = intelligenceByKey.get(normalizeKey(page.title));
 		const project = toIntelligenceProjectRecord(page);
 		const summary = buildExternalSignalSummary({
 			project,
@@ -277,15 +294,18 @@ async function main(): Promise<void> {
 				workflowRuns: workflowRunsByProjectId.get(page.id) ?? [],
 			},
 		);
-		const plan = buildFieldPlan(
-			page,
-			live,
-			intelligence,
-			flags.today,
-			recommendation,
-			summary,
-			buildProperties,
-		);
+		const plan = intelligence
+			? buildFieldPlan(
+					page,
+
+					live,
+					intelligence,
+					flags.today,
+					recommendation,
+					summary,
+					buildProperties,
+				)
+			: linkedBuildPlan(page, buildProperties);
 		if (!plan) {
 			continue;
 		}
@@ -315,9 +335,14 @@ async function main(): Promise<void> {
 	}
 
 	const output = {
-		ok: true,
+		ok: failures.length === 0,
 		live: flags.live,
 		scannedProjects: pages.length,
+		sourceCoverage: scope.sourceCoverage,
+		unknownProjects: matches.filter((match) => match.state === "unknown")
+			.length,
+		ambiguousProjects: matches.filter((match) => match.state === "ambiguous")
+			.length,
 		projectsNeedingUpdates: plans.length,
 		fieldCounts: Object.fromEntries(
 			[...fieldCounts.entries()].sort((left, right) => right[1] - left[1]),
@@ -329,10 +354,61 @@ async function main(): Promise<void> {
 		})),
 	};
 
+	if (failures.length) process.exitCode = 1;
 	recordCommandOutputSummary(output);
 	console.log(JSON.stringify(output, null, 2));
 }
 
+// Each page carries the property types returned by the data source.
+export function identityBackfill(
+	page: DataSourcePageRef,
+	project: Pick<ProjectIntelligenceRow, "projectKey" | "relativePath">,
+): Record<string, ReturnType<typeof richTextValue>> {
+	const id = pageIdentity(page);
+	if (!id || !project.relativePath) return {};
+	const values: Record<string, ReturnType<typeof richTextValue>> = {};
+	if (project.projectKey && !id.key) {
+		if (page.properties["Project Key"]?.type !== "rich_text") return {};
+		values["Project Key"] = richTextValue(project.projectKey);
+	}
+	if (
+		(!id.path || projectPath(id.path) === project.relativePath + ".") &&
+		page.properties["Local Path"]?.type === "rich_text"
+	)
+		values["Local Path"] = richTextValue(project.relativePath);
+	return values;
+}
+
+export function backfillActivity(
+	live: Pick<LiveProjectSnapshot, "lastActive" | "currentState">,
+	intelligence:
+		Pick<ProjectIntelligenceRow, "lastActive" | "currentState"> | undefined,
+	today: string,
+) {
+	const observed = today < TODAY ? today : TODAY;
+	const lastActive = activityDate(intelligence?.lastActive, observed) ?? "";
+	const anchor = activityDate(live.lastActive, observed) || lastActive;
+	const state = (
+		live.currentState ||
+		intelligence?.currentState ||
+		"Active Build"
+	).toLowerCase();
+	return {
+		lastActive,
+		lastMeaningfulWork: anchor
+			? `The latest meaningful work was captured around ${anchor}, and the project is currently in a ${state} posture.`
+			: "",
+	};
+}
+export function linkedBuildPlan(
+	page: DataSourcePageRef,
+	properties: Record<string, unknown>,
+): FieldPlan | null {
+	const updatedFields = Object.keys(properties);
+	return updatedFields.length
+		? { pageId: page.id, title: page.title, properties, updatedFields }
+		: null;
+}
 export function healthProperties(
 	current: string,
 	row: Pick<ProjectIntelligenceRow, "projectHealthNotes"> | undefined,
@@ -363,6 +439,7 @@ export function healthProperties(
 }
 function buildFieldPlan(
 	page: DataSourcePageRef,
+
 	live: LiveProjectSnapshot,
 	intelligence: ProjectIntelligenceRow | undefined,
 	today: string,
@@ -372,6 +449,7 @@ function buildFieldPlan(
 ): FieldPlan | null {
 	const properties: Record<string, unknown> = {};
 	const updatedFields: string[] = [];
+	const activity = backfillActivity(live, intelligence, today);
 
 	fillRichText(
 		properties,
@@ -430,7 +508,7 @@ function buildFieldPlan(
 		updatedFields,
 		"Last Meaningful Work",
 		live.lastMeaningfulWork,
-		deriveLastMeaningfulWork(live, intelligence, today),
+		activity.lastMeaningfulWork,
 	);
 	fillRichText(
 		properties,
@@ -446,13 +524,11 @@ function buildFieldPlan(
 		live.auditNotes,
 		deriveAuditNotes(live, intelligence),
 	);
-	fillRichText(
-		properties,
-		updatedFields,
-		"Local Path",
-		live.localPath,
-		intelligence?.relativePath || live.title,
-	);
+	if (intelligence) {
+		const identity = identityBackfill(page, intelligence);
+		Object.assign(properties, identity);
+		updatedFields.push(...Object.keys(identity));
+	}
 	fillRichText(
 		properties,
 		updatedFields,
@@ -483,7 +559,7 @@ function buildFieldPlan(
 	);
 	const health = healthProperties(
 		live.projectHealthNotes,
-		undefined,
+		intelligence,
 		deriveProjectHealthNotes(live, intelligence),
 	);
 	Object.assign(properties, health);
@@ -650,20 +726,7 @@ function buildFieldPlan(
 		live.effortToShip,
 		intelligence?.effortToShip || "Unknown",
 	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Primary Tool",
-		live.primaryTool,
-		intelligence?.primaryTool || "codex",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Context Quality",
-		live.contextQuality,
-		intelligence?.contextQuality || "standard",
-	);
+	// Fill registry selects only when the destination accepts the exact option.
 	fillSelect(
 		properties,
 		updatedFields,
@@ -726,7 +789,7 @@ function buildFieldPlan(
 		updatedFields,
 		"Last Active",
 		live.lastActive,
-		intelligence?.lastActive || today,
+		activity.lastActive,
 	);
 	fillDate(
 		properties,
@@ -747,10 +810,11 @@ function buildFieldPlan(
 		updatedFields,
 		"Latest External Activity",
 		live.latestExternalActivity,
-		summary.latestExternalActivity || intelligence?.lastActive || today,
+		summary.latestExternalActivity || "",
 	);
 	Object.assign(properties, buildProperties);
 	updatedFields.push(...Object.keys(buildProperties));
+
 	fillNumber(
 		properties,
 		updatedFields,
@@ -885,7 +949,11 @@ function fillRichText(
 	if (current.trim() || !fallback.trim()) {
 		return;
 	}
-	properties[name] = richTextValue(ensureSentence(fallback));
+	const literal =
+		name === "Primary Run Command" || name === "Primary Context Doc";
+	properties[name] = richTextValue(
+		literal ? fallback : ensureSentence(fallback),
+	);
 	updatedFields.push(name);
 }
 
@@ -998,20 +1066,6 @@ function derivePrimaryUser(
 		return "The solo builder and other technical power users running the workflow directly.";
 	}
 	return "The solo builder and internal power users who need this workflow to work reliably.";
-}
-
-function deriveLastMeaningfulWork(
-	live: LiveProjectSnapshot,
-	intelligence: ProjectIntelligenceRow | undefined,
-	today: string,
-): string {
-	const anchor = live.lastActive || intelligence?.lastActive || today;
-	const state = (
-		live.currentState ||
-		intelligence?.currentState ||
-		"Active Build"
-	).toLowerCase();
-	return `The latest meaningful work was captured around ${anchor}, and the project is currently in a ${state} posture.`;
 }
 
 function deriveKnownRisks(
@@ -1413,15 +1467,6 @@ function trimTrailingPeriod(value: string): string {
 
 function uniqueStrings(values: string[]): string[] {
 	return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
-}
-
-function normalizeKey(value: string): string {
-	return value
-		.toLowerCase()
-		.replace(/&/g, "and")
-		.replace(/\(.*?\)/g, "")
-		.replace(/[_-]+/g, " ")
-		.replace(/[^a-z0-9]+/g, "");
 }
 
 function humanizeTitle(value: string): string {

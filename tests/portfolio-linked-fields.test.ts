@@ -47,3 +47,25 @@ test("health payload preserves complete Unicode text and bounds extreme input", 
 	}
 	expect(healthProperties("existing", undefined, "generic")).toEqual({});
 });
+
+test("workflow-only and mixed evidence use the newest eligible event", () => {
+	for (const buildSessions of [[], [{ sessionDate: "2024-12-29" }]]) {
+		expect(
+			buildDateProperties("", "2025-01-01", {
+				buildSessions,
+				workflowRuns: [{ occurredAt: "2024-12-31" }],
+			}),
+		).toEqual({ "Last Build Session Date": { date: { start: "2024-12-31" } } });
+	}
+});
+test("the nineteenth full chunk is preserved and only overflow gets a separate ellipsis", () => {
+	const exact = "x".repeat(37999) + ".";
+	for (const note of [exact, exact + "y."]) {
+		const payload = healthProperties("", { projectHealthNotes: note }, "")[
+			"Project Health Notes"
+		] as { rich_text: { text: { content: string } }[] };
+		const parts = payload.rich_text.map((item) => item.text.content);
+		expect(parts.slice(0, 19).join("")).toBe(exact);
+		expect(parts.slice(19)).toEqual(note === exact ? [] : ["…"]);
+	}
+});
