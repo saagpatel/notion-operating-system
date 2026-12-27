@@ -54,10 +54,18 @@ test("complete source inventory requires a terminal cursor and consistent lifecy
 		{ ...first, next_cursor: null },
 		first,
 		{ ...first, has_more: false },
-		{ results: [], has_more: false, request_status: { type: "incomplete" } },
+
 		{ has_more: false },
 	])
 		await expect(read(first, broken)).rejects.toThrow();
+	await expect(
+		read(first, {
+			results: [],
+			has_more: false,
+			next_cursor: null,
+			request_status: { type: "incomplete" },
+		}),
+	).rejects.toThrow(/Incomplete build inventory/);
 	const valid = { ...row, archived: false };
 	await expect(
 		read({ ...first, results: [valid] }, page(valid)),
@@ -115,4 +123,36 @@ test("requires the terminal cursor and passes each request cursor to the same so
 		[query],
 		[{ ...query, body: { page_size: 100, start_cursor: "a" } }],
 	]);
+});
+
+test("user column names are not envelope markers and cell-level continuation prevents ranking", async () => {
+	const properties = {
+		...row.properties,
+		incomplete: { type: "checkbox", checkbox: true },
+		unsupported: { type: "checkbox", checkbox: false },
+		"Signal Type": { type: "select", select: { name: "Workflow Run" } },
+		"Occurred At": { type: "date", date: { start: "2026-01-21", end: null } },
+	};
+	const rows = await read(page({ ...row, archived: false, properties }));
+	expect(completeRanking(project, rows, [], at)).toBe(true);
+	expect(completeRanking(project, [], rows, at)).toBe(true);
+	for (const name of ["Session Date", "Occurred At", "Signal Type"] as const)
+		for (const has_more of [true, null, "false"]) {
+			const affected = await read(
+				page({
+					...row,
+					archived: false,
+					properties: {
+						...properties,
+						[name]: { ...properties[name], has_more },
+					},
+				}),
+			);
+			const complete = (owner: string) =>
+				name === "Session Date"
+					? completeRanking(owner, affected, [], at)
+					: completeRanking(owner, [], affected, at);
+			expect(complete(project)).toBe(false);
+			expect(complete(other)).toBe(true);
+		}
 });

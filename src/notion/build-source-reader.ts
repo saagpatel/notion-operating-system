@@ -10,6 +10,16 @@ export function activeSource(archived: unknown, trash: unknown) {
 		(trash === undefined || trash === false)
 	);
 }
+function completeCell(cell: object, type: string) {
+	return (
+		!Array.isArray(cell) &&
+		!markedPayload(cell) &&
+		(!("has_more" in cell) || cell.has_more === false) &&
+		Object.keys(cell).every((key) =>
+			["id", "type", type, "request_status", "has_more"].includes(key),
+		)
+	);
+}
 export function eligibleSource(row: DataSourcePageRef) {
 	const cell = row.properties["Local Project"];
 	return (
@@ -71,9 +81,11 @@ export async function readBuildSources(sdk: Client, source: string) {
 			if (
 				incompleteEnvelope(row) ||
 				incompleteEnvelope(row.parent) ||
-				incompleteEnvelope(row.properties) ||
 				!normalizedReferenceId(row.id) ||
 				row.parent?.type !== "data_source_id" ||
+				Object.keys(row.parent).some(
+					(key) => !["type", "database_id", "data_source_id"].includes(key),
+				) ||
 				normalizedReferenceId(row.parent.data_source_id) !==
 					normalizedReferenceId(source) ||
 				!activeSource(row.archived, row.in_trash) ||
@@ -138,7 +150,7 @@ export function completeRanking(
 		return false;
 	function dated(row: DataSourcePageRef, name: string) {
 		const cell = row.properties[name];
-		if (cell?.type !== "date" || markedPayload(cell)) return false;
+		if (cell?.type !== "date" || !completeCell(cell, "date")) return false;
 		if (cell.date === null)
 			return (
 				name === "Session Date" &&
@@ -163,7 +175,7 @@ export function completeRanking(
 			const cell = row.properties["Signal Type"];
 			if (
 				cell?.type !== "select" ||
-				markedPayload(cell) ||
+				!completeCell(cell, "select") ||
 				typeof cell.select?.name !== "string" ||
 				!cell.select.name.trim() ||
 				cell.select.name.trim() !== cell.select.name
