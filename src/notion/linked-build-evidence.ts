@@ -12,6 +12,7 @@ import { normalizedReferenceId } from "./identity-fragment.js";
 import type { DirectNotionClient } from "./direct-notion-client.js";
 import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js";
 import { snapshotRevision } from "./snapshot-revision.js";
+import { classification, sourceCell } from "./source-cell-evidence.js";
 import { markedPayload, propertyKey } from "./property-evidence.js";
 import { sourceDay, destinationDate } from "./portfolio-date-evidence.js";
 import { activityDate } from "../portfolio-audit/portfolio-truth.js";
@@ -30,48 +31,6 @@ export function createdFallback(
 	) === null && snapshotRevision(row.createdTime)
 		? (activityDate(row.createdTime, undefined, [at]) ?? "")
 		: "";
-}
-function usableId(id: unknown) {
-	if (typeof id !== "string") return false;
-	const decoded = decodeURIComponent(propertyKey(id));
-	return (
-		!!decoded && decoded.trim() === decoded && !/[\x00-\x1F\x7F]/.test(decoded)
-	);
-}
-function classification(value: unknown) {
-	if (
-		!value ||
-		typeof value !== "object" ||
-		Array.isArray(value) ||
-		markedPayload(value) ||
-		Object.keys(value).some(
-			(k) =>
-				!["id", "type", "select", "request_status", "has_more"].includes(k),
-		)
-	)
-		return;
-	const cell = value as {
-		type?: unknown;
-		id?: unknown;
-		select?: { name?: unknown; id?: unknown };
-		has_more?: unknown;
-	};
-	if (
-		cell.type !== "select" ||
-		("has_more" in cell && cell.has_more !== false) ||
-		typeof cell.select?.name !== "string" ||
-		!usableId(cell.id) ||
-		!usableId(cell.select.id) ||
-		Object.keys(cell.select).some(
-			(k) => !["id", "name", "color", "description"].includes(k),
-		)
-	)
-		return;
-	return {
-		id: propertyKey(cell.id),
-		option: cell.select.id,
-		name: cell.select.name,
-	};
 }
 async function unchanged(
 	api: DirectNotionClient,
@@ -103,18 +62,38 @@ async function unchanged(
 		normalizedReferenceId(current.id) === normalizedReferenceId(row.id) &&
 		current.lastEditedTime === row.lastEditedTime &&
 		(!checkCreation || current.createdTime === row.createdTime) &&
-		["Local Project", ...fields].every(
-			(k) =>
-				Object.hasOwn(current.properties, k) &&
-				(k === "Signal Type"
-					? !!classification(row.properties[k]) &&
-						isDeepStrictEqual(
-							classification(row.properties[k]),
-							classification(current.properties[k]),
-						)
-					: isDeepStrictEqual(row.properties[k], current.properties[k])),
-		)
+		["Local Project", ...fields].every((k) => {
+			const before = sourceCell(row.properties, k);
+			return (
+				!!before && isDeepStrictEqual(before, sourceCell(current.properties, k))
+			);
+		})
 	);
+}
+function identified(
+	project: string,
+	rows: DataSourcePageRef[],
+	sessions: boolean,
+) {
+	const ids = new Map<string, string>();
+	return rows.every((row) => {
+		const fields = ["Local Project"];
+		if (linked(row, project)) {
+			if (sessions) fields.push("Session Date");
+			else {
+				fields.push("Signal Type");
+				if (row.properties["Signal Type"]?.select?.name === "Workflow Run")
+					fields.push("Occurred At");
+			}
+		}
+		return fields.every((name) => {
+			if (!sourceCell(row.properties, name)) return false;
+			const id = propertyKey(row.properties[name]!.id)!;
+			if (ids.has(name) && ids.get(name) !== id) return false;
+			ids.set(name, id);
+			return true;
+		});
+	});
 }
 // A missing tied witness is tolerable. A changed one invalidates ranking. Never
 // substitute an older date if the winning observation has disappeared.
@@ -134,6 +113,8 @@ export async function confirmBuildDate(
 		((events.length > 0 || eventId !== undefined) &&
 			!normalizedReferenceId(eventId)) ||
 		!activityDate(day, undefined, [at]) ||
+		!identified(project, builds, true) ||
+		!identified(project, events, false) ||
 		!completeRanking(
 			project,
 			builds,
@@ -149,14 +130,16 @@ export async function confirmBuildDate(
 		)
 	)
 		return false;
-	let witnessed = false;
+	let witnessed = false,
+		checkedSchema = false;
 	for (const row of builds) {
 		if (!linked(row, project)) continue;
 		const session = sourceDay(row.properties["Session Date"], at);
 		const created =
 			!session && fallbackColumns && createdFallback(row, fallbackColumns, at);
 		if ((session || created) !== day) continue;
-		if (created) {
+		if (created && !checkedSchema) {
+			checkedSchema = true;
 			const schema = await api.retrieveDataSource(buildId);
 			if (
 				!isDeepStrictEqual(
@@ -244,6 +227,8 @@ export async function confirmLatest(
 	)
 		return false;
 	if (
+		!identified(project, sessions, true) ||
+		!identified(project, runs, false) ||
 		!completeRanking(
 			project,
 			sessions,
@@ -265,8 +250,11 @@ export async function confirmLatest(
 					id,
 					{
 						revision: row.lastEditedTime,
-						relation: row.properties["Local Project"],
-						date,
+						relation: sourceCell(row.properties, "Local Project"),
+						date: sourceCell(
+							row.properties,
+							session ? "Session Date" : "Occurred At",
+						),
 						signal: session
 							? undefined
 							: classification(row.properties["Signal Type"]),

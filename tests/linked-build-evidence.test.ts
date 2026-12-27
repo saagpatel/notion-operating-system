@@ -14,11 +14,16 @@ test("the winning workflow must still point at the destination", async () => {
 		lastEditedTime: "2024-01-01T09:00:00Z",
 		properties: {
 			"Local Project": {
+				id: "relation",
 				type: "relation",
 				has_more: false,
 				relation: [{ id }],
 			},
-			"Occurred At": { type: "date", date: { start: "2024-01-01", end: null } },
+			"Occurred At": {
+				id: "occurred",
+				type: "date",
+				date: { start: "2024-01-01", end: null },
+			},
 			"Signal Type": {
 				id: "signal",
 				type: "select",
@@ -43,6 +48,7 @@ test("the winning workflow must still point at the destination", async () => {
 						select: { id: "workflow", name: "Workflow Run", color: "green" },
 					},
 					"Local Project": {
+						id: "relation",
 						type: "relation",
 						has_more: false,
 						relation: [{ id: moved ? data.buildId : id }],
@@ -79,11 +85,13 @@ test("a missing build source permits an independent witness, authentication fail
 		lastEditedTime: "2024-02-02T16:00:00Z",
 		properties: {
 			"Local Project": {
+				id: "relation",
 				type: "relation",
 				has_more: false,
 				relation: [{ id: project }],
 			},
 			"Session Date": {
+				id: "date",
 				type: "date",
 				date: { start: "2024-02-01", end: null },
 			},
@@ -107,6 +115,7 @@ test("a missing build source permits an independent witness, authentication fail
 								properties: {
 									...rows[0]!.properties,
 									"Session Date": {
+										id: "date",
 										type: "date",
 										date: { start: "2024-02-02" },
 									},
@@ -144,7 +153,7 @@ test("fresh query ranking ignores unrelated assets and checks source, membership
 	const project = "11111111-1111-4111-8111-111111111111",
 		source = data.buildId;
 	const parent = { type: "data_source_id", data_source_id: source };
-	const schema = { "Session Date": { type: "date", id: "date" } };
+	const schema = { "Session Date": { id: "date", type: "date", id: "date" } };
 	for (const mode of [
 		"stable",
 		"attachment",
@@ -183,6 +192,7 @@ test("fresh query ranking ignores unrelated assets and checks source, membership
 								date: i ? { start: "2024-01-01", end: null } : null,
 							},
 							"Local Project": {
+								id: "relation",
 								type: "relation",
 								has_more: false,
 								relation:
@@ -290,11 +300,13 @@ test("workflow evidence compares identity and classification separately from dis
 								last_edited_time: "2024-01-02T10:00:00Z",
 								properties: {
 									"Occurred At": {
+										id: "occurred",
 										type: "date",
 										date: { start: "2024-01-01", end: null },
 									},
 									"Signal Type": property(++scan > 1),
 									"Local Project": {
+										id: "relation",
 										type: "relation",
 										relation: [{ id: project }],
 										has_more: false,
@@ -343,6 +355,7 @@ test("direct witnesses cannot turn a date range into a point observation", async
 			lastEditedTime: "2024-02-04T12:00:00Z",
 			properties: {
 				"Local Project": {
+					id: "relation",
 					type: "relation",
 					has_more: false,
 					relation: [{ id: project }],
@@ -353,6 +366,7 @@ test("direct witnesses cannot turn a date range into a point observation", async
 					select: { name: "Workflow Run", id: "workflow" },
 				},
 				[event ? "Occurred At" : "Session Date"]: {
+					id: "date",
 					type: "date",
 					date: { start: "2024-02-01", end: "2024-02-03" },
 				},
@@ -410,10 +424,12 @@ test("unchanged candidates still require the newest day within the cutoff, compl
 				last_edited_time: at,
 				properties: {
 					"Session Date": {
+						id: "date",
 						type: "date",
 						date: { start: i ? late : early, end: null },
 					},
 					"Local Project": {
+						id: "relation",
 						type: "relation",
 						relation: [{ id: project }],
 						has_more: false,
