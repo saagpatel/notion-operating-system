@@ -1,3 +1,4 @@
+import { markedPayload } from "./property-evidence.js";
 import { activityDate } from "../portfolio-audit/portfolio-truth.js";
 import { losAngelesToday } from "../utils/date.js";
 import { createNotionSdkClient } from "./notion-sdk.js";
@@ -32,6 +33,7 @@ export function mergedBuildLinks(
 ) {
 	if (
 		property?.type !== "relation" ||
+		markedPayload(property) ||
 		property.has_more !== false ||
 		!Array.isArray(property.relation) ||
 		property.relation.some(

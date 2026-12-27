@@ -89,6 +89,21 @@ test("never replaces a truncated project relation with visible links", () => {
 		mergedBuildLinks({ ...links, has_more: true }, ["new"]),
 	).toBeUndefined();
 	expect(mergedBuildLinks(links, ["new"])).toBeUndefined();
+	for (const marker of [
+		{ incomplete: {} },
+		{ unsupported: true },
+		{ request_status: { type: "incomplete" } },
+	]) {
+		expect(
+			mergedBuildLinks({ ...links, has_more: false, ...marker }, ["new"]),
+		).toBeUndefined();
+		expect(
+			mergedBuildLinks(
+				{ ...links, has_more: false, relation: [{ id: old, ...marker }] },
+				["new"],
+			),
+		).toBeUndefined();
+	}
 	const all = mergedBuildLinks({ ...links, has_more: false }, ["new"]);
 	expect(all).toHaveLength(2);
 	expect(all).toContain("new");

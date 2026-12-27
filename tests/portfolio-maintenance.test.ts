@@ -145,6 +145,22 @@ test("joins structured truth to the inventory by path, without a report or synth
 				dotted.lookup,
 			)[0]?.state,
 		).toBe("unknown");
+		for (const file of ["CLAUDE.md", "AGENTS.md"])
+			await writeFile(join(root, "A-B", file), "Build notes");
+		await mkdir(join(root, "A-B", "tests"));
+		await writeFile(
+			join(root, "A-B", "package.json"),
+			JSON.stringify({ scripts: { start: "node app.js" } }),
+		);
+		const scores = (await buildProjectIntelligenceDataset()).projects;
+		expect(scores.find((p) => p.relativePath === "A-B")).toMatchObject({
+			evidenceConfidence: "High",
+			needsReview: false,
+		});
+		expect(scores.find((p) => p.relativePath === "AB")).toMatchObject({
+			evidenceConfidence: "Low",
+			needsReview: true,
+		});
 		const swappedBook = createWorkbook();
 		swappedBook.addWorksheet("Projects").addRows([
 			["Project Name", "Status", "Notes"],
@@ -307,6 +323,18 @@ test("backfill binds the key and path together and refuses unreadable selectors"
 		await import("../src/portfolio-audit/portfolio-truth.js");
 	const before = page("p", "Alpha");
 	const target = { projectKey: "a", relativePath: "old" };
+	expect(
+		identityBackfill(
+			{
+				...before,
+				properties: {
+					Name: before.properties.Name,
+					"Project Key": before.properties["Project Key"],
+				},
+			},
+			target,
+		),
+	).toEqual({});
 	const patch = identityBackfill(before, target);
 	expect(Object.keys(patch).sort()).toEqual(["Local Path", "Project Key"]);
 	expect(
@@ -358,8 +386,17 @@ test("backfill binds the key and path together and refuses unreadable selectors"
 });
 
 test("backdated field plans withhold future activity and its description", async () => {
-	const { backfillActivity } =
+	const { backfillActivity, readLiveProjectSnapshot } =
 		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const current = readLiveProjectSnapshot({
+		...page("a", "Alpha"),
+		properties: {
+			"Last Active": { type: "date", date: { start: "2024-12-02T01:00:00Z" } },
+		},
+	});
+	expect(
+		backfillActivity(current, undefined, "2024-12-01").lastMeaningfulWork,
+	).toContain("2024-12-01");
 	const empty = { lastActive: "", currentState: "" };
 	const later = { ...empty, lastActive: "2024-12-20" };
 	expect(

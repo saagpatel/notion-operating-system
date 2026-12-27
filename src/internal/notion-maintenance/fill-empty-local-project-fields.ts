@@ -362,7 +362,26 @@ export function identityBackfill(
 	project: Pick<ProjectIntelligenceRow, "projectKey" | "relativePath">,
 ): Record<string, ReturnType<typeof richTextValue>> {
 	const id = pageIdentity(page);
-	if (!id || !project.relativePath) return {};
+	if (
+		!id ||
+		!project.relativePath ||
+		project.relativePath.length > 2000 ||
+		project.projectKey.length > 2000 ||
+		(id.key && id.key !== project.projectKey)
+	)
+		return {};
+	const supplied = projectPath(id.path ?? "");
+	if (
+		id.path &&
+		supplied !== project.relativePath &&
+		supplied !== project.relativePath + "."
+	)
+		return {};
+	if (
+		supplied !== project.relativePath &&
+		page.properties["Local Path"]?.type !== "rich_text"
+	)
+		return {};
 	const values: Record<string, ReturnType<typeof richTextValue>> = {};
 	if (project.projectKey && !id.key) {
 		if (page.properties["Project Key"]?.type !== "rich_text") return {};
@@ -890,7 +909,9 @@ function buildFieldPlan(
 	};
 }
 
-function readLiveProjectSnapshot(page: DataSourcePageRef): LiveProjectSnapshot {
+export function readLiveProjectSnapshot(
+	page: DataSourcePageRef,
+): LiveProjectSnapshot {
 	return {
 		title: page.title,
 		status: selectValue(page.properties.Status),
@@ -908,7 +929,7 @@ function readLiveProjectSnapshot(page: DataSourcePageRef): LiveProjectSnapshot {
 			textValue(page.properties.Summary),
 		nextMove: textValue(page.properties["Next Move"]),
 		biggestBlocker: textValue(page.properties["Biggest Blocker"]),
-		lastActive: page.properties["Last Active"]?.date?.start?.slice(0, 10) ?? "",
+		lastActive: page.properties["Last Active"]?.date?.start ?? "",
 		stack: textValue(page.properties.Stack),
 		projectShape: (page.properties["Project Shape"]?.multi_select ?? [])
 			.map((entry) => entry.name ?? "")

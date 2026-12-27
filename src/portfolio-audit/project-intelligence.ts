@@ -1634,11 +1634,10 @@ function deriveEvidenceConfidence(input: {
 	hasManifest: boolean;
 }): string {
 	const score =
-		(input.detail?.problemSolved ? 1 : 0) +
-		(input.detail?.whatWorks ? 1 : 0) +
-		(input.detail?.missing ? 1 : 0) +
+		(input.detail?.summary?.trim() ? 1 : 0) +
+		(input.detail?.stack?.trim() ? 1 : 0) +
 		(input.docsQuality === "Strong" ? 1 : 0) +
-		(input.testPosture === "Strong" ? 1 : 0) +
+		(["Some", "Strong"].includes(input.testPosture) ? 1 : 0) +
 		(input.hasManifest ? 1 : 0);
 
 	if (score >= 5) {
