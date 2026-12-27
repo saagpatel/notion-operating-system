@@ -83,6 +83,9 @@ export interface ProjectIntelligenceRow {
 	projectName: string;
 	relativePath: string;
 	sourceGroup: string;
+	workbookSelections?: Partial<
+		Record<"Status" | "Pipeline Stage" | "Verdict", string>
+	>;
 	canonicalStatus: string;
 	canonicalPipelineStage: string;
 	canonicalCategory: string;
@@ -848,6 +851,13 @@ function buildProjectRow(input: {
 		projectName: input.inventory.projectName,
 		relativePath: input.inventory.relativePath,
 		sourceGroup: input.inventory.sourceGroup,
+		workbookSelections: workbookRow
+			? {
+					Status: workbookRow.Status,
+					"Pipeline Stage": workbookRow["Pipeline Stage"],
+					Verdict: workbookRow.Verdict,
+				}
+			: {},
 		canonicalStatus,
 		canonicalPipelineStage,
 		canonicalCategory,

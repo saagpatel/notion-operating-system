@@ -322,6 +322,13 @@ test("backdated field plans withhold future activity and its description", async
 		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
 	const empty = { lastActive: "", currentState: "" };
 	const later = { ...empty, lastActive: "2024-12-20" };
+	expect(
+		backfillActivity(
+			{ ...empty, lastActive: "2024-12-01" },
+			later,
+			"2024-12-21",
+		).lastMeaningfulWork,
+	).toContain("2024-12-20");
 	for (const live of [empty, later])
 		expect(backfillActivity(live, later, "2024-12-01")).toEqual({
 			lastActive: "",
@@ -378,3 +385,62 @@ vi.mock("../src/portfolio-audit/project-page-proof.js", () => ({
 	pageProof: () => "inline",
 	completeInventory: () => true,
 }));
+
+test("ambiguous workbook values remain empty until corrected and registry values need exact options", async () => {
+	const { verifiedSelections } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const fields = [
+		"Status",
+		"Pipeline Stage",
+		"Verdict",
+		"Primary Tool",
+		"Context Quality",
+	];
+	const labels = ["Running", "Review", "Yes", "editor", "full"];
+	const target = {
+		...page("a", "Example"),
+		properties: Object.fromEntries(
+			fields.map((name) => [name, { id: name, type: "select", select: null }]),
+		),
+	};
+	const schema = {
+		id: "fixture",
+		properties: Object.fromEntries(
+			fields.map((name, i) => [
+				name,
+				{
+					id: name,
+					type: "select",
+					select: { options: [{ id: String(i), name: labels[i]! }] },
+				},
+			]),
+		),
+	};
+	const row = {
+		primaryTool: "editor",
+		contextQuality: "unavailable",
+		workbookSelections: {},
+	};
+	expect(verifiedSelections(target, row, schema)).toEqual({
+		"Primary Tool": { select: { id: "3" } },
+	});
+	expect(
+		verifiedSelections(
+			target,
+			{
+				...row,
+				workbookSelections: {
+					Status: "Running",
+					"Pipeline Stage": "Review",
+					Verdict: "Yes",
+				},
+			},
+			schema,
+		),
+	).toEqual({
+		Status: { select: { id: "0" } },
+		"Pipeline Stage": { select: { id: "1" } },
+		Verdict: { select: { id: "2" } },
+		"Primary Tool": { select: { id: "3" } },
+	});
+});

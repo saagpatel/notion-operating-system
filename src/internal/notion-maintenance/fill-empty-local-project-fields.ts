@@ -5,6 +5,7 @@ import {
 	pageIdentity,
 	projectPath,
 } from "../../portfolio-audit/portfolio-truth.js";
+import { markedPayload, propertyKey } from "../../notion/property-evidence.js";
 import { isDirectExecution } from "../../cli/legacy.js";
 import { createNotionSdkClient } from "../../notion/notion-sdk.js";
 
@@ -184,6 +185,12 @@ async function main(): Promise<void> {
 	const sdk = createNotionSdkClient(token);
 	const config = await loadLocalPortfolioControlTowerConfig();
 	const workspaceIds = await WorkspaceIds.load();
+	const source = workspaceIds.getDataSource("localProjects");
+	const schema = await sdk.request<ChoiceSchema>({
+		path: "data_sources/" + source,
+		method: "get",
+	});
+	if (markedPayload(schema)) throw new Error("Incomplete project schema");
 
 	const [
 		{ projects: intelligenceProjects, scope, lookupTruth },
@@ -199,17 +206,7 @@ async function main(): Promise<void> {
 		eventPages,
 	] = await Promise.all([
 		buildProjectIntelligenceDataset(),
-		api
-			.retrieveDataSource(workspaceIds.getDataSource("localProjects"))
-			.then((schema) =>
-				fetchProjectInventory(
-					sdk,
-					workspaceIds.getDataSource("localProjects"),
-					"Name",
-					schema,
-					true,
-				),
-			),
+		fetchProjectInventory(sdk, source, "Name", schema, true),
 		fetchAllPages(sdk, config.relatedDataSources.buildLogId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.researchId, "Title"),
 		fetchAllPages(sdk, config.relatedDataSources.skillsId, "Title"),
@@ -297,7 +294,7 @@ async function main(): Promise<void> {
 		const plan = intelligence
 			? buildFieldPlan(
 					page,
-
+					verifiedSelections(page, intelligence, schema),
 					live,
 					intelligence,
 					flags.today,
@@ -387,7 +384,9 @@ export function backfillActivity(
 ) {
 	const observed = today < TODAY ? today : TODAY;
 	const lastActive = activityDate(intelligence?.lastActive, observed) ?? "";
-	const anchor = activityDate(live.lastActive, observed) || lastActive;
+	const anchor = [activityDate(live.lastActive, observed) ?? "", lastActive]
+		.sort()
+		.at(-1);
 	const state = (
 		live.currentState ||
 		intelligence?.currentState ||
@@ -437,9 +436,70 @@ export function healthProperties(
 		},
 	};
 }
+type ChoiceSchema = {
+	id: string;
+	properties: Record<
+		string,
+		{
+			id?: string;
+			name?: string;
+			type: string;
+			select?: { options?: { id?: string; name?: string }[] };
+		}
+	>;
+};
+// Recommendations and inferred labels are not evidence for these writes.
+export function verifiedSelections(
+	page: DataSourcePageRef,
+	row: Pick<
+		ProjectIntelligenceRow,
+		"workbookSelections" | "primaryTool" | "contextQuality"
+	>,
+	schema: ChoiceSchema,
+) {
+	const values: Record<string, unknown> = {};
+	for (const [name, value] of [
+		["Status", row.workbookSelections?.Status],
+		["Pipeline Stage", row.workbookSelections?.["Pipeline Stage"]],
+		["Verdict", row.workbookSelections?.Verdict],
+		["Primary Tool", row.primaryTool],
+		["Context Quality", row.contextQuality],
+	] as const) {
+		const cell = page.properties[name],
+			column = schema.properties[name],
+			choices = column?.select?.options;
+		if (
+			!value?.trim() ||
+			value.toLowerCase() === "unknown" ||
+			!column?.id ||
+			column.type !== "select" ||
+			(column.name !== undefined && column.name !== name) ||
+			markedPayload(column) ||
+			!Array.isArray(choices) ||
+			cell?.type !== "select" ||
+			cell.select !== null ||
+			markedPayload(cell) ||
+			propertyKey(column.id) !== propertyKey(cell.id) ||
+			Object.keys(cell).some(
+				(k) => !["id", "type", "select", "request_status"].includes(k),
+			)
+		)
+			continue;
+		const hits = choices.filter((option) => option?.name === value);
+		const id = hits[0]?.id;
+		if (
+			hits.length === 1 &&
+			typeof id === "string" &&
+			id.trim() &&
+			choices.filter((option) => option?.id === id).length === 1
+		)
+			values[name] = { select: { id } };
+	}
+	return values;
+}
 function buildFieldPlan(
 	page: DataSourcePageRef,
-
+	selections: Record<string, unknown>,
 	live: LiveProjectSnapshot,
 	intelligence: ProjectIntelligenceRow | undefined,
 	today: string,
@@ -614,27 +674,8 @@ function buildFieldPlan(
 		deriveMergedInto(live, intelligence),
 	);
 
-	fillSelect(
-		properties,
-		updatedFields,
-		"Status",
-		live.status,
-		intelligence?.canonicalStatus || "In Progress",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Pipeline Stage",
-		live.pipelineStage,
-		intelligence?.canonicalPipelineStage || "Building in Claude Code",
-	);
-	fillSelect(
-		properties,
-		updatedFields,
-		"Verdict",
-		live.verdict,
-		intelligence?.canonicalVerdict || "Worth Building",
-	);
+	Object.assign(properties, selections);
+	updatedFields.push(...Object.keys(selections));
 	fillSelect(
 		properties,
 		updatedFields,
@@ -726,7 +767,7 @@ function buildFieldPlan(
 		live.effortToShip,
 		intelligence?.effortToShip || "Unknown",
 	);
-	// Fill registry selects only when the destination accepts the exact option.
+
 	fillSelect(
 		properties,
 		updatedFields,
