@@ -586,7 +586,7 @@ function extractRequiredId(sourceUrl: string, alias: string): string {
 function selectionMetadata(property: {
 	type: string;
 	select?: { options?: unknown };
-	status?: { options?: unknown };
+	status?: { options?: unknown; groups?: unknown };
 }) {
 	if (property.type !== "select" && property.type !== "status") return {};
 	if (
@@ -607,7 +607,17 @@ function selectionMetadata(property: {
 	const descriptor = property[property.type];
 
 	const options = descriptor?.options;
-	if (!Array.isArray(options)) return { unsupported: true };
+	if (
+		!descriptor ||
+		!Array.isArray(options) ||
+		Object.keys(descriptor).some(
+			(k) =>
+				k !== "options" &&
+				k !== "request_status" &&
+				!(property.type === "status" && k === "groups"),
+		)
+	)
+		return { unsupported: true };
 	const selectionOptions: Array<{ id: string; name: string }> = [];
 	const ids = new Set<string>(),
 		names = new Set<string>();
@@ -624,6 +634,26 @@ function selectionMetadata(property: {
 		ids.add(option.id);
 		names.add(option.name);
 		selectionOptions.push({ id: option.id, name: option.name });
+	}
+	const groups = property.status?.groups;
+	if (groups !== undefined) {
+		if (!Array.isArray(groups)) return { unsupported: true };
+		const groupIds = new Set<string>();
+		for (const group of groups) {
+			if (!Array.isArray(group?.option_ids)) return { unsupported: true };
+			if ("id" in group) {
+				if (
+					typeof group.id !== "string" ||
+					!group.id.trim() ||
+					groupIds.has(group.id)
+				)
+					return { unsupported: true };
+				groupIds.add(group.id);
+			}
+			for (const id of group.option_ids)
+				if (!ids.delete(id)) return { unsupported: true };
+		}
+		if (ids.size) return { unsupported: true };
 	}
 	return { selectionOptions };
 }
