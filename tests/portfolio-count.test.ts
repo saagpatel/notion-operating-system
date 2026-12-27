@@ -736,7 +736,18 @@ test("live selection schemas retain exact option identities and reject gaps and 
 	];
 	let nested: unknown = null;
 	for (let i = 0; i < 20000; i++) nested = { child: nested };
-	for (const right of ["state:priority", "state%3Apriority"]) {
+	for (const [left, right] of [
+		["state:priority", "state:priority"],
+		["state:priority", "state%3Apriority"],
+		[
+			"AABBCCDD-ABCD-4ABC-8123-ABCDEF123456",
+			"aabbccddabcd4abc8123abcdef123456",
+		],
+		[
+			"%41ABBCCDD-ABCD-4ABC-8123-ABCDEF123456",
+			"aabbccddabcd4abc8123abcdef123456",
+		],
+	] as const) {
 		const option = (id: string, type: string, name: string) => ({
 			id,
 			type,
@@ -746,9 +757,10 @@ test("live selection schemas retain exact option identities and reject gaps and 
 			id: "5".repeat(32),
 			properties: {
 				Name: { id: "title", type: "title" },
-				State: option("state:priority", "select", "Active"),
+				State: option(left, "select", "Active"),
 				Priority: option(right, "status", "High"),
 				Other: option("other", "select", "Other"),
+				Different: option("OTHER", "select", "Different"),
 				Missing: null,
 				Deep: { ...option("deep", "multi_select", "Test"), unknown: nested },
 				Hidden: {
@@ -775,6 +787,9 @@ test("live selection schemas retain exact option identities and reject gaps and 
 			});
 			expect(properties[key]?.selectionOptions).toBeUndefined();
 		}
+		expect(properties["State"]?.id).toBe(left);
+		expect(properties["Priority"]?.id).toBe(right);
+		expect(properties["Different"]?.writable).toBe(true);
 		expect(properties["Other"]?.writable).toBe(true);
 		const { DestinationRegistry } =
 			await import("../src/config/destination-registry.js");

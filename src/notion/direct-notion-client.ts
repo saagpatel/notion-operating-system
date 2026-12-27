@@ -612,12 +612,14 @@ function excessiveSchemaDepth(value: unknown, remaining = 16): boolean {
 function schemaKey(id: unknown) {
 	try {
 		const key = propertyKey(id);
-		return key && decodeURIComponent(key).trim() ? key : undefined;
+		if (!key) return undefined;
+		const decoded = decodeURIComponent(key);
+		return decoded.trim() ? schemaIdentity(decoded) : undefined;
 	} catch {
 		return undefined;
 	}
 }
-function optionIdentity(id: string) {
+function schemaIdentity(id: string) {
 	return /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(
 		id,
 	)
@@ -695,11 +697,11 @@ function selectionMetadata(
 			typeof option.name !== "string" ||
 			!option.name.trim() ||
 			(property.type !== "status" && option.name.includes(",")) ||
-			ids.has(optionIdentity(option.id)) ||
+			ids.has(schemaIdentity(option.id)) ||
 			names.has(option.name.toLowerCase())
 		)
 			return { unsupported: true };
-		ids.add(optionIdentity(option.id));
+		ids.add(schemaIdentity(option.id));
 		names.add(option.name.toLowerCase());
 		selectionOptions.push({ id: option.id, name: option.name });
 	}
@@ -722,13 +724,13 @@ function selectionMetadata(
 				if (
 					typeof group.id !== "string" ||
 					!group.id.trim() ||
-					groupIds.has(optionIdentity(group.id))
+					groupIds.has(schemaIdentity(group.id))
 				)
 					return { unsupported: true };
-				groupIds.add(optionIdentity(group.id));
+				groupIds.add(schemaIdentity(group.id));
 			}
 			for (const id of group.option_ids)
-				if (typeof id !== "string" || !ids.delete(optionIdentity(id)))
+				if (typeof id !== "string" || !ids.delete(schemaIdentity(id)))
 					return { unsupported: true };
 		}
 		if (ids.size) return { unsupported: true };
