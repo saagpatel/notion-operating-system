@@ -224,3 +224,58 @@ test("checks supplied session dates before considering creation-time evidence", 
 		expect(completeRanking(other, builds, [], at)).toBe(true);
 	}
 });
+
+test("nested markers override plausible signal names, dates and relation IDs", async () => {
+	const check = async (
+		properties: Record<string, unknown>,
+		linked: boolean,
+		otherAllowed = true,
+	) => {
+		const events = await read(page({ ...row, archived: false, properties }));
+		expect(completeRanking(project, [], events, at)).toBe(linked);
+		expect(completeRanking(other, [], events, at)).toBe(otherAllowed);
+	};
+	const signal = (name: string) => ({
+		...row.properties,
+		"Signal Type": { type: "select", select: { name } },
+	});
+	await check(signal("Other"), true);
+	await check(
+		{
+			...row.properties,
+			"Signal Type": {
+				type: "select",
+				select: { name: "Other", incomplete: true },
+			},
+		},
+		false,
+	);
+	for (const marker of [
+		{ incomplete: true },
+		{ unsupported: true },
+		{ request_status: { type: "incomplete" } },
+	]) {
+		await check(
+			{
+				...signal("Workflow Run"),
+				"Occurred At": {
+					type: "date",
+					date: { start: "2026-01-31", end: null, ...marker },
+				},
+			},
+			false,
+		);
+		await check(
+			{
+				...signal("Other"),
+				"Local Project": {
+					type: "relation",
+					has_more: false,
+					relation: [{ id: project, ...marker }],
+				},
+			},
+			false,
+			false,
+		);
+	}
+});
