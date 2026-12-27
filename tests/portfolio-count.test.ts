@@ -649,6 +649,13 @@ test("count results retain one source property across pages", async () => {
 			},
 		},
 	});
+	requestJson
+		.mockReset()
+		.mockResolvedValueOnce(response([number("cost")], "next"));
+	await expect(
+		client.retrieveRollupCount("page", "count", "hours"),
+	).rejects.toThrow(/Conflicting rollup source/);
+	expect(requestJson).toHaveBeenCalledTimes(1);
 	for (const first of [true, false]) {
 		requestJson.mockReset();
 		if (!first)
