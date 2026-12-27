@@ -6,7 +6,7 @@ import {
 } from "../../portfolio-generation-reader.js";
 import { APIResponseError } from "@notionhq/client";
 import {
-	unlink,
+	lstat,
 	appendFile,
 	mkdir,
 	rmdir,
@@ -72,6 +72,7 @@ function parseFlags(argv: string[]): Flags {
 		live: false,
 		today: losAngelesToday(),
 		config: DEFAULT_LOCAL_PORTFOLIO_CONTROL_TOWER_PATH,
+		truthPath: process.env["PORTFOLIO_TRUTH_PATH"],
 
 		selectors: [],
 	};
@@ -236,12 +237,12 @@ function destinationLock(id: string) {
 		normalizeNotionId(id),
 	);
 }
-// A completed POST may be absent from subsequent queries. A live caller
-// checks all acknowledgements under the same lock before retiring the file.
+// A query may lose visibility again after an initial confirmation. Keep
+// successful acknowledgements until explicit reconciliation. Only a matching
+// key or path reserves a claim, so unrelated projects can still proceed.
 async function confirmAcknowledgements(
 	file: string,
-	pages: DataSourcePageRef[],
-	locked: boolean,
+	plans: ReturnType<typeof planTruthRows>,
 ) {
 	const raw = await readFile(file, "utf8").catch((e: NodeJS.ErrnoException) => {
 		if (e.code !== "ENOENT") throw e;
@@ -250,22 +251,39 @@ async function confirmAcknowledgements(
 	if (raw === undefined) return;
 	for (const line of raw.trimEnd().split("\n")) {
 		const receipt = JSON.parse(line);
-		const page = pages.find((p) => normalizeNotionId(p.id) === receipt.id);
-		const identity = page && pageIdentity(page);
 		if (
-			!identity ||
 			typeof receipt.key !== "string" ||
 			typeof receipt.path !== "string" ||
 			!receipt.path ||
-			(identity.key ?? "") !== receipt.key ||
-			projectPath(identity.path ?? "") !== receipt.path
+			normalizeNotionId(receipt.id) !== receipt.id
 		)
-			throw new AppError(
-				"Reconcile acknowledged project creation with inventory before retrying: " +
-					file,
-			);
+			throw new AppError("Invalid project acknowledgement: " + file);
+		for (const plan of plans) {
+			if (
+				!(receipt.key && receipt.key === plan.key) &&
+				receipt.path !== plan.path
+			)
+				continue;
+			if (!plan.existingId || normalizeNotionId(plan.existingId) !== receipt.id)
+				throw new AppError(
+					"Reconcile acknowledged project creation by page ID " +
+						receipt.id +
+						" before retrying: " +
+						file,
+				);
+		}
 	}
-	if (locked) await unlink(file);
+}
+async function checkDryLock(id: string) {
+	const path = destinationLock(id);
+	const held = await lstat(path).catch((e: NodeJS.ErrnoException) => {
+		if (e.code !== "ENOENT") throw e;
+		return undefined;
+	});
+	if (held)
+		throw new AppError(
+			"Reconcile busy or uncertain project creation before planning: " + path,
+		);
 }
 async function lockInventory(id: string) {
 	const root = join(
@@ -354,6 +372,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	)
 		throw new AppError("Expected a valid YYYY-MM-DD date for --today");
 	const observed = flags.today < today ? flags.today : today;
+	if (flags.truthPath !== undefined && !flags.truthPath.trim())
+		throw new AppError("Empty portfolio truth override");
 	const readback = flags.truthPath
 		? await readExplicitPortfolioTruth(flags.truthPath)
 		: await readPortfolioTruth({ legacyPath: DEFAULT_TRUTH_PATH });
@@ -368,6 +388,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const lock = flags.live
 		? await lockInventory(config.database.dataSourceId)
 		: undefined;
+	if (!lock) await checkDryLock(config.database.dataSourceId);
 	let uncertain = false;
 	try {
 		const schema = (await sdk.request({
@@ -382,7 +403,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		);
 		const journal =
 			destinationLock(config.database.dataSourceId) + ".acknowledged.jsonl";
-		await confirmAcknowledgements(journal, existingPages, !!lock);
+
 		const plans = planTruthRows(
 			truthProjects,
 			flags.selectors,
@@ -390,6 +411,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 			flags.live,
 		);
 
+		await confirmAcknowledgements(journal, plans);
+		if (!lock) await checkDryLock(config.database.dataSourceId);
 		const created: Array<{ title: string; id: string; url: string }> = [];
 		if (plans.some((plan) => !plan.existingId && plan.key)) {
 			if (schema.properties?.["Project Key"]?.type !== "rich_text")

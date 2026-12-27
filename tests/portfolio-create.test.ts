@@ -281,6 +281,16 @@ test("serializes overlapping creation by key and path", async () => {
 		expect(
 			log.mock.calls.filter(([output]) => output.includes("skip-existing")),
 		).toHaveLength(1);
+		exists = false;
+		request.mockResolvedValueOnce({
+			properties: { "Project Key": { type: "rich_text" } },
+		});
+		await expect(main([...args, "--project-key", "a"])).rejects.toThrow(
+			/acknowledged/,
+		);
+		expect(
+			request.mock.calls.filter(([op]) => op.method === "post"),
+		).toHaveLength(1);
 	} finally {
 		log.mockRestore();
 		inventory.mockResolvedValue([]);
@@ -304,6 +314,9 @@ test("holds the destination after an uncertain POST even if the inventory still 
 	await expect(main([...args, "--project-path", "demo"])).rejects.toThrow(
 		/Reconcile.*demo/,
 	);
+	await expect(
+		main(["--truth-path", file, "--project-key", "a"]),
+	).rejects.toThrow(/uncertain/);
 	expect(inventory).toHaveBeenCalledTimes(1);
 	expect(request.mock.calls.map(([op]) => op.method)).toEqual(["get", "post"]);
 });
@@ -350,4 +363,32 @@ test("dry and live both block missing keys, allow corrected validation retries, 
 	expect(
 		request.mock.calls.filter(([op]) => op.method === "post"),
 	).toHaveLength(2);
+});
+
+test("environment override wins over a generation with a different key for the same title", async () => {
+	const file = join(home, "override.json");
+	await writeFile(
+		file,
+		JSON.stringify({ projects: [row("explicit", "demo")] }),
+	);
+	vi.stubEnv("PORTFOLIO_TRUTH_PATH", file);
+	installed
+		.mockReset()
+		.mockResolvedValue({
+			authoritative: true,
+			payload: { projects: [row("installed", "other")] },
+		});
+	inventory.mockReset().mockResolvedValue([]);
+	request
+		.mockReset()
+		.mockResolvedValueOnce({
+			properties: { "Project Key": { type: "rich_text" } },
+		})
+		.mockResolvedValueOnce({ id: "1".repeat(32), url: "" });
+	await main(["--live", "--project-title", "Alpha"]);
+	expect(installed).not.toHaveBeenCalled();
+	expect(
+		request.mock.calls[1]![0].body.properties["Project Key"].rich_text[0].text
+			.content,
+	).toBe("explicit");
 });
