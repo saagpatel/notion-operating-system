@@ -788,7 +788,7 @@ test("a delayed event query cannot validate a future session revision", async ()
 	const project = "11111111-1111-4111-8111-111111111111",
 		source = data.buildId;
 	const at = "2026-01-02T10:00:00Z",
-		later = "2026-01-02T10:02:00Z";
+		later = "2026-01-02T10:02:00.000Z";
 	const parent = { type: "data_source_id", data_source_id: source };
 	const row = (future: boolean) => ({
 		id: future
