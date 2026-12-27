@@ -881,7 +881,10 @@ export async function fetchAllPages(
 						needsCount &&
 						(aggregate === undefined ||
 							!Number.isSafeInteger(aggregate) ||
-							aggregate < (rollup.rollup?.number ?? 0) ||
+							// Only the capped preview can understate the final count.
+							(rollup.rollup?.type === "number" &&
+								rollup.rollup.number !== ids?.length &&
+								rollup.rollup.number !== aggregate) ||
 							!ids ||
 							(sessions?.has_more
 								? aggregate <= ids.length

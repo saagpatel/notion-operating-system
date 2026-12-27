@@ -936,6 +936,18 @@ test("receipt binds the build log and verifies the full session set and blocker"
 	await expect(read()).rejects.toThrow(/Contradictory snapshot count/);
 	expect(countProbe).not.toHaveBeenCalled();
 	expect(retrieveSessionIds).not.toHaveBeenCalled();
+	properties["Build Session Count"].rollup.number = 27;
+	countProbe.mockResolvedValue(28);
+	retrieveSessionIds.mockResolvedValue([
+		...members,
+		"a".repeat(32),
+		"b".repeat(32),
+	]);
+	await expect(read()).rejects.toThrow(/Contradictory snapshot count/);
+	expect(retrieveSessionIds).not.toHaveBeenCalled();
+	properties["Build Session Count"].rollup.number = 28;
+	await expect(read()).resolves.toHaveLength(1);
+	countProbe.mockResolvedValue(26);
 	properties["Build Session Count"].rollup.number = 25;
 	retrieveSessionIds.mockReset();
 	const mixed = {
