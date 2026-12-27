@@ -8,6 +8,9 @@ test("distinguishes empty dates from invalid observations", () => {
 	const column = { id: "x", type: "date" };
 	const at = "2026-03-03T18:00:00Z";
 	const current = { ...column, date: null };
+	expect(
+		sourceDay({ ...column, date: { start: "2026-03-03T19:00:00Z" } }, at),
+	).toBe("");
 	expect(destinationDate({ D: column }, "D", current, at)).toBeNull();
 	for (const cell of [
 		undefined,
@@ -27,12 +30,20 @@ test("checks target presence, ownership, revision and description dependencies s
 		await import("../src/notion/portfolio-date-evidence.js");
 	const id = "11111111-1111-4111-8111-111111111111";
 	const text = { type: "rich_text", rich_text: [] };
-	const title = { type: "title", title: [{ plain_text: "Alpha" }] };
+	const title = {
+		id: "title",
+		type: "title",
+		title: [{ plain_text: "Alpha" }],
+	};
 	const props = {
-		"Local Path": text,
-		"Project Key": text,
-		"Last Active": { type: "date", date: { start: "2024-01-01" } },
-		"Last Meaningful Work": text,
+		"Local Path": { ...text, id: "path" },
+		"Project Key": { ...text, id: "key" },
+		"Last Active": {
+			id: "active",
+			type: "date",
+			date: { start: "2024-01-01" },
+		},
+		"Last Meaningful Work": { ...text, id: "work" },
 	};
 	const page = {
 		id,
@@ -64,9 +75,24 @@ test("checks target presence, ownership, revision and description dependencies s
 			before,
 			data.sourceId,
 			targets,
+			page.properties,
 		);
 	}
 	await expect(check(page, now)).resolves.toBeUndefined();
+	for (const delta of [
+		{ "Last Active": { ...text, id: "active" } },
+		{ "Project Key": { ...props["Project Key"], unsupported: true } },
+		{ "Local Path": { ...props["Local Path"], has_more: true } },
+	]) {
+		const properties = { ...page.properties, ...delta };
+		await expect(
+			check({ ...page, properties }, { ...now, properties }),
+		).rejects.toThrow(/changed/);
+	}
+	const { "Local Path": _omitted, ...partial } = page.properties;
+	await expect(
+		check({ ...page, properties: partial }, { ...now, properties: partial }),
+	).rejects.toThrow(/changed/);
 	await expect(
 		check({ ...page, properties: props }, { ...now, properties: props }),
 	).rejects.toThrow(/changed/);
@@ -102,7 +128,11 @@ test("checks target presence, ownership, revision and description dependencies s
 			...now,
 			properties: {
 				...page.properties,
-				"Last Active": { type: "date", date: { start: "2024-02-02" } },
+				"Last Active": {
+					id: "active",
+					type: "date",
+					date: { start: "2024-02-02" },
+				},
 			},
 		}),
 	).rejects.toThrow(/changed/);
