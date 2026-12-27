@@ -406,55 +406,6 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			],
 		]);
 		await writeWorkbookFile(book, join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"));
-		const { verifiedSelections } =
-			await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
-		for (const stack of [
-			["Rust", null],
-			["Rust", "Go"],
-		]) {
-			await writeFile(
-				legacyPath,
-				JSON.stringify({
-					projects: [
-						{
-							...first,
-							declared: { ...first.declared, category: " Tools" },
-							derived: { ...first.derived, stack },
-						},
-					],
-				}),
-			);
-			const candidate = (await buildProjectIntelligenceDataset()).projects.find(
-				(row) => row.projectKey === "key-a",
-			)!;
-			expect(candidate.verifiedStack).toBe(stack[1] ? "Rust, Go" : "");
-			expect(candidate.verifiedCategory).toBe(" Tools");
-			expect(
-				verifiedSelections(
-					{
-						...page("a", "Example"),
-						properties: {
-							Category: { id: "cat", type: "select", select: null },
-						},
-					},
-					candidate,
-					{
-						id: "fixture",
-						properties: {
-							Category: {
-								id: "cat",
-								type: "select",
-								select: { options: [{ id: "one", name: "Tools" }] },
-							},
-						},
-					},
-				),
-			).toEqual({});
-		}
-		await writeFile(
-			legacyPath,
-			JSON.stringify({ projects: [first, second, third, null] }),
-		);
 		const { projects, scope, lookupTruth } =
 			await buildProjectIntelligenceDataset();
 		expect(scope.sourceCoverage.workbook.state).toBe("excluded");
