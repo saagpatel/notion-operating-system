@@ -1,5 +1,6 @@
 import { activeSource } from "./build-source-list.js";
 import {
+	sameTitleEvidence,
 	hydrationPreview,
 	projectParent,
 } from "./local-portfolio-control-tower-live.js";
@@ -198,9 +199,11 @@ export async function confirmPage(
 		!Array.isArray(title.title) ||
 		!title.title.length ||
 		(hydrated
-			? !isDeepStrictEqual(full, title.title) ||
-				!isDeepStrictEqual(preview, now.properties[key])
-			: title.title.length >= 25 || now.title !== page.title) ||
+			? !sameTitleEvidence(title, { ...title, title: full }) ||
+				!sameTitleEvidence(preview, now.properties[key])
+			: title.title.length >= 25 ||
+				now.title !== page.title ||
+				!sameTitleEvidence(title, now.properties[key])) ||
 		title.title.some((fragment) => !validReference(fragment)) ||
 		!page.title.trim() ||
 		title.title.map((fragment) => fragment.plain_text).join("") !==
@@ -217,11 +220,7 @@ export async function confirmPage(
 		normalizedReferenceId(now.id) !== normalizedReferenceId(page.id) ||
 		!snapshotRevision(page.lastEditedTime) ||
 		now.lastEditedTime !== page.lastEditedTime ||
-		[
-			...(hydrated ? [] : selectors),
-			...(identity ? ["Project Key", "Local Path"] : []),
-			...required,
-		].some(
+		[...(identity ? ["Project Key", "Local Path"] : []), ...required].some(
 			(name) => !isDeepStrictEqual(page.properties[name], now.properties[name]),
 		)
 	)

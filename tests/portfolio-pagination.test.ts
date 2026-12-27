@@ -62,6 +62,22 @@ test("requires complete project enumeration and preserves exact names", async ()
 		next_cursor: null,
 	});
 	await expect(read()).rejects.toThrow(/inventory member/);
+	request.mockResolvedValueOnce({
+		results: [
+			page,
+			{
+				...page,
+				id: "2".repeat(32),
+				properties: {
+					...page.properties,
+					Other: { type: "number", number: null, id: "%74itle" },
+				},
+			},
+		],
+		has_more: false,
+		next_cursor: null,
+	});
+	await expect(read()).rejects.toThrow(/schema mismatch/);
 
 	request
 		.mockResolvedValueOnce(part)
@@ -2028,12 +2044,17 @@ test("confirmation checks both hydrated content and visible preview", async () =
 	const id = "1".repeat(32),
 		lastEditedTime = "2026-01-01T00:00:00Z",
 		field = "Last Build Session Date";
+	const icon = (id: string, url: string) => ({
+		plain_text: "Alpha",
+		type: "mention",
+		mention: { type: "custom_emoji", custom_emoji: { id, url } },
+	});
 	const properties = {
 		Name: {
 			id: "title",
 			type: "title",
 			has_more: true,
-			title: [{ plain_text: "Alpha" }],
+			title: [icon(id, "https://example.invalid/one")],
 		},
 		[field]: { type: "date", id: "date", date: null },
 	};
@@ -2089,6 +2110,18 @@ test("confirmation checks both hydrated content and visible preview", async () =
 	const confirm = () =>
 		confirmPage(client, row!, projectSchema.id, [field], properties);
 	await expect(confirm()).resolves.toBeUndefined();
+	for (const next of [id, "2".repeat(32)]) {
+		const rotated = icon(next, "https://example.invalid/two");
+		read.mockResolvedValueOnce({
+			...current,
+			properties: {
+				...properties,
+				Name: { ...properties.Name, title: [rotated] },
+			},
+		});
+		if (next === id) await expect(confirm()).resolves.toBeUndefined();
+		else await expect(confirm()).rejects.toThrow(DestinationConflict);
+	}
 	full.mockResolvedValueOnce([
 		...properties.Name.title,
 		{ plain_text: " gamma" },
