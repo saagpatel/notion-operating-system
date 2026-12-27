@@ -1,3 +1,4 @@
+import { maintenanceDataset } from "./maintenance-dataset.js";
 import {
 	eligibleSource,
 	completeBuildLinks,
@@ -25,10 +26,7 @@ import { createNotionSdkClient } from "./notion-sdk.js";
 import { recordCommandOutputSummary } from "../cli/command-summary.js";
 import { resolveRequiredNotionToken } from "../cli/context.js";
 import { isDirectExecution, runLegacyCliPath } from "../cli/legacy.js";
-import {
-	buildProjectIntelligenceDataset,
-	joinIntelligencePages,
-} from "../portfolio-audit/project-intelligence.js";
+import { joinIntelligencePages } from "../portfolio-audit/project-intelligence.js";
 
 import { DirectNotionClient } from "./direct-notion-client.js";
 import {
@@ -213,7 +211,7 @@ export async function runActivityRefreshCommand(
 	const api = new DirectNotionClient(token);
 
 	const [dataset, projectSchema, buildSchema] = await Promise.all([
-		buildProjectIntelligenceDataset(),
+		maintenanceDataset(),
 		api.retrieveDataSource(config.database.dataSourceId),
 		api.retrieveDataSource(config.relatedDataSources.buildLogId),
 	]);
@@ -427,7 +425,7 @@ export async function runActivityRefreshCommand(
 					candidate.id === page.id ? [joined[i]] : [],
 				);
 				if (
-					!(await dataset.sourcesUnchanged()) ||
+					!(await dataset.sourcesUnchanged().catch(() => false)) ||
 					owners.length !== 1 ||
 					owners[0]?.state !== "matched" ||
 					owners[0].row !== project
@@ -525,8 +523,13 @@ export async function runActivityRefreshCommand(
 		}
 	}
 
+	const unavailable = dataset.scope.sourceCoverage.source === "unavailable";
+	if (unavailable) process.exitCode = 1;
 	const output = {
-		ok: true,
+		portfolioError: unavailable
+			? "Could not read portfolio dataset. Portfolio fields withheld."
+			: undefined,
+		ok: !unavailable,
 		withheldSources,
 		completeBuildInventory,
 		withheldSchema,

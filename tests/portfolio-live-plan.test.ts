@@ -5,6 +5,9 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 		row: {},
 		driftTitle: false,
 		changedWorkbook: false,
+		missingDoc: false,
+		unavailable: false,
+		incompleteInventory: false,
 		renamedTitle: false,
 		envelope: {} as Record<string, unknown>,
 		disjoint: false,
@@ -154,11 +157,15 @@ vi.mock("../src/notion/direct-notion-client.js", () => ({
 	},
 }));
 vi.mock("../src/portfolio-audit/project-intelligence.js", () => ({
-	buildProjectIntelligenceDataset: async () => ({
-		projects: [],
-		sourcesUnchanged: async () => !data.changedWorkbook,
-		scope: { sourceCoverage: { source: data.source } },
-	}),
+	buildProjectIntelligenceDataset: async () => {
+		if (data.unavailable) throw new Error("No Projects sheet");
+		return {
+			projects: [],
+			sourcesUnchanged: async (doc?: unknown) =>
+				!data.changedWorkbook && !(doc && data.missingDoc),
+			scope: { sourceCoverage: { source: data.source } },
+		};
+	},
 	joinIntelligencePages: (rows: unknown[]) =>
 		rows.map(() =>
 			data.disjoint || rows.length !== 1
@@ -216,6 +223,7 @@ vi.mock(
 						typeof import("../src/notion/local-portfolio-control-tower-live.js")
 					>();
 				const result = {
+					...(data.incompleteInventory ? { incomplete: true } : {}),
 					results: rows.map(
 						(row: {
 							id: string;
@@ -509,11 +517,22 @@ test("live writes withhold renamed select options and disputed owners while pres
 		data.source = "generation";
 		data.doc = "AGENTS.md";
 		data.activity = "2024-02-02";
-		for (const dispute of ["stable", "duplicate", "workbook"])
-			for (const command of [
-				() => main(["--live"]),
-				() => runActivityRefreshCommand({ live: true }),
-			]) {
+		for (const dispute of [
+			"stable",
+			"duplicate",
+			"workbook",
+			"document",
+			"unavailable",
+			"partial",
+		])
+			for (const refresh of [true, false]) {
+				const command = () =>
+					refresh
+						? runActivityRefreshCommand({ live: true })
+						: main(["--live"]);
+				data.missingDoc = dispute === "document";
+				data.real = data.incompleteInventory = dispute === "partial";
+				data.unavailable = dispute === "unavailable";
 				data.changedWorkbook = dispute === "workbook";
 				data.rename = dispute !== "workbook";
 				projects
@@ -534,14 +553,30 @@ test("live writes withhold renamed select options and disputed owners while pres
 					])
 					.mockResolvedValue([]);
 				update.mockClear();
-				await command();
+				if (data.incompleteInventory) {
+					await expect(command()).rejects.toThrow(
+						/incomplete project inventory/i,
+					);
+					expect(update).not.toHaveBeenCalled();
+					continue;
+				}
+				const prev = process.exitCode;
+				try {
+					await command();
+					if (data.unavailable) {
+						expect(process.exitCode).toBe(1);
+						expect(log.mock.calls.at(-1)?.[0]).toContain("portfolioError");
+					}
+				} finally {
+					process.exitCode = prev;
+				}
 				expect(update).toHaveBeenCalledTimes(1);
 				const props = update.mock.calls[0]?.[0].properties;
 				expect(props).not.toHaveProperty("Status");
 				expect(props["Last Build Session Date"]).toEqual({
 					date: { start: "2024-01-02" },
 				});
-				if (dispute !== "stable")
+				if (dispute !== "stable" && !(data.missingDoc && refresh))
 					expect(Object.keys(props)).toEqual(["Last Build Session Date"]);
 				else
 					expect(props["Last Active"]).toEqual({
@@ -549,6 +584,11 @@ test("live writes withhold renamed select options and disputed owners while pres
 					});
 			}
 	} finally {
+		data.real =
+			data.incompleteInventory =
+			data.unavailable =
+			data.missingDoc =
+				false;
 		data.changedWorkbook = false;
 		data.rename = false;
 		data.source = "legacy";

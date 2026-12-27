@@ -278,7 +278,7 @@ export function joinIntelligencePages(
 
 export async function buildProjectIntelligenceDataset(): Promise<{
 	lookupTruth: TruthIndex["lookup"];
-	sourcesUnchanged: () => Promise<boolean>;
+	sourcesUnchanged: (doc?: ProjectIntelligenceRow) => Promise<boolean>;
 	projects: ProjectIntelligenceRow[];
 	scope: ScopeReconciliation;
 }> {
@@ -399,14 +399,20 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 
 	return {
 		lookupTruth: sources.truth.withLocalOwners(discoveredAll),
-		sourcesUnchanged: async () => {
+		sourcesUnchanged: async (doc) => {
 			const [directories, latest] = await Promise.all([
 				discoverAllProjectDirectories(),
 				loadParsedSources(),
 			]);
 			return (
 				latest.revision === sources.revision &&
-				JSON.stringify(directories) === JSON.stringify(discoveredAll)
+				JSON.stringify(directories) === JSON.stringify(discoveredAll) &&
+				(!doc ||
+					(
+						await inspectProjectSignals(
+							path.join(PROJECTS_ROOT, doc.relativePath),
+						)
+					).primaryContextDoc === doc.primaryContextDoc)
 			);
 		},
 		projects: projects.sort((left, right) =>

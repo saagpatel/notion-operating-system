@@ -1,3 +1,4 @@
+import { maintenanceDataset } from "../../notion/maintenance-dataset.js";
 import {
 	eligibleSource,
 	completeBuildLinks,
@@ -28,7 +29,6 @@ import { createNotionSdkClient } from "../../notion/notion-sdk.js";
 import { recordCommandOutputSummary } from "../../cli/command-summary.js";
 import { resolveRequiredNotionToken } from "../../cli/context.js";
 import {
-	buildProjectIntelligenceDataset,
 	joinIntelligencePages,
 	type ProjectIntelligenceRow,
 } from "../../portfolio-audit/project-intelligence.js";
@@ -145,7 +145,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		buildPages,
 		eventPages,
 	] = await Promise.all([
-		buildProjectIntelligenceDataset(),
+		maintenanceDataset(),
 		fetchProjectInventory(sdk, source, titleName, schema, true),
 		readBuildSources(sdk, config.relatedDataSources.buildLogId),
 		config.phase5ExternalSignals
@@ -306,7 +306,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 					true,
 				);
 				if (
-					!(await sourcesUnchanged()) ||
+					!(await sourcesUnchanged(
+						plan.updatedFields.includes("Primary Context Doc")
+							? intelligence
+							: undefined,
+					).catch(() => false)) ||
 					!stillOwnsIdentity(
 						page.id,
 						intelligence,
@@ -396,8 +400,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 		}
 	}
 
+	const unavailable = scope.sourceCoverage.source === "unavailable";
+	if (unavailable) process.exitCode = 1;
 	const output = {
-		ok: failures.length === 0,
+		portfolioError: unavailable
+			? "Could not read portfolio dataset. Portfolio fields withheld."
+			: undefined,
+		ok: !unavailable && failures.length === 0,
 		live: flags.live,
 		scannedProjects: pages.length,
 		sourceCoverage: scope.sourceCoverage,

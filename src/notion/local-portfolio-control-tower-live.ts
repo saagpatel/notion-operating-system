@@ -1,3 +1,4 @@
+import { incompleteEnvelope } from "./property-evidence.js";
 import { registerProjectPage } from "../portfolio-audit/project-page-proof.js";
 import { singleTitle } from "./project-title-schema.js";
 import {
@@ -307,9 +308,7 @@ export async function fetchAllPages(
 
 			if (options.exactProjectIdentity) {
 				if (
-					(response.request_status !== undefined &&
-						(response.request_status?.type !== "complete" ||
-							response.request_status?.incomplete_reason != null)) ||
+					incompleteEnvelope(response) ||
 					!Array.isArray(response.results) ||
 					typeof response.has_more !== "boolean"
 				)
@@ -327,6 +326,8 @@ export async function fetchAllPages(
 					throw new Error("Inconsistent project pagination");
 			}
 			for (const raw of response.results ?? []) {
+				if (options.exactProjectIdentity && incompleteEnvelope(raw))
+					throw new Error("Incomplete project inventory member");
 				const page = options.exactProjectIdentity
 					? structuredClone(raw)
 					: { ...raw };
@@ -395,6 +396,7 @@ export async function fetchAllPages(
 					const complete = await client.retrieveFullTitle(page.id, title.id);
 					const refreshed = await client.retrievePageState(page.id);
 					if (
+						incompleteEnvelope(refreshed) ||
 						!singleTitle(refreshed.properties, titlePropertyName) ||
 						!uniqueCellId(refreshed.properties, title.id) ||
 						(["Local Path", "Project Key"] as const).some((name) => {
