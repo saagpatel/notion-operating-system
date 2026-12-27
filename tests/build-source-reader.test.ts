@@ -279,3 +279,38 @@ test("nested markers override plausible signal names, dates and relation IDs", a
 		);
 	}
 });
+
+test("membership is observed before filtering and creation cannot follow the edit", async () => {
+	const late = await read(
+		page({
+			...row,
+			archived: false,
+			last_edited_time: "2026-02-01T12:00:00.000001Z",
+			properties: {
+				...row.properties,
+				"Local Project": { ...row.properties["Local Project"], relation: [] },
+			},
+		}),
+	);
+	expect(completeRanking(project, late, [], at)).toBe(false);
+	expect(completeRanking(project, [], late, at)).toBe(false);
+	for (const [created_time, expected] of [
+		["2026-01-05T01:00:00-08:00", true],
+		["2026-01-05T09:00:00.0001Z", false],
+	] as const) {
+		const builds = await read(
+			page({
+				...row,
+				archived: false,
+				last_edited_time: "2026-01-05T09:00:00Z",
+				created_time,
+				properties: {
+					...row.properties,
+					"Session Date": { type: "date", date: null },
+				},
+			}),
+		);
+		expect(completeRanking(project, builds, [], at)).toBe(expected);
+		expect(completeRanking(other, builds, [], at)).toBe(true);
+	}
+});

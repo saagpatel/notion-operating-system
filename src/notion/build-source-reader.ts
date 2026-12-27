@@ -1,6 +1,6 @@
 import type { DataSourcePageRef } from "./local-portfolio-control-tower-live.js";
 import { normalizedReferenceId } from "./identity-fragment.js";
-import { snapshotRevision } from "./snapshot-revision.js";
+import { snapshotRevision, compareInstants } from "./snapshot-revision.js";
 import { markedPayload } from "./property-evidence.js";
 import { activityDate } from "../portfolio-audit/portfolio-truth.js";
 export function activeSource(archived: unknown, trash: unknown) {
@@ -155,7 +155,12 @@ export function completeRanking(
 		!normalizedReferenceId(project) ||
 		!snapshotRevision(at) ||
 		!completeBuildLinks(builds) ||
-		!completeBuildLinks(events)
+		!completeBuildLinks(events) ||
+		[...builds, ...events].some(
+			(row) =>
+				!snapshotRevision(row.lastEditedTime) ||
+				compareInstants(row.lastEditedTime, at) > 0,
+		)
 	)
 		return false;
 	function dated(row: DataSourcePageRef, name: string) {
@@ -165,7 +170,7 @@ export function completeRanking(
 			return (
 				name === "Session Date" &&
 				snapshotRevision(row.createdTime) &&
-				!!activityDate(row.createdTime, undefined, [at])
+				!!activityDate(row.createdTime, undefined, [at, row.lastEditedTime])
 			);
 		return (
 			!!cell.date &&
@@ -173,7 +178,7 @@ export function completeRanking(
 			!Array.isArray(cell.date) &&
 			"end" in cell.date &&
 			cell.date.end === null &&
-			!!activityDate(cell.date.start, undefined, [at])
+			!!activityDate(cell.date.start, undefined, [at, row.lastEditedTime])
 		);
 	}
 	return (
