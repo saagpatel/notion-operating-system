@@ -3,6 +3,7 @@ const { update, projects, builds, data } = vi.hoisted(() => ({
 	update: vi.fn(),
 	data: {
 		row: {},
+		renamedTitle: false,
 		envelope: {} as Record<string, unknown>,
 		disjoint: false,
 		sources: new Map<string, unknown>(),
@@ -113,6 +114,10 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 			const properties = structuredClone(data.columns);
 			if (data.rename && projects.mock.calls.length > 0)
 				properties.Status.select.options[0]!.name = "Parked";
+			if (data.renamedTitle) {
+				const { Name, ...rest } = properties;
+				return { id: data.sourceId, properties: { ...rest, Project: Name } };
+			}
 			return { id: data.sourceId, properties };
 		},
 	}),
@@ -171,7 +176,7 @@ vi.mock(
 			data.pages.clear();
 			const rows = await projects();
 			for (const row of rows) {
-				row.properties.Name ??= {
+				row.properties[name] ??= {
 					type: "title",
 					id: "title",
 					title: [{ plain_text: row.title }],
@@ -879,6 +884,46 @@ test("partial source inventories cannot advance a date in either command", async
 			}
 	} finally {
 		data.envelope = {};
+		log.mockRestore();
+	}
+});
+
+test("both inventory reads follow a renamed project title", async () => {
+	const { main } =
+		await import("../src/internal/notion-maintenance/fill-empty-local-project-fields.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const log = vi.spyOn(console, "log").mockImplementation(() => {});
+	try {
+		data.real = true;
+		data.renamedTitle = true;
+		data.source = "generation";
+		data.doc = "README.md";
+		projects
+			.mockReset()
+			.mockResolvedValue([
+				{
+					id,
+					title: "Alpha",
+					url: "",
+					properties: {
+						"Primary Context Doc": {
+							id: "doc",
+							type: "rich_text",
+							rich_text: [],
+						},
+					},
+				},
+			]);
+		builds.mockReset().mockResolvedValue([]);
+		update.mockClear();
+		await main(["--live"]);
+		expect(projects).toHaveBeenCalledTimes(2);
+		expect(update).toHaveBeenCalledTimes(1);
+	} finally {
+		data.real = false;
+		data.renamedTitle = false;
+		data.source = "legacy";
+		data.doc = "";
 		log.mockRestore();
 	}
 });
