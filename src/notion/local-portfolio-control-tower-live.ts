@@ -265,6 +265,7 @@ export async function fetchAllPages(
 	// selector normalization can erase an original claim.
 	const conflicts = new Map<string, Set<string>>();
 	const owners = new Map<string, Map<string, string>>();
+	const identities = new Map<string, Map<string, string>>();
 	function trackIds(
 		pageId: unknown,
 		cells: Record<string, unknown> | undefined,
@@ -273,14 +274,32 @@ export async function fetchAllPages(
 		if (!id) return;
 		const seen = owners.get(id) ?? new Map<string, string>();
 		owners.set(id, seen);
+		const named = identities.get(id) ?? new Map<string, string>();
+		identities.set(id, named);
+		const blocked = conflicts.get(id) ?? new Set<string>();
+		conflicts.set(id, blocked);
+		// Evidence must agree with the schema even if a different ID or
+		// missing cell is observed only during the first scan.
+		for (const [name, column] of Object.entries(schema?.properties ?? {})) {
+			const expected = propertyKey(column.id);
+			const cell = cells?.[name] as
+				{ id?: unknown; type?: unknown } | undefined;
+			if (
+				expected &&
+				(propertyKey(cell?.id) !== expected || cell?.type !== column.type)
+			)
+				blocked.add(expected);
+		}
 		for (const [name, value] of Object.entries(cells ?? {})) {
 			const key = propertyKey((value as { id?: unknown } | null)?.id);
 			if (!key) continue;
-			if (seen.has(key) && seen.get(key) !== name) {
-				const blocked = conflicts.get(id) ?? new Set<string>();
+			if (seen.has(key) && seen.get(key) !== name) blocked.add(key);
+			const previous = named.get(name);
+			if (previous && previous !== key) {
+				blocked.add(previous);
 				blocked.add(key);
-				conflicts.set(id, blocked);
 			}
+			named.set(name, key);
 			seen.set(key, name);
 		}
 	}
