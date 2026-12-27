@@ -96,3 +96,23 @@ test("incomplete linked workflows veto only affected projects unless membership 
 	);
 	expect(completeRanking(other, builds, hidden, at)).toBe(false);
 });
+test("requires the terminal cursor and passes each request cursor to the same source", async () => {
+	const first = { has_more: true, results: [], next_cursor: "a" };
+	await expect(read(first, { has_more: false, results: [] })).rejects.toThrow(
+		/cursor/,
+	);
+	const request = vi
+		.fn()
+		.mockResolvedValueOnce(first)
+		.mockResolvedValueOnce({ has_more: false, results: [], next_cursor: null });
+	expect(await readBuildSources({ request } as never, source)).toEqual([]);
+	const query = {
+		path: "data_sources/" + source + "/query",
+		method: "post",
+		body: { page_size: 100 },
+	};
+	expect(request.mock.calls).toEqual([
+		[query],
+		[{ ...query, body: { page_size: 100, start_cursor: "a" } }],
+	]);
+});
