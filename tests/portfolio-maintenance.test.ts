@@ -273,6 +273,15 @@ test("joins structured truth to the inventory by path, without a report or synth
 			needsReview: true,
 		});
 		await writeFile(legacyPath, JSON.stringify({ projects: [first, second] }));
+		const swiftDir = join(root, "AB", "Tests", "CoreTests");
+		await mkdir(swiftDir, { recursive: true });
+		await writeFile(join(swiftDir, "CoreTests.swift"), "import XCTest");
+		expect(
+			(await buildProjectIntelligenceDataset()).projects.find(
+				(p) => p.projectKey === "key-b",
+			)?.testPosture,
+		).toBe("Some");
+		await rm(join(root, "AB", "Tests"), { recursive: true });
 		const testsDir = join(root, "AB", "tests");
 		await mkdir(testsDir);
 		await writeFile(join(root, "AB", "Cargo.toml"), "[package]");

@@ -1047,7 +1047,7 @@ async function inspectProjectSignals(
 	for (const entry of rootFiles) {
 		if (
 			!entry.isDirectory() ||
-			!["tests", "test", "__tests__"].includes(entry.name)
+			!["tests", "test", "__tests__"].includes(entry.name.toLowerCase())
 		)
 			continue;
 		const root = path.join(projectPath, entry.name);

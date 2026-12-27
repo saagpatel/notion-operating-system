@@ -95,6 +95,7 @@ vi.mock("../src/config/workspace-ids.js", () => ({
 }));
 vi.mock("../src/notion/notion-sdk.js", () => ({
 	createNotionSdkClient: () => {
+		let schemaRead = 0;
 		const cache = new Map<string, Awaited<ReturnType<typeof builds>>>();
 		return {
 			request: async ({ path, method }: { path: string; method: string }) => {
@@ -242,6 +243,9 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 					};
 				}
 				const id = path.split("/")[1]!;
+				if (id === data.buildId) schemaRead++;
+				if (data.initial === "SDK project schema" && id === data.sourceId)
+					throw new Error("unavailable");
 				if (data.initial === "SDK session schema" && id === data.buildId)
 					throw new Error("session unavailable");
 				if (id !== data.sourceId)
@@ -271,7 +275,8 @@ vi.mock("../src/notion/notion-sdk.js", () => ({
 								id:
 									data.initial === "numeric"
 										? 42
-										: data.mismatch === "session"
+										: (data.initial === "lastBinding" && schemaRead === 3) ||
+											  data.mismatch === "session"
 											? "new"
 											: "session",
 							},
@@ -1851,6 +1856,8 @@ test("initial source outages preserve independent updates and report failure", a
 						"sessions",
 						"session schema",
 						"SDK session schema",
+						"SDK project schema",
+						"lastBinding",
 						"numeric",
 					]
 				: ["events", "sessions", "SDK session schema", "numeric"]) {
@@ -1901,13 +1908,17 @@ test("initial source outages preserve independent updates and report failure", a
 				else await main(["--live"]);
 				expect(update.mock.calls[0]?.[0].properties).toEqual({
 					"Last Active": { date: { start: "2024-02-02" } },
+					...(initial === "SDK project schema"
+						? { "Last Build Session Date": { date: { start: "2024-01-02" } } }
+						: {}),
 					...(refresh &&
 					initial !== "sessions" &&
-					initial !== "SDK session schema"
+					initial !== "SDK session schema" &&
+					initial !== "SDK project schema"
 						? { "Build Sessions": { relation: [{ id: session }] } }
 						: {}),
 				});
-				if (initial === "numeric") continue;
+				if (initial === "numeric" || initial === "lastBinding") continue;
 				expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
 					inventoryFailures: [initial],
 					ok: false,

@@ -273,7 +273,7 @@ export async function runActivityRefreshCommand(
 		);
 	const binding = await bind();
 	const completeBuildInventory =
-		!inventoryFailures.length &&
+		inventoryFailures.every((failure) => failure === "SDK project schema") &&
 		completeBuildLinks(buildPages) &&
 		completeBuildLinks(eventPages);
 	const at = new Date().toISOString();
@@ -504,6 +504,7 @@ export async function runActivityRefreshCommand(
 				}
 			}
 			if (!Object.keys(updates).length) continue;
+			let latestEvents: typeof eventPages | undefined;
 			let latestSessions: typeof buildPages | undefined;
 			let linksAt = at;
 			if (
@@ -513,6 +514,9 @@ export async function runActivityRefreshCommand(
 					{
 						observed,
 						bind,
+						observeEvents: (rows) => {
+							latestEvents = rows;
+						},
 						observeSessions: (rows) => {
 							latestSessions = rows;
 							linksAt = new Date().toISOString();
@@ -555,10 +559,23 @@ export async function runActivityRefreshCommand(
 				}
 			}
 			if (change.buildSessionsLinked && nextBuildSessionIds) {
+				const finalBinding = await bind();
+				if (
+					change.lastBuildSessionDate &&
+					(!latestSessions ||
+						!latestEvents ||
+						!finalBinding.dates(page.id, latestSessions, latestEvents) ||
+						!finalBinding.dates(page.id, buildPages, eventPages))
+				) {
+					delete updates["Last Build Session Date"];
+					delete change.lastBuildSessionDate;
+					buildDateUpdates--;
+					withheldSources++;
+				}
 				const paired =
 					latestSessions &&
 					completeBuildLinks(latestSessions) &&
-					(await bind()).paired(
+					finalBinding.paired(
 						page.id,
 						latestSessions,
 						links?.id,
