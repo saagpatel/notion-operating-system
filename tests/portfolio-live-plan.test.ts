@@ -441,7 +441,7 @@ test("live writes withhold renamed select options and disputed owners while pres
 					.mockReset()
 					.mockResolvedValueOnce([
 						{
-							id: other.id,
+							id: "66666666-6666-4666-8666-666666666666",
 							title: "Build",
 							properties: {
 								"Session Date": { type: "date", date: { start: "2024-01-02" } },
@@ -560,5 +560,52 @@ test("renamed session dates keep links and only explicitly empty dates use creat
 	} finally {
 		data.moved = false;
 		log.mockRestore();
+	}
+});
+
+test("the winning workflow must still point at the destination", async () => {
+	const { confirmBuildDate } =
+		await import("../src/notion/linked-build-evidence.js");
+	const id = "11111111-1111-4111-8111-111111111111";
+	const event = {
+		id: "22222222-2222-4222-8222-222222222222",
+		title: "Run",
+		url: "",
+		lastEditedTime: "2024-01-01T09:00:00Z",
+		properties: {
+			"Local Project": { type: "relation", relation: [{ id }] },
+			"Occurred At": { type: "date", date: { start: "2024-01-01" } },
+			"Signal Type": { type: "select", select: { name: "Workflow Run" } },
+		},
+	};
+	for (const moved of [false, true]) {
+		const api = {
+			retrievePageState: async () => ({
+				...event,
+				inTrash: false,
+				archived: false,
+				parentType: "data_source_id",
+				parentDataSourceId: data.sourceId,
+				properties: {
+					...event.properties,
+					"Local Project": {
+						type: "relation",
+						relation: [{ id: moved ? data.buildId : id }],
+					},
+				},
+			}),
+		};
+		expect(
+			await confirmBuildDate(
+				api as unknown as Parameters<typeof confirmBuildDate>[0],
+				id,
+				"2024-01-01",
+				"2024-01-02T09:00:00Z",
+				[],
+				data.buildId,
+				[event],
+				data.sourceId,
+			),
+		).toBe(!moved);
 	}
 });
