@@ -263,7 +263,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 	const plans: FieldPlan[] = [];
 	const failures: Array<{ title: string; error: string }> = [];
 
-	const observedPages = inventoryConflicts(pages);
+	const observedPages = inventoryConflicts(pages, matches, (fresh) =>
+		joinIntelligencePages(fresh, intelligenceProjects, lookupTruth),
+	);
 	for (const [index, page] of pages.entries()) {
 		if (observedPages.conflicts.has(page.id)) {
 			ownershipReadFailures.push(page.id);
@@ -409,6 +411,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 						sourceReadFailures.push(page.id);
 						return false;
 					})) ||
+					observedPages.disputed.has(page.id) ||
 					!stillOwnsIdentity(
 						page.id,
 						intelligence,
@@ -421,6 +424,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 						if (name !== buildField) delete plan.properties[name];
 					withheldOwnership++;
 				}
+			}
+			if (observedPages.changed(page.id, Object.keys(plan.properties))) {
+				ownershipReadFailures.push(page.id);
+				continue;
 			}
 			// Re-read the exact schema after potentially slow inventory checks. Require
 			// the same destination descriptor including the selected name and option ID.

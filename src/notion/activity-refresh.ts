@@ -339,7 +339,9 @@ export async function runActivityRefreshCommand(
 		oversizedBuildRelations = 0;
 	const sampleChanges: ActivityRefreshProjectChange[] = [];
 
-	const observedPages = inventoryConflicts(projectPages);
+	const observedPages = inventoryConflicts(projectPages, matches, (fresh) =>
+		joinIntelligencePages(fresh, dataset.projects, dataset.lookupTruth),
+	);
 	for (const [index, page] of projectPages.entries()) {
 		if (observedPages.conflicts.has(page.id)) {
 			ownershipReadFailures.push(page.id);
@@ -519,6 +521,7 @@ export async function runActivityRefreshCommand(
 						sourceReadFailures.push(page.id);
 						return false;
 					})) ||
+					observedPages.disputed.has(page.id) ||
 					owners.length !== 1 ||
 					owners[0]?.state !== "matched" ||
 					owners[0].row !== project
@@ -528,6 +531,13 @@ export async function runActivityRefreshCommand(
 					lastActiveUpdates--;
 					withheldOwnership++;
 				}
+			}
+			if (observedPages.changed(page.id, Object.keys(updates))) {
+				ownershipReadFailures.push(page.id);
+				if (change.lastActive) lastActiveUpdates--;
+				if (change.lastBuildSessionDate) buildDateUpdates--;
+				if (change.buildSessionsLinked) buildRelationUpdates--;
+				continue;
 			}
 			if (!Object.keys(updates).length) continue;
 			let sourceConflict = false,

@@ -2110,7 +2110,7 @@ test("a newer inventory edit vetoes a stale direct read", async () => {
 		prev = process.exitCode;
 	try {
 		data.source = "generation";
-		for (const omit of [false, true])
+		for (const omit of [false, true, "formula"])
 			for (const refresh of [true, false]) {
 				const row = {
 					id,
@@ -2132,30 +2132,41 @@ test("a newer inventory edit vetoes a stale direct read", async () => {
 					.mockReset()
 					.mockResolvedValueOnce([row, other])
 					.mockResolvedValue(
-						omit
-							? []
-							: [
-									{
-										...other,
-										properties: {
-											"Last Build Session Date": {
-												type: "date",
-												id: "when",
-												date: { start: "2025-01-02", end: null },
-											},
+						omit === "formula"
+							? [row, other].map((r) => ({
+									...r,
+									properties: {
+										...r.properties,
+										Now: {
+											type: "formula",
+											formula: { type: "number", number: 2 },
 										},
 									},
-									{
-										...row,
-										properties: {
-											"Last Active": {
-												type: "date",
-												id: "active",
-												date: { start: "2025-02-02", end: null },
+								}))
+							: omit
+								? []
+								: [
+										{
+											...other,
+											properties: {
+												"Last Build Session Date": {
+													type: "date",
+													id: "when",
+													date: { start: "2025-01-02", end: null },
+												},
 											},
 										},
-									},
-								],
+										{
+											...row,
+											properties: {
+												"Last Active": {
+													type: "date",
+													id: "active",
+													date: { start: "2025-02-02", end: null },
+												},
+											},
+										},
+									],
 					);
 				builds
 					.mockReset()
@@ -2177,7 +2188,8 @@ test("a newer inventory edit vetoes a stale direct read", async () => {
 				if (refresh) await runActivityRefreshCommand({ live: true });
 				else await main(["--live"]);
 				expect(projects.mock.calls.length).toBeGreaterThan(1);
-				expect(update).not.toHaveBeenCalled();
+				if (omit === "formula") expect(update).toHaveBeenCalled();
+				else expect(update).not.toHaveBeenCalled();
 			}
 	} finally {
 		data.stale = false;

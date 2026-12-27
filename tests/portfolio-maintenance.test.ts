@@ -191,6 +191,15 @@ test("joins structured truth to the inventory by path, without a report or synth
 			lookupTruth,
 		);
 		expect(matches.map((m) => m.state)).toEqual(["matched", "matched"]);
+		const { inventoryConflicts } =
+			await import("../src/notion/maintenance-dataset.js");
+		const tracked = inventoryConflicts(pages.slice(0, 2), matches, (rows) =>
+			joinIntelligencePages(rows, projects, lookupTruth),
+		);
+		tracked.observe([...pages.slice(0, 2), page("c", "Twin", "AB", "key-b")]);
+		tracked.observe(pages.slice(0, 2));
+		expect(tracked.disputed.has("b")).toBe(true);
+		expect(tracked.conflicts.has("b")).toBe(false);
 		expect(matches[0]?.row).toMatchObject({
 			registryStatus: "active",
 			canonicalSummary: "Purpose key-a",
