@@ -30,6 +30,7 @@ import { toExternalSignalEventRecord } from "./local-portfolio-external-signals-
 export function mergedBuildLinks(
 	property: DataSourcePageRef["properties"][string] | undefined,
 	evidence: string[],
+	onOversize?: () => void,
 ) {
 	if (
 		property?.type !== "relation" ||
@@ -41,7 +42,12 @@ export function mergedBuildLinks(
 		)
 	)
 		return undefined;
-	return uniqueIds([...relationIds(property), ...evidence]);
+	const merged = uniqueIds([...relationIds(property), ...evidence]);
+	if (merged.length > 100) {
+		onOversize?.();
+		return undefined;
+	}
+	return merged;
 }
 
 export interface BuildSessionEvidence {
@@ -254,11 +260,15 @@ export async function runActivityRefreshCommand(
 	let lastActiveUpdates = 0;
 	let buildDateUpdates = 0;
 	let buildRelationUpdates = 0;
-	let incompleteBuildRelations = 0;
+	let incompleteBuildRelations = 0,
+		oversizedBuildRelations = 0;
 	const sampleChanges: ActivityRefreshProjectChange[] = [];
 
 	for (const [index, page] of projectPages.entries()) {
-		const project = matches[index]?.row;
+		const project =
+			dataset.scope.sourceCoverage.source === "generation"
+				? matches[index]?.row
+				: undefined;
 		// Never carry evidence across two pages that share a path. Direct
 		// page relations are independent of the portfolio truth join.
 		const buildEvidence = selectLatestBuildEvidence({
@@ -271,11 +281,20 @@ export async function runActivityRefreshCommand(
 			page.properties["Last Build Session Date"],
 		);
 		const links = page.properties["Build Sessions"];
+		let oversized = false;
 		const nextBuildSessionIds = mergedBuildLinks(
 			links,
 			buildEvidence.buildSessionIds,
+			() => {
+				oversized = true;
+				oversizedBuildRelations++;
+			},
 		);
-		if (!nextBuildSessionIds && buildEvidence.buildSessionIds.length)
+		if (
+			!oversized &&
+			!nextBuildSessionIds &&
+			buildEvidence.buildSessionIds.length
+		)
 			incompleteBuildRelations++;
 		const currentBuildSessionIds = nextBuildSessionIds
 			? relationIds(links)
@@ -343,6 +362,7 @@ export async function runActivityRefreshCommand(
 		ok: true,
 		live,
 		incompleteBuildRelations,
+		oversizedBuildRelations,
 		sourceCoverage: dataset.scope.sourceCoverage,
 		scannedProjects: projectPages.length,
 		unknownProjects: matches.filter((match) => match.state === "unknown")

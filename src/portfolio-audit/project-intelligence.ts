@@ -310,7 +310,8 @@ export async function buildProjectIntelligenceDataset(): Promise<{
 			const conflict =
 				discoveredAll.some(
 					(p) =>
-						p.projectName === name && p.relativePath !== project.relativePath,
+						(p.projectName === name || p.projectName.trim() === name.trim()) &&
+						p.relativePath !== project.relativePath,
 				) ||
 				owners?.some((owner) => owner !== row) ||
 				(row &&
@@ -982,7 +983,13 @@ async function loadWorkbookRows() {
 		const record = Object.fromEntries(
 			CANONICAL_COLUMNS.map((column) => {
 				const index = headerIndex.get(column);
-				return [column, index ? row.getCell(index).text.trim() : ""];
+				if (!index) return [column, ""];
+				const field = row.getCell(index);
+				const value = field.value;
+				const literal =
+					typeof value === "string" ||
+					(value && typeof value === "object" && "richText" in value);
+				return [column, literal ? field.text : ""];
 			}),
 		) as WorkbookRow;
 		record["Project Name"] = name;

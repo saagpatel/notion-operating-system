@@ -108,3 +108,9 @@ test("never replaces a truncated project relation with visible links", () => {
 	expect(all).toHaveLength(2);
 	expect(all).toContain("new");
 });
+test("allow 100 unique links, withhold 101", () => {
+	const links = { type: "relation", has_more: false, relation: [] };
+	const ids = Array.from({ length: 100 }, (_, i) => String(i));
+	expect(mergedBuildLinks(links, [...ids, "1"])).toHaveLength(100);
+	expect(mergedBuildLinks(links, [...ids, "extra"])).toBeUndefined();
+});

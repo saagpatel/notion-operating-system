@@ -156,8 +156,7 @@ function parseFlags(argv: string[]): Flags {
 	return { live, today };
 }
 
-async function main(): Promise<void> {
-	const argv = process.argv.slice(2);
+export async function main(argv = process.argv.slice(2)): Promise<void> {
 	if (shouldShowHelp(argv)) {
 		process.stdout.write(
 			renderInternalScriptHelp({
@@ -251,7 +250,10 @@ async function main(): Promise<void> {
 	const failures: Array<{ title: string; error: string }> = [];
 
 	for (const [index, page] of pages.entries()) {
-		const intelligence = matches[index]?.row;
+		const intelligence =
+			scope.sourceCoverage.source === "generation"
+				? matches[index]?.row
+				: undefined;
 
 		const live = readLiveProjectSnapshot(page);
 		const project = toIntelligenceProjectRecord(page);

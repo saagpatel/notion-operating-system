@@ -285,13 +285,20 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 				},
 			},
 		};
-		for (const duplicate of [true, false]) {
+		for (const status of [
+			"duplicate",
+			{ formula: '"Running"', result: "Running" },
+			"Running ",
+			"Running",
+		]) {
+			const duplicate = status === "duplicate";
 			const updated = createWorkbook();
 			updated
 				.addWorksheet("Projects")
 				.addRows([
 					["Project Name", "Status"],
-					["other", "Running"],
+					["other", duplicate ? "Running" : status],
+					["demo", "Running"],
 					...(duplicate ? [["other", "Hold"]] : []),
 				]);
 			await writeWorkbookFile(
@@ -299,6 +306,10 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 				join(root, "PORTFOLIO-AUDIT-REPORT.xlsx"),
 			);
 			const data = await buildProjectIntelligenceDataset();
+			expect(
+				data.projects.find((p) => p.relativePath === "demo")
+					?.workbookSelections,
+			).toEqual({});
 			const match = joinIntelligencePages(
 				[page("c", "Gamma", "other")],
 				data.projects,
@@ -306,7 +317,7 @@ test("keeps path spaces and rejects mixed workbook duplicates", async () => {
 			)[0]!;
 			expect(match.state).toBe("matched");
 			expect(verifiedSelections(target, match.row!, schema)).toEqual(
-				duplicate ? {} : { Status: { select: { id: "r" } } },
+				status !== "Running" ? {} : { Status: { select: { id: "r" } } },
 			);
 		}
 	} finally {
