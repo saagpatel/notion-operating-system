@@ -194,6 +194,14 @@ test("live descriptors cannot rename a column or mix selection evidence into a r
 		const response = {
 			id,
 			properties: {
+				BadTitle: { id: "bad", type: "title", name: "Name" },
+				Mixed: {
+					id: "mixed",
+					name: "Mixed",
+					type,
+					[type]: choices,
+					rollup: { function: "count" },
+				},
 				Name: { id: "title", type: "title" },
 				State: { id: "state", name: 3, type, [type]: choices },
 				Other: { id: "other", name: "State", type, [type]: choices },
@@ -217,8 +225,14 @@ test("live descriptors cannot rename a column or mix selection evidence into a r
 			mode: "create_new_page",
 			schemaSnapshot: JSON.parse(JSON.stringify(live)),
 		}).schemaSnapshot!;
+		expect(stored.titlePropertyName).toBe("Name");
+		expect(live.titlePropertyName).toBe("Name");
+		Reflect.deleteProperty(response.properties, "Name");
+		await expect(client.retrieveDataSource(id)).rejects.toThrow(
+			/title property/,
+		);
 		for (const { properties } of [live, stored]) {
-			for (const name of ["State", "Other", "Count"]) {
+			for (const name of ["State", "Other", "Count", "BadTitle", "Mixed"]) {
 				expect(properties[name]).toMatchObject({
 					name,
 					unsupported: true,
