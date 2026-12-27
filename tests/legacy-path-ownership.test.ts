@@ -1,0 +1,52 @@
+import { test, expect } from "vitest";
+import { matchProjectLabels } from "../src/portfolio-audit/unique-labels.js";
+const holder = { title: "Dotted", id: "a".repeat(32), path: "R&D." };
+const claimant = { title: "R&D", id: "b".repeat(32), path: "" };
+const dotted = { projectName: "Dotted", relativePath: "R&D." };
+const safe = { title: "Safe", id: "c".repeat(32), path: "Safe." };
+const other = { projectName: "Safe", relativePath: "Safe" };
+test("a historical title path vetoes both pages even after directory discovery", () => {
+	const original = { ...holder, title: claimant.title, path: "" };
+	const stored = original.title + ".";
+	const renamed = { ...original, title: "Dotted", path: stored };
+	for (const sources of [
+		[],
+		[{ projectName: "R and D", relativePath: "" }],
+		[{ projectName: "R&D", relativePath: "Group/R&D" }],
+	]) {
+		for (const pair of [
+			[renamed, claimant],
+			[claimant, renamed],
+		]) {
+			const find = matchProjectLabels(
+				[...sources, dotted, other],
+				[...pair, safe],
+				(p) => p.path,
+			);
+			expect(pair.map(find)).toEqual([null, null]);
+			expect(find(safe)).toBe(other);
+		}
+	}
+});
+test("legacy source paths trim before punctuation and cannot establish ownership", () => {
+	for (const relativePath of [" R&D", "R&D ", "R&D.  ", ""]) {
+		const rival = {
+			projectName: relativePath ? "Earlier" : "R&D",
+			relativePath,
+		};
+		for (const sources of [
+			[rival, dotted],
+			[dotted, rival],
+		]) {
+			expect(
+				matchProjectLabels(sources, [holder], (p) => p.path)(holder),
+			).toBeNull();
+		}
+	}
+	expect(matchProjectLabels([dotted], [holder], (p) => p.path)(holder)).toBe(
+		dotted,
+	);
+	expect(
+		matchProjectLabels([], [claimant], (p) => p.path)(claimant),
+	).toBeUndefined();
+});

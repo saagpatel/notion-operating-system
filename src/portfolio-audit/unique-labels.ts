@@ -48,14 +48,30 @@ export function matchProjectLabels<
 	const inventory = uniqueLabels(projects, (p) => projectPath(p.relativePath));
 	// Previous backfill formatted paths as sentences. A rendered path
 	// can corroborate its unique title owner, never select one.
-	const legacy = (path: string) => (/[.!?]$/.test(path) ? path : path + ".");
-	const prior = uniqueLabels(projects, (p) => legacy(p.relativePath));
+	const legacy = (value: string) => {
+		const trimmed = value.trim();
+		if (!trimmed) return "";
+		return projectPath(/[.!?]$/.test(trimmed) ? trimmed : trimmed + ".");
+	};
+	const prior = uniqueLabels(projects, (p) =>
+		legacy(p.relativePath || p.projectName),
+	);
+	// The old writer used the live title when it had no source path.
+	// Today's inventory cannot rule out a past fallback. Reserve every
+	// visible title and veto BOTH pages when a different page holds it.
+	const titles = uniqueLabels(pages, (p) => legacy(p.title));
 	return (page: P) => {
 		const name = key(page.title);
 		if (!destinations.get(name) || !ids.get(id(page))) return null;
 		const project = sources.get(name);
 		const raw = pathOf(page);
 		const path = projectPath(raw);
+		const fallback = legacy(page.title);
+		if (
+			(titles.has(path) && titles.get(path) !== page) ||
+			(paths.has(fallback) && paths.get(fallback) !== page)
+		)
+			return null;
 		if (
 			raw &&
 			(!path ||
