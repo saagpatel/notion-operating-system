@@ -130,11 +130,19 @@ vi.mock(
 			...actual,
 			buildExternalSignalSummary: (
 				input: Parameters<typeof actual.buildExternalSignalSummary>[0],
-			) => ({
-				...actual.buildExternalSignalSummary(input),
-				latestExternalActivity: evidence.external,
-				externalSignalUpdated: evidence.sync,
-			}),
+			) => {
+				const summary = actual.buildExternalSignalSummary(input);
+				if (!evidence.external && !evidence.sync) {
+					expect(input.sources).toEqual([]);
+					expect(input.events).toEqual([]);
+					return summary;
+				}
+				return {
+					...summary,
+					latestExternalActivity: evidence.external,
+					externalSignalUpdated: evidence.sync,
+				};
+			},
 		};
 	},
 );
@@ -177,7 +185,10 @@ test("backfill never substitutes the run date or local activity for missing even
 		}
 		evidence.lastActive = "2023-03-01";
 		evidence.external = evidence.sync = "";
-		const local = await patch();
+		const local = await patch(undefined, ["--today", "2023-03-02"]);
+		expect(local["Recommendation Updated"]).toEqual({
+			date: { start: "2023-03-02" },
+		});
 		expect(local["Last Active"]).toEqual({
 			date: { start: evidence.lastActive },
 		});
