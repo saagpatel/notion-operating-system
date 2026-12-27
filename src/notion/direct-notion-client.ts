@@ -288,10 +288,18 @@ export class DirectNotionClient implements NotionApi {
 
 		if (incompleteEnvelope(response))
 			throw new Error("Incomplete data source schema");
+		const seen = new Set<string>(),
+			shared = new Set<string>();
+		for (const { id } of Object.values(response.properties)) {
+			const key = propertyKey(id);
+			if (!key) continue;
+			if (seen.has(key)) shared.add(key);
+			seen.add(key);
+		}
 		const properties = Object.fromEntries(
 			Object.entries(response.properties).map(([name, property]) => [
 				name,
-				mapPropertySchema(name, property),
+				mapPropertySchema(name, property, shared),
 			]),
 		);
 
@@ -583,6 +591,93 @@ function extractRequiredId(sourceUrl: string, alias: string): string {
 	return id;
 }
 
+// Preserve only the option identities used by snapshot projections.
+function selectionMetadata(
+	key: string,
+	property: {
+		name?: string;
+		id?: string;
+		type: string;
+		select?: { options?: unknown };
+		status?: { options?: unknown; groups?: unknown };
+	},
+) {
+	if (property.type !== "select" && property.type !== "status") return {};
+	if (
+		!key.trim() ||
+		(property.name !== undefined && property.name !== key) ||
+		typeof property.id !== "string" ||
+		!decodeURIComponent(propertyKey(property.id)).trim()
+	)
+		return { unsupported: true };
+	if (
+		markedPayload(property) ||
+		Object.keys(property).some(
+			(key) =>
+				![
+					"id",
+					"name",
+					"description",
+					"type",
+					"request_status",
+					property.type,
+				].includes(key),
+		)
+	)
+		return { unsupported: true };
+	const descriptor = property[property.type];
+
+	const options = descriptor?.options;
+	if (
+		!descriptor ||
+		!Array.isArray(options) ||
+		Object.keys(descriptor).some(
+			(k) =>
+				k !== "options" &&
+				k !== "request_status" &&
+				!(property.type === "status" && k === "groups"),
+		)
+	)
+		return { unsupported: true };
+	const selectionOptions: Array<{ id: string; name: string }> = [];
+	const ids = new Set<string>(),
+		names = new Set<string>();
+	for (const option of options) {
+		if (
+			typeof option?.id !== "string" ||
+			!option.id.trim() ||
+			typeof option.name !== "string" ||
+			!option.name.trim() ||
+			ids.has(option.id) ||
+			names.has(option.name)
+		)
+			return { unsupported: true };
+		ids.add(option.id);
+		names.add(option.name);
+		selectionOptions.push({ id: option.id, name: option.name });
+	}
+	const groups = property.status?.groups;
+	if (groups !== undefined) {
+		if (!Array.isArray(groups)) return { unsupported: true };
+		const groupIds = new Set<string>();
+		for (const group of groups) {
+			if (!Array.isArray(group?.option_ids)) return { unsupported: true };
+			if ("id" in group) {
+				if (
+					typeof group.id !== "string" ||
+					!group.id.trim() ||
+					groupIds.has(group.id)
+				)
+					return { unsupported: true };
+				groupIds.add(group.id);
+			}
+			for (const id of group.option_ids)
+				if (!ids.delete(id)) return { unsupported: true };
+		}
+		if (ids.size) return { unsupported: true };
+	}
+	return { selectionOptions };
+}
 function mapPropertySchema(
 	name: string,
 	property: {
@@ -592,6 +687,7 @@ function mapPropertySchema(
 		relation?: PropertySchema["relation"];
 		rollup?: PropertySchema["rollup"];
 	},
+	shared: ReadonlySet<string>,
 ): PropertySchema {
 	// A descriptor cannot redirect another key or assert a different selection type.
 	const conflicting =
@@ -608,6 +704,9 @@ function mapPropertySchema(
 		};
 	return {
 		...markers(property),
+		...(shared.has(propertyKey(property.id) ?? "")
+			? { unsupported: true }
+			: selectionMetadata(name, property)),
 		...(property.type === "relation" && property.relation
 			? { relation: { data_source_id: property.relation.data_source_id } }
 			: {}),

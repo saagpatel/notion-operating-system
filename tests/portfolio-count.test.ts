@@ -724,3 +724,125 @@ test("count results retain one source property across pages", async () => {
 		/Conflicting rollup source/,
 	);
 });
+
+test("live selection schemas retain exact option identities and reject gaps and conflicts", async () => {
+	const requestJson = vi.fn();
+	const client = Object.assign(Object.create(DirectNotionClient.prototype), {
+		http: { requestJson },
+	}) as DirectNotionClient;
+	const good = [
+		{ id: "one", name: "Active" },
+		{ id: "two", name: "Active " },
+	];
+	for (const right of ["state:priority", "state%3Apriority"]) {
+		const option = (id: string, type: string, name: string) => ({
+			id,
+			type,
+			[type]: { options: [{ id: "one", name }] },
+		});
+		requestJson.mockResolvedValueOnce({
+			id: "5".repeat(32),
+			properties: {
+				Name: { id: "title", type: "title" },
+				State: option("state:priority", "select", "Active"),
+				Priority: option(right, "status", "High"),
+				Other: option("other", "select", "Other"),
+			},
+		});
+		const { properties } = await client.retrieveDataSource("5".repeat(32));
+		for (const key of ["State", "Priority"]) {
+			expect(properties[key]).toMatchObject({ unsupported: true });
+			expect(properties[key]?.selectionOptions).toBeUndefined();
+		}
+		expect(properties["Other"]?.selectionOptions).toEqual([
+			{ id: "one", name: "Other" },
+		]);
+	}
+	for (const type of ["select", "status"]) {
+		const read = async (extra: object) => {
+			requestJson.mockResolvedValueOnce({
+				id: "5".repeat(32),
+				properties: {
+					Name: { id: "title", type: "title" },
+					State: { id: "state", type, ...extra },
+				},
+			});
+			return (await client.retrieveDataSource("5".repeat(32))).properties[
+				"State"
+			];
+		};
+		for (const options of [[], good])
+			expect(
+				(
+					await read({
+						description: null,
+						name: "State",
+						[type]: {
+							options: options.map((option) => ({ ...option, color: "green" })),
+						},
+					})
+				)?.selectionOptions,
+			).toEqual(options);
+		if (type === "status") {
+			const group = (...option_ids: string[]) => ({ option_ids });
+			const one = group("one"),
+				two = group("two");
+			expect(
+				(await read({ status: { options: good, groups: [one, two] } }))
+					?.selectionOptions,
+			).toEqual(good);
+			for (const groups of [
+				null,
+				[],
+				[{}],
+				[one],
+				[one, two, one],
+				[one, two, group("missing")],
+				[
+					{ id: "same", ...one },
+					{ id: "same", ...two },
+				],
+			]) {
+				const result = await read({ status: { options: good, groups } });
+				expect(result).toMatchObject({ unsupported: true });
+				expect(result?.selectionOptions).toBeUndefined();
+			}
+			expect(
+				await read({ status: { options: [], groups: [one] } }),
+			).toMatchObject({ unsupported: true });
+		}
+		for (const invalid of [
+			{ name: "Priority", [type]: { options: good } },
+			{ id: "%20", [type]: { options: good } },
+			{},
+			{ select: { options: good }, status: { options: good } },
+			...[
+				"multi_select",
+				"formula",
+				"relation",
+				"rollup",
+				"number",
+				"title",
+			].map((key) => ({
+				[type]: { options: good },
+				[key]: { options: [{ id: "other", name: "Other" }] },
+			})),
+			{ [type]: { options: good }, unsupported: true },
+			...[
+				null,
+				{},
+				{ options: null },
+				{ options: [null] },
+				{ options: [{}] },
+				{ options: [good[0], { id: "one", name: "other" }] },
+				{ options: [good[0], { id: "three", name: "Active" }] },
+				{ options: [{ id: "", name: "X" }] },
+				{ options: [{ id: "X", name: " " }] },
+			].map((value) => ({ [type]: value })),
+		]) {
+			const state = await read(invalid);
+			expect(state).toMatchObject({ unsupported: true });
+			expect(state?.selectionOptions).toBeUndefined();
+		}
+	}
+});
