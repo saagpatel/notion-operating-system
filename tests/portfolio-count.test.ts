@@ -802,6 +802,23 @@ test("live selection schemas retain exact option identities and reject gaps and 
 				(await DestinationRegistry.load(file)).getDestination("fixture")
 					.schemaSnapshot?.properties["Other"],
 			).toEqual(expected);
+			const existing = new DestinationRegistry(file, {
+				version: 1,
+				destinations: [
+					{
+						...registry.getDestination("fixture"),
+						schemaSnapshot: {
+							title: "Fixture",
+							titlePropertyName: "Name",
+							properties,
+						},
+					},
+				],
+			});
+			await existing.saveResolvedId("fixture", "5".repeat(32));
+			const saved = JSON.parse(await readFile(file, "utf8")).destinations[0];
+			expect(saved.resolvedId).toBe("5".repeat(32));
+			expect(saved.schemaSnapshot.properties.Other).toEqual(expected);
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}
@@ -809,7 +826,7 @@ test("live selection schemas retain exact option identities and reject gaps and 
 			{ id: "one", name: "Other" },
 		]);
 	}
-	for (const type of ["select", "status"]) {
+	for (const type of ["select", "status", "multi_select"]) {
 		const read = async (extra: object) => {
 			requestJson.mockResolvedValueOnce({
 				id: "5".repeat(32),
@@ -867,17 +884,12 @@ test("live selection schemas retain exact option identities and reject gaps and 
 			{ id: "%20", [type]: { options: good } },
 			{},
 			{ select: { options: good }, status: { options: good } },
-			...[
-				"multi_select",
-				"formula",
-				"relation",
-				"rollup",
-				"number",
-				"title",
-			].map((key) => ({
-				[type]: { options: good },
-				[key]: { options: [{ id: "other", name: "Other" }] },
-			})),
+			...["multi_select", "formula", "relation", "rollup", "number", "title"]
+				.filter((key) => key !== type)
+				.map((key) => ({
+					[type]: { options: good },
+					[key]: { options: [{ id: "other", name: "Other" }] },
+				})),
 			{ [type]: { options: good }, unsupported: true },
 			...[
 				null,

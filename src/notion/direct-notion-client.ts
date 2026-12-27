@@ -603,10 +603,16 @@ function selectionMetadata(
 		id?: string;
 		type: string;
 		select?: { options?: unknown };
+		multi_select?: { options?: unknown };
 		status?: { options?: unknown; groups?: unknown };
 	},
 ) {
-	if (property.type !== "select" && property.type !== "status") return {};
+	if (
+		property.type !== "select" &&
+		property.type !== "status" &&
+		property.type !== "multi_select"
+	)
+		return {};
 	if (
 		!key.trim() ||
 		(property.name !== undefined && property.name !== key) ||

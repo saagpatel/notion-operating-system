@@ -2,7 +2,6 @@ import path from "node:path";
 
 import {
 	DestinationRegistrySchema,
-	SchemaSnapshotSchema,
 	PublishRequestSchema,
 	type DestinationConfig,
 	type DestinationRegistryConfig,
@@ -61,9 +60,6 @@ export class DestinationRegistry {
 		const nextDestination = {
 			...existing,
 			...patch,
-			...(patch.schemaSnapshot
-				? { schemaSnapshot: SchemaSnapshotSchema.parse(patch.schemaSnapshot) }
-				: {}),
 		};
 		const nextConfig: DestinationRegistryConfig = {
 			...this.config,
@@ -72,6 +68,23 @@ export class DestinationRegistry {
 			),
 		};
 
+		// Live option IDs describe only this read. Preserve unrelated registry fields.
+		for (const [index, destination] of nextConfig.destinations.entries()) {
+			if (!destination.schemaSnapshot) continue;
+			const snapshot = destination.schemaSnapshot;
+			const properties = Object.fromEntries(
+				Object.entries(snapshot.properties).map(([key, property]) => {
+					const copy = { ...property };
+					if ("selectionOptions" in copy)
+						Reflect.deleteProperty(copy, "selectionOptions");
+					return [key, copy] as const;
+				}),
+			);
+			nextConfig.destinations[index] = {
+				...destination,
+				schemaSnapshot: { ...snapshot, properties },
+			};
+		}
 		await writeJsonFile(this.configPath, nextConfig);
 		this.config = nextConfig;
 	}
