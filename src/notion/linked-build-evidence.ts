@@ -277,6 +277,7 @@ export async function confirmLatest(
 		bind?: () => ReturnType<
 			typeof import("./build-column-binding.js").buildBindings
 		>;
+		observeEvents?: (rows: DataSourcePageRef[]) => void;
 		observeSessions?: (
 			rows: Awaited<ReturnType<typeof readBuildSources>>,
 		) => void;
@@ -293,6 +294,7 @@ export async function confirmLatest(
 	policy.observeSessions?.(structuredClone(sessions));
 	if (runResult.status === "rejected") throw runResult.reason;
 	const runs = runResult.value;
+	policy.observeEvents?.(structuredClone(runs));
 	if (policy.bind) {
 		const binding = await policy.bind();
 		if (
