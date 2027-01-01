@@ -834,6 +834,74 @@ describe("local portfolio actuation", () => {
 		);
 	});
 
+	test.each([
+		["https://vercel.com/team/project", "is not allowlisted for"],
+		["https://project.vercel.app", "is not allowlisted for"],
+		["https://vercel.app", "does not have a Vercel allowlist rule"],
+		["https://github.com/owner/repo", "does not have a Vercel allowlist rule"],
+		[
+			"https://vercel.com.evil.example",
+			"does not have a Vercel allowlist rule",
+		],
+		["https://notvercel.com", "does not have a Vercel allowlist rule"],
+		[
+			"https://evil.example/?next=vercel.com",
+			"does not have a Vercel allowlist rule",
+		],
+	])(
+		"matches a providerless Vercel rule by the host of %s",
+		(sourceUrl, message) => {
+			const source: ExternalSignalSourceRecord = {
+				id: "source-1",
+				url: "https://notion.so/source-1",
+				title: "host check",
+				localProjectIds: ["project-1"],
+				provider: "Vercel",
+				sourceType: "Deployment Project",
+				identifier: "prj_123",
+				sourceUrl: "https://vercel.com/team/project",
+				status: "Active",
+				environment: "Production",
+				syncStrategy: "Poll",
+				lastSyncedAt: "2026-03-17",
+			};
+
+			expect(() =>
+				resolveActuationTarget({
+					request: baseRequest({ targetSourceIds: ["source-1"] }),
+					sources: [source],
+					targetConfig: {
+						version: 1,
+						strategy: {
+							primary: "repo_config",
+							fallback: "manual_review",
+							notes: [],
+						},
+						defaults: {
+							allowedActions: [],
+							titlePrefix: "[Portfolio]",
+							defaultLabels: [],
+							supportsIssueCreate: false,
+							supportsPrComment: false,
+						},
+						targets: [
+							{
+								title: "host check",
+								sourceIdentifier: "prj_123",
+								sourceUrl,
+								allowedActions: [],
+								defaultLabels: [],
+								supportsIssueCreate: false,
+								supportsPrComment: false,
+							},
+						],
+					},
+					actionKey: "vercel.redeploy",
+				}),
+			).toThrow(message);
+		},
+	);
+
 	test("rejects ambiguous Vercel target matches", () => {
 		const request = baseRequest({
 			title: "Redeploy premise-debate",

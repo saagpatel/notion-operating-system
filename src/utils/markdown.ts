@@ -227,9 +227,11 @@ function findManagedSectionBounds(
 }
 
 function markerCandidates(marker: string): string[] {
-	const escapedAngles = escapeManagedMarker(marker);
-	const escapedColons = marker.replace(/:/g, "\\:");
-	const escapedAnglesAndColons = escapeManagedMarker(escapedColons);
+	const escapedAngles = escapeClosingAngle(marker.replace(/[\\<]/g, "\\$&"));
+	const escapedColons = marker.replace(/[\\:]/g, "\\$&");
+	const escapedAnglesAndColons = escapeClosingAngle(
+		marker.replace(/[\\<:]/g, "\\$&"),
+	);
 	return uniqueStrings([
 		marker,
 		escapedAngles,
@@ -238,8 +240,8 @@ function markerCandidates(marker: string): string[] {
 	]);
 }
 
-function escapeManagedMarker(marker: string): string {
-	return marker.replace("<", "\\<").replace(/>$/, "\\>");
+function escapeClosingAngle(marker: string): string {
+	return marker.replace(/>$/, "\\>");
 }
 
 function normalizeManagedMarkers(markdown: string): string {

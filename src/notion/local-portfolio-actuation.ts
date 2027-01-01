@@ -3,6 +3,7 @@ import { createHash, createSign } from "node:crypto";
 import { loadRuntimeConfig } from "../config/runtime-config.js";
 import { AppError } from "../utils/errors.js";
 import { readJsonFile } from "../utils/files.js";
+import { urlHostMatches } from "../utils/url-host.js";
 import type { LocalPortfolioControlTowerConfig } from "./local-portfolio-control-tower.js";
 import type { DataSourceSchemaSnapshot, PropertySchema } from "../types.js";
 import type { ExternalSignalSourceRecord } from "./local-portfolio-external-signals.js";
@@ -3554,12 +3555,12 @@ function inferTargetProviderFromRule(
 		return "GitHub";
 	}
 	if (
-		target.sourceUrl?.includes("vercel.com") ||
-		target.sourceUrl?.includes(".vercel.app")
+		urlHostMatches(target.sourceUrl, "vercel.com") ||
+		urlHostMatches(target.sourceUrl, "vercel.app", { subdomainsOnly: true })
 	) {
 		return "Vercel";
 	}
-	if (target.sourceUrl?.includes("github.com")) {
+	if (urlHostMatches(target.sourceUrl, "github.com")) {
 		return "GitHub";
 	}
 	return undefined;

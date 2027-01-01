@@ -906,7 +906,12 @@ function normalizeProjectKey(value: string): string {
 }
 
 function normalizeLocalPathText(value: string): string {
-	return value.trim().replace(/[.\s]+$/g, "");
+	const trimmed = value.trim();
+	let end = trimmed.length;
+	while (end > 0 && /[.\s]/.test(trimmed.charAt(end - 1))) {
+		end -= 1;
+	}
+	return trimmed.slice(0, end);
 }
 
 function resolveLocalPath(

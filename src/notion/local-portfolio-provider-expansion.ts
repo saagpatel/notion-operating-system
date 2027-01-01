@@ -14,6 +14,7 @@ import type {
 	LocalPortfolioGovernancePolicyConfig,
 	LocalPortfolioWebhookProviderConfig,
 } from "./local-portfolio-governance.js";
+import { urlHostMatches } from "../utils/url-host.js";
 
 export type ProviderExpansionReadiness = "ready" | "scaffolded" | "blocked";
 
@@ -228,12 +229,12 @@ export function inferActuationTargetProvider(
 	) {
 		return "Vercel";
 	}
-	if (target.sourceUrl?.includes("github.com")) {
+	if (urlHostMatches(target.sourceUrl, "github.com")) {
 		return "GitHub";
 	}
 	if (
-		target.sourceUrl?.includes("vercel.com") ||
-		target.sourceUrl?.includes(".vercel.app")
+		urlHostMatches(target.sourceUrl, "vercel.com") ||
+		urlHostMatches(target.sourceUrl, "vercel.app", { subdomainsOnly: true })
 	) {
 		return "Vercel";
 	}
