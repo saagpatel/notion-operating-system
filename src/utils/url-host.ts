@@ -1,10 +1,14 @@
 const SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:\/\//i;
-const SCP_STYLE_HOST = /^[a-z0-9._-]+@([a-z0-9.-]+):/i;
+// Git's `git@host:owner/repo`, or the same without a user. A second `@` is left
+// to the URL parser, since a browser would read the host after it.
+const SCP_STYLE_HOST =
+	/^(?:[a-z0-9._-]+@)?([a-z0-9-]+(?:\.[a-z0-9-]+)+):[^\s@]+$/i;
 
 /**
  * Reads the host of a URL. A value without a scheme counts as https, and the
- * Git form `git@host:owner/repo` is read too. Returns undefined for anything
- * that has no readable host, such as a path or a mail address.
+ * Git forms `git@host:owner/repo` and `host:owner/repo` are read too. Returns
+ * undefined for anything that has no readable host, such as a path or a mail
+ * address.
  */
 export function parseUrlHost(value: string | undefined): string | undefined {
 	const trimmed = value?.trim();

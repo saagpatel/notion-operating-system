@@ -20,6 +20,13 @@ describe("url host", () => {
 		["\\github.com\\owner", undefined],
 		["mailto:someone@github.com", undefined],
 		["someone@github.com", undefined],
+		["github.com:owner/repo.git", "github.com"],
+		["github.com:8443/owner", "github.com"],
+		["github.com:8443/owner?by=@me", "github.com"],
+		["github.com.evil.example:owner/repo.git", "github.com.evil.example"],
+		["evil.example:owner/repo?next=github.com", "evil.example"],
+		["github.com:owner@evil.example/repo", undefined],
+		["git@github.com:owner@evil.example/repo", undefined],
 		["collection://ds-1", "ds-1"],
 		["", undefined],
 		["   ", undefined],
@@ -35,6 +42,7 @@ describe("url host", () => {
 		"https://api.github.com/repos",
 		"github.com/owner/repo",
 		"git@github.com:owner/repo",
+		"github.com:owner/repo.git",
 	])("matches %s", (value) => {
 		expect(urlHostMatches(value, "github.com")).toBe(true);
 	});
@@ -51,6 +59,9 @@ describe("url host", () => {
 		"evil.example?next=git@github.com:owner/repo",
 		"evil.example#git@github.com:owner/repo",
 		"evil.example\\git@github.com:owner/repo",
+		"github.com.evil.example:owner/repo.git",
+		"notgithub.com:owner/repo.git",
+		"github.com:owner@evil.example/repo",
 		"/github.com/owner",
 		"\\github.com\\owner",
 		"mailto:someone@github.com",

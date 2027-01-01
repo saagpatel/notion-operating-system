@@ -32,6 +32,8 @@ describe("local portfolio provider expansion", () => {
 	test.each([
 		["https://github.com/owner/repo", "GitHub"],
 		["git@github.com:owner/repo.git", "GitHub"],
+		["github.com:owner/repo.git", "GitHub"],
+		["github.com.evil.example:owner/repo.git", undefined],
 		["https://vercel.com/team/project", "Vercel"],
 		["https://project.vercel.app", "Vercel"],
 		["https://vercel.app", undefined],

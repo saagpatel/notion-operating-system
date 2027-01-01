@@ -630,6 +630,25 @@ describe("managed markdown sync", () => {
 		}
 	});
 
+	test("still finds markers with only the outer angles and colons escaped", () => {
+		const start = "<!-- codex:a<b\\c:start -->";
+		const end = "<!-- codex:a<b\\c:end -->";
+		const outerAngles = (marker: string) => `\\${marker.slice(0, -1)}\\>`;
+		const colons = (marker: string) => marker.replaceAll(":", "\\:");
+
+		for (const spell of [
+			outerAngles,
+			colons,
+			(marker: string) => outerAngles(colons(marker)),
+		]) {
+			const section = [spell(start), "- Stable", spell(end)].join("\n");
+
+			expect(
+				extractManagedSection(`Before\n${section}\nAfter`, start, end),
+			).toBe(section);
+		}
+	});
+
 	test("normalizes Notion-style escaped formatting for idempotent comparison", () => {
 		const stored = [
 			"# Project",

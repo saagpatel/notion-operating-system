@@ -227,17 +227,24 @@ function findManagedSectionBounds(
 }
 
 function markerCandidates(marker: string): string[] {
-	const escapedAngles = escapeClosingAngle(marker.replace(/[\\<]/g, "\\$&"));
-	const escapedColons = marker.replace(/[\\:]/g, "\\$&");
-	const escapedAnglesAndColons = escapeClosingAngle(
-		marker.replace(/[\\<:]/g, "\\$&"),
-	);
+	const colonsOnly = marker.split(":").join("\\:");
 	return uniqueStrings([
 		marker,
-		escapedAngles,
-		escapedColons,
-		escapedAnglesAndColons,
+		// Stored pages may escape only the outer angles and the colons.
+		escapeOuterAngles(marker),
+		colonsOnly,
+		escapeOuterAngles(colonsOnly),
+		// Or every special character inside the marker as well.
+		escapeClosingAngle(marker.replace(/[\\<]/g, "\\$&")),
+		marker.replace(/[\\:]/g, "\\$&"),
+		escapeClosingAngle(marker.replace(/[\\<:]/g, "\\$&")),
 	]);
+}
+
+function escapeOuterAngles(marker: string): string {
+	const open = marker.indexOf("<");
+	const closed = escapeClosingAngle(marker);
+	return open < 0 ? closed : `${closed.slice(0, open)}\\${closed.slice(open)}`;
 }
 
 function escapeClosingAngle(marker: string): string {
