@@ -29,6 +29,33 @@ describe("local portfolio provider expansion", () => {
 		expect(inferActuationTargetProvider(firstTarget!)).toBe("GitHub");
 	});
 
+	test.each([
+		["https://github.com/owner/repo", "GitHub"],
+		["git@github.com:owner/repo.git", "GitHub"],
+		["github.com:owner/repo.git", "GitHub"],
+		["github.com.evil.example:owner/repo.git", undefined],
+		["https://vercel.com/team/project", "Vercel"],
+		["https://project.vercel.app", "Vercel"],
+		["https://vercel.app", undefined],
+		["https://github.com.evil.example", undefined],
+		["https://notgithub.com", undefined],
+		["https://evil.example/?next=github.com", undefined],
+		["https://evil.example/?next=vercel.com", undefined],
+		["https://project.vercel.app.evil.example", undefined],
+		["https://github.com/owner/repo?from=vercel.com", "GitHub"],
+	])("infers the provider of %s from its host", (sourceUrl, expected) => {
+		expect(
+			inferActuationTargetProvider({
+				title: "host check",
+				sourceUrl,
+				allowedActions: [],
+				defaultLabels: [],
+				supportsIssueCreate: false,
+				supportsPrComment: false,
+			}),
+		).toBe(expected);
+	});
+
 	test("builds a provider expansion audit with Vercel as the next candidate", async () => {
 		vi.stubEnv("GITHUB_TOKEN", "test-github-token");
 		vi.stubEnv("VERCEL_TOKEN", "");

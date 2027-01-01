@@ -316,6 +316,42 @@ describe("local portfolio control tower rules", () => {
 		}
 	});
 
+	test.each([
+		["MappedProject", "mapped"],
+		["MappedProject.", "needs-normalization"],
+		["  MappedProject. . \t.\u00a0", "needs-normalization"],
+		["Mapped.Project ..", "needs-normalization"],
+		[`MappedProject${". ".repeat(20_000)}x`, "path-missing"],
+	])(
+		"trims trailing dots and spaces from local path %#",
+		(localPath, status) => {
+			const projectsRoot = mkdtempSync(join(tmpdir(), "notion-repo-trim-"));
+			try {
+				for (const name of ["MappedProject", "Mapped.Project"]) {
+					mkdirSync(join(projectsRoot, name, ".git"), { recursive: true });
+				}
+				const result = buildRepoMappingAudit({
+					today: TODAY,
+					projectsRoot,
+					includeAllGaps: true,
+					projectPages: [
+						projectPage({
+							id: "trim",
+							title: "Unrelated Title",
+							currentState: "Needs Decision",
+							localPath,
+						}),
+					],
+					sources: [],
+				});
+
+				expect(result.projects[0]?.localMappingStatus).toBe(status);
+			} finally {
+				rmSync(projectsRoot, { recursive: true, force: true });
+			}
+		},
+	);
+
 	test("does not look for retired projects outside the projects folder", () => {
 		const home = mkdtempSync(join(tmpdir(), "notion-repo-home-"));
 		try {
